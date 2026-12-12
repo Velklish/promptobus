@@ -34,7 +34,6 @@ import { runPromptobus } from '../lib/cli.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { collectCheckoutLaunchLayer } from '../lib/checkout-write-plan.js';
-import { liftDriver } from '../lib/drivers.js';
 import {
   authorizeStrictPreflight,
   ensureStrictAssignmentExclude,
@@ -67,7 +66,7 @@ import {
   sessionIdentity,
   upsertParticipant,
 } from '../lib/store.js';
-import { REGISTRY } from '../lib/drivers.js';
+import { driverByHarness, REGISTRY } from '../lib/drivers.js';
 import { openParticipant, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
 import { reviewerFiles } from '../lib/reviewer-files.js';
 import { capture } from './console.mjs';
@@ -1706,7 +1705,7 @@ async function admitStrict(
   const resolved = await resolveStrictHarnesses(host, { cwd, role, catalogRole: role });
   return authorizeStrictPreflight(resolved, {
     cwd,
-    driver: liftDriver(harness),
+    driver: driverByHarness(harness),
     role,
     task: { id: taskId, purpose: 'technical' },
     mode: 'new',

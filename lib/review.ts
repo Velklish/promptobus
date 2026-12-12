@@ -81,12 +81,12 @@ import {
   sayTool,
   sessionEnvNote,
   sessionName,
-  skillSettings,
+  participantSettingsSource,
   skillsNote,
   toolName,
   writeLaunchFiles,
 } from './spawn.js';
-import { participantSession, unknownWhy } from './status.js';
+import { reviewReliftArgs, participantSession, unknownWhy } from './status.js';
 import {
   ATTACHMENT_CONTRACT,
   GATE_RECORD_STEM,
@@ -106,6 +106,7 @@ import {
   packageDenyTools,
   registryOf,
   requireManagedHttp,
+  reviewStopped,
   REVIEWER,
   roleEntry,
   routingOf,
@@ -881,18 +882,10 @@ function reviewReuseState(participant: ParticipantV1 | null, dryRun: boolean | u
   const was = participant?.metadata ?? {};
   const sessions = participant ? snapshotOf([participant], dryRun) : null;
   const observedSessionState = participant ? participantSession(participant, sessions) : null;
-  const stop = was.openCodeReviewStop as
-    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
-    | undefined;
-  const stoppedOpenCodeReview =
-    participant?.harness === 'opencode' &&
-    typeof was.reviewLaunchId === 'string' &&
-    stop?.launchId === was.reviewLaunchId &&
-    typeof stop.sessionId === 'string' &&
-    (stop.refusedBeforeAdmission === true
-      ? was.revokedReviewLaunchId === was.reviewLaunchId && !was.sessionId && !was.sessionRecord
-      : stop.sessionId === was.sessionId);
-  const sessionState = stoppedOpenCodeReview && observedSessionState !== 'alive' ? 'dead' : observedSessionState;
+  const sessionState =
+    participant && reviewStopped(participant, driverOf(participant), observedSessionState)
+      ? 'dead'
+      : observedSessionState;
   const unlaunched = !!was.pending && sessionState !== 'alive';
   const reuse = !!participant && sessionState !== 'dead' && !unlaunched;
   return { was, sessions, sessionState, unlaunched, reuse };
@@ -1370,7 +1363,7 @@ function planReviewImpl(
     guardCommand,
     projectGuardCommand,
     denyTools,
-    extraSettings: selectedContext ? {} : skillSettings(host, repoDir),
+    settingsSource: selectedContext ? undefined : participantSettingsSource(host, repoDir),
     selectedContext,
     root,
     skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoDir),
@@ -1843,7 +1836,7 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
   try {
     // The reviewer is alive — we send it a new diff: re-review in the same context checks findings.
     if (plan.reuse) {
-      return withTaskLock(plan.home, plan.taskId, () => {
+      withTaskLock(plan.home, plan.taskId, () => {
         const meta = readTask(plan.home, plan.taskId),
           current = participantOf(meta, plan.address);
         if (meta.status !== 'active' || !current) throw new GateError('review participant is no longer active');
@@ -1852,7 +1845,6 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
           throw new GateError('reviewer was replaced before re-review');
         requireReviewerBinding(plan.host, plan.taskId, plan.address, current);
         if (!plan.createNew) bindIfOwner(plan.home, plan.taskId);
-        handOverContactPoints(plan.home, { env: process.env });
         const reuseRefusal = reviewMcpReuseRefusal(plan.driver, plan.launch);
         if (reuseRefusal) throw new GateError(reuseRefusal);
         retargetDiff(plan, writeDiff(path.dirname(plan.diffPath), plan.slug, plan.diff, plan.stepName));
@@ -1895,8 +1887,9 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
         }
         info(waitHint('the reply', plan.taskId));
         warnUnread(plan);
-        return plan;
       });
+      handOverContactPoints(plan.home, { env: process.env });
+      return plan;
     }
 
     // The owner bind and contact handoff precede launch files so the first reply has a route.
@@ -2034,10 +2027,7 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
   plan.driver.saidLiftoff!({ name: plan.name, seen, session, output });
   info(waitHint('the report', plan.taskId));
   // Print the re-review command in full so the task id does not have to be fished from the output.
-  const repeat =
-    plan.stepName === REVIEWER
-      ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`]
-      : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
+  const repeat = reviewReliftArgs(plan.stepName, plan.repoDir, plan.taskId, plan.driver.id);
   info(`new diff to this same reviewer: ${plan.host.busCommand(repeat)}`);
   warnUnread(plan);
   return plan;
@@ -2052,10 +2042,7 @@ function keptNote(plan: ReviewPlan) {
 // Start succeeded and there is no session: run the same command again and it picks the task up by
 // `--task`. Cleanup is named as the alternative, for a review that was dropped.
 function deadSessionNote(plan: ReviewPlan) {
-  const repeat =
-    plan.stepName === REVIEWER
-      ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`]
-      : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
+  const repeat = reviewReliftArgs(plan.stepName, plan.repoDir, plan.taskId, plan.driver.id);
   return (
     `${keptNote(plan)} Start the reviewer again: ${plan.host.busCommand(repeat)}.` +
     ' There will be no messages from this address — waiting for them is pointless.' +
@@ -2067,10 +2054,7 @@ function deadSessionNote(plan: ReviewPlan) {
 
 // The session is alive and cannot report: stop it by its record, then lift again.
 function unboundSessionNote(plan: ReviewPlan) {
-  const repeat =
-    plan.stepName === REVIEWER
-      ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`]
-      : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
+  const repeat = reviewReliftArgs(plan.stepName, plan.repoDir, plan.taskId, plan.driver.id);
   return (
     `${keptNote(plan)} Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
     ` then start the reviewer again: ${plan.host.busCommand(repeat)}.`

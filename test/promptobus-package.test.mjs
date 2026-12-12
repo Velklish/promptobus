@@ -1062,7 +1062,6 @@ const PRIVATE_SPECIFIERS = [
 const INTEGRATION_NAMES = [
   'BRANCH_CHANGED_MARK',
   'DRIVER_DECLARATIONS',
-  'DRIVER_DECLARATIONS_V2',
   'INSTALL_TARGETS',
   'KNOCK_TEXT_MAX',
   'MAILBOX_UNREAD_MARK',
@@ -1117,7 +1116,6 @@ writeFileSync(
       },
       busServer: copyContract.PROMPTOBUS_SERVER,
       drivers: {
-        fallback: 'claude',
         drivers: Object.fromEntries(
           Object.entries(copyDrivers.REGISTRY.drivers).map(([harness, driver]) => [
             harness,

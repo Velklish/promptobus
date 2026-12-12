@@ -1,3 +1,4 @@
+import { persistWake } from '../dist/sidecar.js';
 import { previewTaskFacts } from '../dist/v1/engine.js';
 import {
   existsSync,
@@ -59,6 +60,7 @@ import {
   withTaskLockAsync as lockTaskAsync,
   workersDir,
   writeBinding,
+  writeWake,
   readWake,
   wakeFile,
   addressList,
@@ -70,6 +72,7 @@ import {
   roleEntry,
   SHIPPED_REGISTRY,
   WRITES_MAIN_TREE,
+  unboundContact,
 } from '../dist/index.js';
 import { writeJsonAtomic } from '../dist/fs/atomic.js';
 import { requireSynchronousAuthority } from '../dist/fs/lock.js';
@@ -102,6 +105,7 @@ interface IdentityScope {
   address: string | null;
 }
 interface IdentityAnswer {
+  harness?: string | null;
   id: string | null;
   reason: string;
   why: string | null;
@@ -259,8 +263,8 @@ export {
 // The `PROMPTOBUS_HOME` environment variable takes its name from here.
 export const PROMPTOBUS_REL = ROOT_DIR;
 
-// Default harness for adapter records; kept equal to the driver registry fallback.
-export const FALLBACK_HARNESS = 'claude';
+// Earlier v1 writers stamped this value on sessionless root routes. It cannot identify a driver.
+export const LEGACY_ROOT_ROUTE_MARKER = 'claude';
 
 export function promptobusHome(root: string, host: PromptobusHost | null | undefined) {
   if (host == null) throw new Error('promptobusHome: host is required');
@@ -286,7 +290,7 @@ export function bindSessionIdentity(fn: IdentityReader | null) {
  * `null` is an answer here, never a silence. Unbound, the core says so once instead of
  * falling back to one harness's variable — the fallback IS the defect (ADR-019).
  */
-export function sessionIdentity(env = identityEnvironment(), scope: IdentityScope | null = null) {
+function currentIdentity(env = identityEnvironment(), scope: IdentityScope | null = null) {
   if (!readIdentity) {
     if (!saidUnbound) {
       saidUnbound = true;
@@ -302,7 +306,11 @@ export function sessionIdentity(env = identityEnvironment(), scope: IdentityScop
   // harness is a legal state — a plain shell, a stand — and its reason stays on the
   // resolver's `why` for a caller that shows it.
   if (contestedIdentity(answer)) warnOnce(`session identity: ${answer.why}`);
-  return answer?.id ?? null;
+  return answer;
+}
+
+export function sessionIdentity(env = identityEnvironment(), scope: IdentityScope | null = null) {
+  return currentIdentity(env, scope)?.id ?? null;
 }
 
 // Too much rather than too little. Named by the resolver's own state, not counted here:
@@ -320,6 +328,34 @@ export function contestedIdentity(
 export function sessionIdentityReport(env = identityEnvironment(), scope: IdentityScope | null = null) {
   const answer = readIdentity ? readIdentity(env, scope) : null;
   return answer ?? { id: null, reason: 'none', why: 'no driver registry is bound to this process', candidates: [] };
+}
+
+export function writeDriverWake(
+  home: string,
+  task: string,
+  address: string,
+  harness: string,
+  env: NodeJS.ProcessEnv,
+  point: Parameters<typeof persistWake>[3],
+) {
+  if (address !== ORCHESTRATOR) return writeWake(home, task, address, point);
+  const owner = participantOf(readTask(home, task), address);
+  if (!owner || owner.harness !== 'unknown' || !ownerOf(owner)) return writeWake(home, task, address, point);
+  return withTaskLock(home, task, () => {
+    const meta = readTask(home, task);
+    const current = participantOf(meta, address);
+    if (
+      meta.status !== 'active' ||
+      !current ||
+      !unboundContact(current) ||
+      !point.session ||
+      ownerOf(current) !== point.session
+    )
+      return false;
+    const identity = sessionIdentityReport(env);
+    if (identity.reason !== 'resolved' || identity.id !== point.session || identity.harness !== harness) return false;
+    return persistWake(home, task, address, point, harness);
+  });
 }
 
 const saidWhy = new Set<string>();
@@ -668,7 +704,7 @@ export function participantRecord(
   return {
     id: addrDir(address),
     role: roleOf(address),
-    harness: declared || FALLBACK_HARNESS,
+    harness: declared || 'unknown',
     // Mode is required by the schema. Same rule as `modeOf` on the driver contract: spawn
     // started the session for the participant, so `managed`; no session — `attached`, as
     // for the owner.
@@ -876,7 +912,7 @@ export function createTask(
     id = newTaskIdentity().id,
     title,
     adapter: fields = {},
-    owner = sessionIdentity(),
+    owner: suppliedOwner,
     parent,
     teamlead,
   }: CreateTaskInput = {},
@@ -884,6 +920,9 @@ export function createTask(
   requireTaskId(id);
   if (parent !== undefined) requireTaskId(parent);
   if (taskExists(home, id)) throw new Error(`task ${id} already exists`);
+  const identity = currentIdentity();
+  const owner = suppliedOwner === undefined ? identity?.id : suppliedOwner;
+  const harness = owner && owner === identity?.id && identity.reason === 'resolved' ? identity.harness : undefined;
   const version = writerVersion(home, `creating task ${id} orchestrator participant`);
   // The stamp is always written: without it `readableTail` falls back to the full id — a
   // human reads `(t20260827-175756)` instead of `(0827-1757)`.
@@ -911,6 +950,7 @@ export function createTask(
       id,
       title: title ?? id,
       owner: participantRecord(ORCHESTRATOR, {
+        harness,
         ...(owner ? { owner } : {}),
         ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
       }),
@@ -920,6 +960,7 @@ export function createTask(
         : {
             parent,
             teamlead: participantRecord(leadAddress!, {
+              harness,
               sessionId: owner,
               ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
             }),

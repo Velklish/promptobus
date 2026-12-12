@@ -34,7 +34,7 @@ import {
   wakeAddressOf,
   withTaskLock,
   writeJsonAtomic,
-  writeWake,
+  writeDriverWake,
 } from './store.js';
 import {
   binInDir,
@@ -650,7 +650,11 @@ export function registerWake(
       const turns = (Number(record.turns) || 0) + 1;
       patchSession(record.ref, { turns, last: { endedAt: new Date().toISOString(), session } }, env);
       const at = wakeAddressOf(home, task, addr);
-      return writeWake(home, at.task, at.address, { socket: `${file}#${turns}`, token: null, session });
+      return writeDriverWake(home, at.task, at.address, CURSOR, env, {
+        socket: `${file}#${turns}`,
+        token: null,
+        session,
+      });
     });
   } catch {
     // The safety net must not drop a bus-tool call or the loop guard.

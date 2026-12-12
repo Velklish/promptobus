@@ -99,8 +99,7 @@ await verdict('host integration: BUS_SERVER from promptobus/hooks names the bus 
 await verdict('host integration: DRIVER_DECLARATIONS is a frozen data copy of the shipped drivers', () =>
   all(
     same(integration.DRIVER_DECLARATIONS, expected.drivers),
-    same(integration.DRIVER_DECLARATIONS_V2, { drivers: expected.drivers.drivers }),
-    deepFrozen(integration.DRIVER_DECLARATIONS_V2, 'DRIVER_DECLARATIONS_V2'),
+    same(Object.getPrototypeOf(integration.DRIVER_DECLARATIONS.drivers), null),
     deepFrozen(integration.DRIVER_DECLARATIONS, 'DRIVER_DECLARATIONS'),
   ),
 );
@@ -109,13 +108,16 @@ await verdict('host integration: checkWake answers for each shipped harness outs
   const names = Object.keys(integration.DRIVER_DECLARATIONS.drivers);
   const probes = [];
   for (const name of names) probes.push(await integration.checkWake(name, {}));
-  const fallback = await integration.checkWake(undefined, {});
+  const missing = await integration.checkWake(undefined, {}).then(
+    () => false,
+    (error) => /not named/.test(error.message),
+  );
   return all(
     same(
       probes.map((p) => [p.harness, p.endpoint, p.ok, typeof p.error]),
       names.map((n) => [n, null, false, 'string']),
     ),
-    same(fallback.harness, integration.DRIVER_DECLARATIONS.fallback),
+    same(missing, true),
   );
 });
 

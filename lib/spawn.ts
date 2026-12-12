@@ -112,14 +112,7 @@ import {
   WORKER,
 } from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
-import {
-  driverByHarness,
-  driverOf,
-  driverReservesLaunchId,
-  liftDriver,
-  REGISTRY,
-  roleHarnessRefusal,
-} from './drivers.js';
+import { driverByHarness, driverOf, driverReservesLaunchId, REGISTRY, roleHarnessRefusal } from './drivers.js';
 // The routing gate is one function for both lifts: `review.js` calls the same one,
 // so the decision a reviewer is lifted on is made the way a worker's is.
 import { routeLift, routingLine, sayDecision } from './models.js';
@@ -147,7 +140,7 @@ import {
 import {
   authorizeStrictPreflight,
   chooseLaunchHarness,
-  ensureStrictCursorAssignmentExclude,
+  ensureStrictAssignmentExclude,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   recheckDeclaredHarness,
@@ -171,7 +164,6 @@ import type {
   SessionSnapshot,
 } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibToolBin } from './driver-runtime.js';
-import type { CodexDriver } from './drivers.js';
 import type { CatalogTuple } from './model-routing/catalog.js';
 import type { ParticipantTools } from './prompts/roles.js';
 
@@ -403,10 +395,6 @@ export function readBrief(file: string | null | undefined) {
   return text;
 }
 
-// `skillOverrides` is the one workspace setting copied to the participant: it suppresses
-// personal file copies of same-named skills, which themselves travel as the plugin directory.
-export const SKILL_KEYS = ['skillOverrides'];
-
 export function participantSkillsRoot(rootOrHost: unknown, repoDir?: string) {
   const host = hostOf(rootOrHost);
   return host.participantLayoutRoot
@@ -414,22 +402,8 @@ export function participantSkillsRoot(rootOrHost: unknown, repoDir?: string) {
     : host.workspaceRoot();
 }
 
-export function skillSettings(rootOrHost: unknown, repoDir?: string): Record<string, unknown> {
-  const host = hostOf(rootOrHost);
-  const layout = participantSkillsRoot(host, repoDir);
-  if (layout === null) return {};
-  const file = path.join(layout, '.claude', 'settings.json');
-  if (!existsSync(file)) return {};
-  try {
-    const ws = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-    return Object.fromEntries(SKILL_KEYS.filter((k) => ws[k] !== undefined).map((k) => [k, ws[k]]));
-  } catch {
-    warn(
-      `${file}: workspace settings could not be parsed — personal copies of same-named skills` +
-        ` are not suppressed for the participant. Fix the file or run ${host.syncHint()}`,
-    );
-    return {};
-  }
+export function participantSettingsSource(host: PromptobusHost, repoDir?: string) {
+  return { root: participantSkillsRoot(host, repoDir), syncHint: () => host.syncHint() };
 }
 
 // Workspace skills reach the participant as a session flag, not a plugin install:
@@ -805,12 +779,6 @@ export function openLaunchStore(
   }
 }
 
-export function liftHarness(rootOrHost: unknown, harness: 'codex', resolvedHarnesses?: readonly string[]): CodexDriver;
-export function liftHarness(
-  rootOrHost: unknown,
-  harness?: string | null,
-  resolvedHarnesses?: readonly string[],
-): LibDriver;
 export function liftHarness(
   rootOrHost: unknown,
   harness: string | null = null,
@@ -830,8 +798,8 @@ export function liftHarness(
   }
   const id = harness ?? tools[0]!;
   if (!id || id.trim() !== id) throw new GateError('--harness requires a non-empty harness id');
-  // [liftDriver](drivers.js) checks the registry. The workspace must also declare the selected harness.
-  const lifter = liftDriver(id);
+  // [driverByHarness](drivers.js) checks the registry. The workspace must also declare the selected harness.
+  const lifter = driverByHarness(id);
   if (!tools.includes(lifter.id)) {
     throw new GateError(
       `--harness ${lifter.id}: tool is not declared in ${host.toolsManifestRel()} of the workspace ` +
@@ -1557,7 +1525,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     settingsPath,
     guardCommand,
     projectGuardCommand,
-    extraSettings: selectedContext ? {} : skillSettings(host),
+    settingsSource: selectedContext ? undefined : participantSettingsSource(host),
     selectedContext,
     cwd: root,
     root,
@@ -1654,7 +1622,7 @@ function buildPrompt({
       lease: leaseRule({ host, taskId, address }),
       memory: memoryRule(driver, host),
       contacts: contactsSection(contacts, bus('promptobus_task')),
-      orchestrator: driver.phrases.workerOrchestrator ?? 'a separate Claude Code session',
+      orchestrator: driver.phrases.workerOrchestrator ?? 'a separate Promptobus participant at address orchestrator',
       communication: `the ${PROMPTOBUS_SERVER} MCP-server tools (already attached to this session): ${bus('promptobus_send')}, ${bus('promptobus_mailbox')}, ${bus('promptobus_task')}`,
       wait: 'To wait for a message (a reply, review notes) — just end the turn. There is nothing to wait with and no need: the task mailboxes are listened to by the bus warden, and it wakes you with a postcard when someone writes to you.',
       answerDelivery: 'The reply (type=answer) arrives as a warden postcard, as in step 3.',
@@ -2093,7 +2061,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     settingsPath,
     guardCommand,
     projectGuardCommand,
-    extraSettings: selectedContext ? {} : skillSettings(host, repoAbs),
+    settingsSource: selectedContext ? undefined : participantSettingsSource(host, repoAbs),
     root,
     skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoAbs),
     selectedContext,
@@ -2244,7 +2212,7 @@ export function skillsNote(plan: {
   if (plan.launch?.skillsNote) return plan.launch.skillsNote;
   if (plan.pluginDir) return plan.pluginDir;
   if (!plan.driver.options.skillsDir) {
-    return `not attached — ${plan.driver.options.tool} does not read the Claude Code skills plugin`;
+    return `not attached — ${plan.driver.options.tool} does not use a workspace skills plugin`;
   }
   return 'not attached — this host ships no workspace-skills plugin';
 }
@@ -2576,12 +2544,6 @@ export function sayWorktreeDeps(result: WorktreeDepsState | null | undefined) {
 // what will land on disk, and participant identity travels exactly here.
 export function guardHookNote(plan: { settingsPath: string; guardCommand: string }) {
   return `participant settings: ${plan.settingsPath} · loop guard: ${plan.guardCommand}`;
-}
-
-// An opencode lift installs no settings file and no loop-guard hook: scope is prompt rules
-// plus the permission map. Dry-run says that instead of naming files that never land.
-export function opencodeGuardNote(plan: { mcpConfigPath: string }) {
-  return `opencode config: ${plan.mcpConfigPath} · no loop-guard hook: scope is prompt rules plus the permission map`;
 }
 
 // Participant-environment line in `--dry-run` — next to the environment assembly itself.
@@ -3289,7 +3251,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         cwd: plan.cwd,
       })
     ).env;
-    await ensureStrictCursorAssignmentExclude(plan.strictLaunch, plan.launch);
+    await ensureStrictAssignmentExclude(plan.strictLaunch, plan.launch);
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;

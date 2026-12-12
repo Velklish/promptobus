@@ -1,4 +1,4 @@
-import { createRegistry, driverFor, openParticipant } from '../dist/index.js';
+import { openParticipant } from '../dist/index.js';
 import type {
   Driver,
   Registry,
@@ -62,7 +62,7 @@ export interface LibPrepareContext extends Pick<
   | 'mcpConfigPath'
   | 'settingsPath'
   | 'guardCommand'
-  | 'extraSettings'
+  | 'settingsSource'
   | 'env'
 > {
   denyTools?: readonly DriverDenyTool[] | null;
@@ -314,9 +314,7 @@ export function sweepRecordedParticipant(driver: LibDriver | null, participant: 
   return scoped ? scoped(participant, context) : driver.sweepParticipant?.(participant, context.task);
 }
 
-export interface LibRegistry extends Omit<Registry, 'drivers'> {
-  readonly drivers: Readonly<Record<string, LibDriver>>;
-}
+export type LibRegistry = Registry<LibDriver>;
 
 // Only the common operations cross into the core.
 export type CoreDriverPort = Pick<
@@ -333,34 +331,12 @@ export type CoreDriverPort = Pick<
   | 'activate'
   | 'awaitsUser'
 >;
-export interface CoreRegistryPort extends Omit<Registry, 'drivers'> {
-  readonly drivers: Readonly<Record<string, CoreDriverPort>>;
-}
-
 export function coreDriver(driver: LibDriver): CoreDriverPort {
   const checked: CoreDriverPort = driver;
   return checked;
 }
-export function coreRegistry(registry: LibRegistry): CoreRegistryPort {
-  const checked: CoreRegistryPort = registry;
-  return checked;
-}
-export function createLibRegistry({
-  drivers,
-  fallback,
-}: {
-  drivers: Record<string, LibDriver>;
-  fallback?: string | null;
-}): LibRegistry {
-  const checked: Record<string, CoreDriverPort> = drivers;
-  const registry: CoreRegistryPort = createRegistry({ drivers: checked, fallback });
-  // Core copies the map and retains each input driver reference (src/driver.ts, createRegistry).
-  return registry as LibRegistry;
-}
-export function libDriverFor(registry: LibRegistry, harness: string | null | undefined): LibDriver {
-  const driver: CoreDriverPort = driverFor(coreRegistry(registry), harness);
-  // Core returns an unchanged member of this private registry (src/driver.ts, driverFor).
-  return driver as LibDriver;
+export function coreRegistry(registry: LibRegistry): Registry<CoreDriverPort> {
+  return registry;
 }
 export function libOpenParticipant(
   home: string,

@@ -63,13 +63,13 @@ import {
   sayTool,
   sessionEnvNote,
   sessionName,
-  skillSettings,
+  participantSettingsSource,
   skillsNote,
   toolName,
   worktreeDepsLine,
   writeLaunchFiles,
 } from './spawn.js';
-import { participantSession } from './status.js';
+import { reviewReliftArgs, participantSession } from './status.js';
 import { leaseRule } from './lease.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { decideLift, effectiveStrategy, routingContext, routingLine, sayDecision } from './models.js';
@@ -128,7 +128,7 @@ import {
 import {
   authorizeStrictPreflight,
   previewHarness,
-  ensureStrictCursorAssignmentExclude,
+  ensureStrictAssignmentExclude,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
@@ -709,7 +709,7 @@ function planApproverImpl(
       guardCommand,
       projectGuardCommand,
       denyTools: deny.tools,
-      extraSettings: selectedContext ? {} : skillSettings(host, cloneRoot),
+      settingsSource: selectedContext ? undefined : participantSettingsSource(host, cloneRoot),
       root,
       selectedContext,
       readFiles: selectedContext
@@ -805,10 +805,7 @@ function launchFailureNote(plan: ApproverPlan) {
 }
 
 function deadSessionNote(plan: ApproverPlan) {
-  const repeat =
-    plan.stepName === APPROVER
-      ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`, '--approver']
-      : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
+  const repeat = reviewReliftArgs(plan.stepName, plan.repoDir, plan.taskId, plan.driver.id);
   return (
     `${keptNote(plan)} Start the approver again: ${plan.host.busCommand(repeat)}.` +
     ' There will be no messages from this address — waiting for them is pointless.'
@@ -816,10 +813,7 @@ function deadSessionNote(plan: ApproverPlan) {
 }
 
 function unboundSessionNote(plan: ApproverPlan) {
-  const repeat =
-    plan.stepName === APPROVER
-      ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`, '--approver']
-      : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
+  const repeat = reviewReliftArgs(plan.stepName, plan.repoDir, plan.taskId, plan.driver.id);
   return (
     `${keptNote(plan)} Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
     ` then start the approver again: ${plan.host.busCommand(repeat)}.`
@@ -1186,7 +1180,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         cwd: plan.worktreePath,
       })
     ).env;
-    await ensureStrictCursorAssignmentExclude(plan.strictLaunch, plan.launch);
+    await ensureStrictAssignmentExclude(plan.strictLaunch, plan.launch);
     clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     plan.mcpConfig = plan.launch.mcpConfig;
     writeLaunchFiles(

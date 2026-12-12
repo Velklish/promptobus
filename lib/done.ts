@@ -61,12 +61,11 @@ import {
   forgetSessions,
   participantsWithProvedHarness,
   provedRecordHarness,
-  recordCoreRegistry,
   REGISTRY,
   snapshotOf,
 } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
-import { sweepRecordedParticipant } from './driver-runtime.js';
+import { coreRegistry, sweepRecordedParticipant } from './driver-runtime.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 import { requireNoLiveReservations } from './live-reservation.js';
 
@@ -100,6 +99,22 @@ function markWorktreesSwept(home: string, id: string) {
   }
 }
 
+function cleanupTarget(home: string, id: string, p: ParticipantV1, registry: LibRegistry) {
+  const address = addressOf(p);
+  if (!address) return null;
+  const selection = stopSelection(home, id, address, p, () => {
+    const current = participantOf(readTask(home, id), address);
+    if (
+      !isDeepStrictEqual(stopGeneration(p), stopGeneration(current)) ||
+      provedRecordHarness(current, registry.drivers, selection) !== harness
+    )
+      throw new GateError('Participant changed before cleanup Stop');
+  });
+  const harness = provedRecordHarness(p, registry.drivers, selection);
+  if (!harness || !Object.hasOwn(registry.drivers, harness) || registry.drivers[harness].id !== harness) return null;
+  return { p, selection, driver: registry.drivers[harness] };
+}
+
 // Stop managed sessions of a closed task.
 // [reference/03-cli.md#stopmanaged--stop-managed-sessions-of-a-closed-task](../docs/reference/03-cli.md#stopmanaged--stop-managed-sessions-of-a-closed-task)
 export async function stopManaged(
@@ -115,58 +130,23 @@ export async function stopManaged(
   }
   const participants = meta.participants ?? [];
   if (meta.adapter?.bb) return { stopped: 0, idle: 0, failed: 0, unconfirmed: participants.length };
-  // The snapshot is built with the SAME registry that stops: a half seam would prop
-  // liveness up by swapping the binary and check real `claude`, not the walk.
-  const sessions = snapshot
-    ? snapshot(participants)
-    : snapshotSessions(participantsWithProvedHarness(participants, registry.drivers), recordCoreRegistry(registry));
-  // Resolve only declared or strictly proved drivers without falling back to a foreign harness.
-  const driverAt = (p: ParticipantV1) => {
-    const proved = provedRecordHarness(p, registry.drivers);
-    if (proved && Object.hasOwn(registry.drivers, proved)) return registry.drivers[proved];
-    return null;
-  };
-  const targets = participants.filter(
-    (p) =>
-      isManaged(p) &&
-      // Liveness by the same predicate as the whole cleanup: a dead one has nothing to
-      // stop, an unknown one even less — its state was not even parsed.
-      participantSession(p, sessions) === 'alive',
-  );
-  if (!targets.length) return { stopped: 0, idle: 0, failed: 0, unconfirmed: 0 };
-  // The list is named BEFORE the first stop: the command is irreversible, and a
-  // person reading the output sees what will be closed now, not after the fact.
-  info(`stopping participant sessions (${targets.length}): ${targets.map((p) => addressOf(p)).join(', ')}`);
+  const managed = participants.filter(isManaged);
+  const candidates = managed.map((p) => cleanupTarget(home, id, p, registry)).filter((target) => target !== null);
+  let unconfirmed = managed.length - candidates.length;
+  const records = candidates.map(({ p, driver }) => ({ ...p, harness: driver.id }));
+  const sessions = snapshot ? snapshot(records) : snapshotSessions(records, coreRegistry(registry));
+  const targets = candidates.filter(({ p }) => participantSession(p, sessions) === 'alive');
+  if (targets.length)
+    info(`stopping participant sessions (${targets.length}): ${targets.map(({ p }) => addressOf(p)).join(', ')}`);
   let stopped = 0;
   let idle = 0;
   let failed = 0;
-  // A fourth outcome, not a shade of the third: the stop ran and could not be confirmed.
-  // `attempted` is what tells it from `stopped: false`, which means there was no session.
-  let unconfirmed = 0;
-  for (const p of targets) {
+  for (const { p, selection, driver } of targets) {
     try {
-      // Awaited: a driver may wait until the harness has no session, and cleanup below
-      // would otherwise read a state that is not there yet. The walk stays sequential.
-      const proved = provedRecordHarness(p, registry.drivers);
-      const recordParticipant = proved && p.harness !== proved ? { ...p, harness: proved } : p;
-      const address = addressOf(p)!;
-      const selection = stopSelection(home, id, address, p, () => {
-        const current = participantOf(readTask(home, id), address);
-        if (
-          !proved ||
-          provedRecordHarness(current, registry.drivers, selection) !== proved ||
-          !isDeepStrictEqual(stopGeneration(p), stopGeneration(current))
-        )
-          throw new GateError('Participant changed before cleanup Stop');
-      });
-      const r = await withTaskLock(home, id, () =>
-        stopParticipant(recordParticipant, recordCoreRegistry(registry), { selection }),
-      );
+      const r = await withTaskLock(home, id, () => stopParticipant(p, coreRegistry(registry), { selection }));
       if (!r?.ok) {
         failed += 1;
-        const closeHint = driverAt(p)
-          ? ` — close it yourself from ${driverAt(p)!.phrases.sessions}, otherwise its worktree will stay in place`
-          : '';
+        const closeHint = ` — close it yourself from ${driver.phrases.sessions}, otherwise its worktree will stay in place`;
         warn(`could not close the session of participant ${addressOf(p)}: ${r?.note ?? 'reason unknown'}${closeHint}`);
       } else if (r.stopped) {
         stopped += 1;
@@ -175,7 +155,7 @@ export async function stopManaged(
         // The stop ran with nothing to confirm it. The walk will leave this worktree
         // behind, and a person must see that as a line rather than infer it from silence.
         unconfirmed += 1;
-        const closeHint = driverAt(p) ? `; close the session yourself from ${driverAt(p)!.phrases.sessions}` : '';
+        const closeHint = `; close the session yourself from ${driver.phrases.sessions}`;
         warn(
           `stop of the session of participant ${addressOf(p)} was not confirmed: ${r.note}` +
             ` — its worktree will stay in place${closeHint}`,
@@ -509,6 +489,10 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
     if (!ownership(home, id, ORCHESTRATOR, sessionIdentity()).allowed) fail('task owner changed before close');
     if (meta.status === 'done') return false;
     requireNoLiveReservations(host, home, id);
+    for (const p of meta.participants) {
+      if (isManaged(p) && !cleanupTarget(home, id, p, REGISTRY))
+        throw new GateError(`participant ${addressOf(p)}: managed session origin is unproved — task stays open`);
+    }
     requireNativeIdle(home, { ...meta, participants: participantsWithProvedHarness(meta.participants)! }, null, {
       taskLocked: true,
       sessionDead: sessionReportedDead,
@@ -521,6 +505,7 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   if (
     !firstClose &&
     readTask(home, id).participants.some((p) => {
+      if (!isManaged(p) && !p.sessionRef) return false;
       const harness = provedRecordHarness(p);
       return !harness || !Object.hasOwn(REGISTRY.drivers, harness) || REGISTRY.drivers[harness].nativeProof;
     })

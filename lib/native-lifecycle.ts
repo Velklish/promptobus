@@ -5,7 +5,7 @@ import {
   addrDir,
   addressOf,
   canonicalPath,
-  FALLBACK_HARNESS,
+  LEGACY_ROOT_ROUTE_MARKER,
   GateError,
   ORCHESTRATOR,
   participantOf,
@@ -288,7 +288,7 @@ export function requireNativeRootRoute(home: string, child: TaskV1, route: Parti
     !child.parent ||
     !proof ||
     route.role !== 'root' ||
-    route.harness !== FALLBACK_HARNESS ||
+    !['unknown', LEGACY_ROOT_ROUTE_MARKER].includes(route.harness) ||
     route.mode !== 'attached' ||
     route.sessionRef ||
     sessionIdOf(route) ||

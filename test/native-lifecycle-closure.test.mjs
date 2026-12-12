@@ -757,7 +757,6 @@ for (const sameAddress of [true, false]) {
             },
           },
         },
-        fallback: 'claude',
       });
       const before = readFileSync(f.file),
         record = readFileSync(sessionFile('native-without-seat'));

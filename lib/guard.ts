@@ -45,7 +45,7 @@ import { contactSocketPath, wardenDeadLine, wardenPriorExitLine } from './status
 import { ensureWarden, handOverContactPoints, handOverWake } from './warden.js';
 import { driverOf } from './drivers.js';
 import { GUARD_START_EVENT } from '../dist/hooks.js';
-import { SHIPPED_REGISTRY } from '../dist/index.js';
+import { SHIPPED_REGISTRY, unboundContact } from '../dist/index.js';
 import { participantHealth } from '../dist/supervisor.js';
 import { appendThroughputObservation } from './model-routing/telemetry.js';
 
@@ -640,8 +640,6 @@ async function decide(
   const meta = readTask(identity.home, task);
   if (meta.status !== 'active') return null;
   const addr = identity.role;
-  // Both doors are operations of this record's DRIVER — the guard knows no harness name.
-  const driver = driverOf(participantOf(meta, addr));
   // A foreign mailbox — nothing to guard: "fetch the mailbox" would be a lie. No-identity
   // proves nothing either way, so it takes the same route as a proved-foreign session.
   const own = ownershipAt(identity.home, task, addr, session);
@@ -650,19 +648,23 @@ async function decide(
   }
   // The address is bound to ANOTHER session — this one writes nothing for it. The refusal
   // goes to the warden journal: a silent skip here looks exactly like a clean pass.
+  const participant = participantOf(meta, addr);
+  if (!participant) return null;
+  const driver = unboundContact(participant) ? null : driverOf(participant);
+  if (!driver && own.right !== 'owner' && !holdsSession(participant, session)) return null;
   const held = foreignSession(identity.home, task, addr, session);
   if (held) {
-    driver.sayForeignWrite!(identity.home, task, addr, held, session, 'turn-end mark');
+    driver?.sayForeignWrite?.(identity.home, task, addr, held, session, 'turn-end mark');
     return null;
   }
 
-  rememberThroughput(identity.home, task, addr, participantOf(meta, addr), event);
+  rememberThroughput(identity.home, task, addr, participant, event);
   // The warden reads this path to tell a turn waiting on its user from a dropped knock.
   rememberTranscript(identity.home, task, addr, session, event);
 
   // The guard is the main warden reviver — it alone runs on every turn end. The session is
   // passed EXPLICITLY: without it the record lands with no owner stamp and is wiped each turn.
-  handOverWake(driver, identity.home, task, addr, env, session);
+  if (driver) handOverWake(driver, identity.home, task, addr, env, session);
   // Every OTHER task this session owns gets the same socket: it has no binding of its own, and the
   // first bus call for it is what used to hand one over — which is exactly what never came.
   handOverContactPoints(identity.home, { env, session });

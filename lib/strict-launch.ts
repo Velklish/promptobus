@@ -23,7 +23,7 @@ import {
   validateHostPreparation,
 } from './checkout-write-plan.js';
 import type { LibDriver, LibLaunchPlan } from './driver-runtime.js';
-import { driverByHarness, liftDriver, REGISTRY, roleHarnessRefusal } from './drivers.js';
+import { driverByHarness, REGISTRY, roleHarnessRefusal } from './drivers.js';
 import { supportsManagedRoot } from './managed-root.js';
 import type { GuardInput } from './guard.js';
 import { normalizeContextDeclaration } from './participant-context.js';
@@ -232,7 +232,7 @@ export function validateLaunchHarness(
 ) {
   if (!explicitHarness || explicitHarness.trim() !== explicitHarness)
     throw new GateError('--harness requires a non-empty harness id');
-  const driver = liftDriver(explicitHarness);
+  const driver = driverByHarness(explicitHarness);
   if (allowedHarnesses && !allowedHarnesses.includes(driver.id))
     throw new GateError(`--harness ${driver.id}: not supported for ${role}`);
   if (!resolved.strict && !resolved.harnesses.length) noCandidates(resolved, role);
@@ -301,14 +301,6 @@ export async function chooseLaunchHarness(resolved: LaunchHarnesses, options: Ch
   if (!picked || !resolved.eligible.includes(picked))
     throw new GateError(`Harness selection required for ${role}: expected one of ${resolved.eligible.join(', ')}`);
   return picked;
-}
-
-export function validateStrictExplicitHarness(strict: StrictHarnessResolution, id: string, input: LaunchRole) {
-  validateLaunchHarness({ ...strict, strict, sourcePath: strict.selection.sourcePath }, id, input);
-}
-
-export function chooseStrictHarness(strict: StrictHarnessResolution, options: Choice) {
-  return chooseLaunchHarness({ ...strict, strict, sourcePath: strict.selection.sourcePath }, options);
 }
 
 export function resolveStrictContextTask(
@@ -570,7 +562,7 @@ export async function prepareStrictCheckoutWrite(
   return context;
 }
 
-export async function ensureStrictCursorAssignmentExclude(
+export async function ensureStrictAssignmentExclude(
   strictLaunch: StrictLaunchContext | null | undefined,
   launch: Pick<LibLaunchPlan, 'files' | 'service'>,
 ): Promise<void> {

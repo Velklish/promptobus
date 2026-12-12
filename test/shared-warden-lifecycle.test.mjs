@@ -355,7 +355,7 @@ test('only live sessions receive pushes and a recorded Stop overrides a stale sn
   );
 });
 
-test('historical records require driver proof even when a fallback is configured', async () => {
+test('historical records without proof never reach the registered drivers', async () => {
   // Historical records without explicit harness: proved origin resolves its driver, unproved refuses without guessing.
   const HIST_TASK = 'hist-harness-t20261206-010000';
   createTask(HOME, { id: HIST_TASK, title: 'historical harness provenance' });
@@ -413,12 +413,7 @@ test('historical records require driver proof even when a fallback is configured
       'codex',
       'proved historical record without harness field resolves its proven driver',
     );
-    let unprovedThrew = false;
-    try {
-      driverOf(unprovedRec);
-    } catch (e) {
-      unprovedThrew = /harness «unknown» is unknown/.test(e.message);
-    }
+    assert.throws(() => driverOf(unprovedRec), /participant harness is not named/);
     const snapHist = snapshotOf([provedRec, { ...unprovedRec, harness: undefined }]);
     const statusOut = capture(() => status(ROOT, { task: HIST_TASK }));
     let stopCode = 0;
@@ -455,12 +450,11 @@ test('historical records require driver proof even when a fallback is configured
       else process.env.CODEX_THREAD_ID = origSessionEnv;
     }
     const roundUnproved = await supervisorRound(HOME, HIST_TASK, {
-      registry: { drivers: { claude: REGISTRY.drivers.claude, codex: REGISTRY.drivers.codex }, fallback: null },
+      registry: { drivers: { claude: REGISTRY.drivers.claude, codex: REGISTRY.drivers.codex } },
       sessions: { 'worker:proved': { state: 'gone', busy: false, stall: null, id: null } },
     });
     assert.ok(
-      unprovedThrew &&
-        claudeInspectCalls === 0 &&
+      claudeInspectCalls === 0 &&
         snapHist['worker:unproved']?.state === 'unknown' &&
         snapHist['worker:proved']?.state === 'gone' &&
         statusOut.includes('harness unknown') &&
@@ -471,7 +465,7 @@ test('historical records require driver proof even when a fallback is configured
         !/claude/.test(stopFailed) &&
         roundUnproved.events.some((e) => e.includes('nothing to wake with worker:unproved')) &&
         peekInbox(HOME, HIST_TASK, 'worker:unproved').messages.length === 1,
-      `unproven historical record shows unknown harness, never guesses claude, refuses stop, and leaves mail in mailbox — ${JSON.stringify({ unprovedThrew, claudeInspectCalls, snapHist, statusOut, stopFailed, roundUnproved })}`,
+      `unproven historical record shows unknown harness, never guesses claude, refuses stop, and leaves mail in mailbox — ${JSON.stringify({ claudeInspectCalls, snapHist, statusOut, stopFailed, roundUnproved })}`,
     );
   } finally {
     REGISTRY.drivers.claude.inspect = origClaudeInspect;

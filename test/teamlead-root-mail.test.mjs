@@ -632,7 +632,11 @@ for (const tagged of [false, true])
     store
       .bus(home)
       .sendSync(ROOT, { from: address, to: [`teamlead-${slug}`], type: 'question', body: 'knock the child' });
-    const wake = store.writeWake(home, task, address, { socket: path.join(stand, 'promptobus.json'), session: old });
+    const wake = registerWake(home, task, address, {
+      CLAUDE_CODE_SESSION_ID: old,
+      CLAUDE_CODE_MESSAGING_SOCKET: path.join(stand, 'promptobus.json'),
+    });
+    assert.ok(wake);
     const first = Date.parse(wake.at) + 1,
       later = first + (KNOCK_RETRY_SEC + 1) * 1000;
     await wardenRound(home, task, { now: first, knock: async () => ({ ok: false, error: 'ENOENT' }) });

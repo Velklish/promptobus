@@ -575,8 +575,12 @@ Differences from the legacy store are not cosmetic, and both were named by a dec
 
 1. **The owner is a participant like any other.** It has `harness`, `mode`,
    `sessionRef`, and `capabilities`, and it is written when the task is
-   created. v1 has no harness fallback at all: it was added to the registry
-   exactly for the owner record that legacy `createTask` wrote without that field.
+   created. When the writer cannot establish the harness, it writes `unknown`.
+   A reader needs a declared ID or matching session evidence to select a driver.
+   Sessionless root routes identify the parent task by address and carry no driver authority.
+   An attached owner, teamlead or peer may register a contact point when the
+   authorized session matches the driver's resolved identity. This does not
+   replace the identity of a managed launch.
 2. **Updating a participant is a field patch, not a whole-record replace.**
    In legacy `upsertParticipant` a second call that adds one field must put
    back THE SAME record — otherwise the first call's fields vanish in

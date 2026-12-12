@@ -109,7 +109,7 @@ const tmuxSessions = (options) => requiredTmuxSessions(readTmuxSessions, options
 const resolvedTmux = tmuxBin({ env: process.env });
 if (resolvedTmux !== path.join(SB, 'bin', 'tmux'))
   throw new Error(`Cursor fixture did not resolve its own tmux: ${resolvedTmux}`);
-const { liftDriver, REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
+const { driverByHarness, REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
 const { liftHarness, skillsNote, writeLaunchFiles } = await import(path.join(here, '..', 'lib', 'spawn.js'));
 const { approverLayer } = await import(path.join(here, '..', 'lib', 'approver.js'));
 const { guardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
@@ -126,11 +126,6 @@ const ORCH_SESSION = `orch-cursor-${process.pid}`;
 await test('cursor resolves its own registration and recorded identity', () => assertDriver('cursor', cursorDriver));
 await test('registry exposes exactly the installed harnesses', () =>
   assert.deepEqual(Object.keys(REGISTRY.drivers).sort(), ['claude', 'codex', 'cursor', 'opencode']));
-await test('legacy liftDriver keeps the unnamed Claude mapping', () => {
-  assert.equal(liftDriver().id, 'claude');
-  assert.equal(liftDriver(null).id, 'claude');
-  assert.equal(liftDriver('').id, 'claude');
-});
 const approverReviewCommand = `promptobus review "/recorded/subject" --approver --task ${TASK}`;
 for (const kind of ['gone', 'stale']) {
   await test(`${kind} Cursor approver route relifts the recorded subject with --approver`, () => {
@@ -159,7 +154,7 @@ function thrown(fn) {
   }
 }
 
-const unknown = thrown(() => liftDriver('no-such'));
+const unknown = thrown(() => driverByHarness('no-such'));
 await test('an unknown harness is refused at the registry door, with the list of known ones', () => {
   assert.ok(unknown.threw, unknown.msg);
   assert.match(String(unknown.msg), /no-such/, unknown.msg);

@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import {
   beatRound,
+  ownerOf,
   reportResets,
   ROUND_FAIL_LIMIT,
   snapshotSessions,
@@ -31,18 +32,10 @@ import {
   TICK_MS,
 } from '../dist/index.js';
 import { readWardenMark } from '../dist/sidecar.js';
-import {
-  driverOf,
-  forgetSessions,
-  knockRegistry,
-  participantsWithProvedHarness,
-  recordCoreRegistry,
-  REGISTRY,
-  snapshotOf,
-} from './drivers.js';
+import { contactDriver, driverOf, forgetSessions, knockRegistry, REGISTRY, snapshotOf } from './drivers.js';
 import { stallLine } from './status.js';
 
-import type { LibDriver, LibRegistry } from './driver-runtime.js';
+import { coreRegistry, type LibDriver, type LibRegistry } from './driver-runtime.js';
 import type { FSWatcher } from 'node:fs';
 import type { PromptobusHost, SessionSnapshot, StalledParticipant, WardenMark } from '../dist/index.js';
 
@@ -119,7 +112,7 @@ export function wardenRound(
   return supervisorRound(home, task, {
     now,
     sessions,
-    registry: recordCoreRegistry(knockRegistry(knock)),
+    registry: coreRegistry(knockRegistry(knock)),
     mailboxes: participantSlots(home, task),
   });
 }
@@ -153,7 +146,7 @@ export async function reportStalls(
     mailboxes,
   });
   const reported = await reportResets(home, task, fresh, {
-    registry: recordCoreRegistry(knockRegistry(knock)),
+    registry: coreRegistry(knockRegistry(knock)),
     now,
     mailboxes,
   });
@@ -296,8 +289,10 @@ export function handOverContactPoints(home: string, { env = process.env, session
   try {
     for (const meta of orchestratedTasks(home, session)) {
       try {
-        const driver = driverOf(participantOf(readTask(home, meta.id), ORCHESTRATOR));
-        if (handOverWake(driver, home, meta.id, ORCHESTRATOR, env, session)) taken.push(meta.id);
+        const owner = participantOf(readTask(home, meta.id), ORCHESTRATOR);
+        if (!owner || ownerOf(owner) !== session) continue;
+        const driver = owner.metadata.sessionRecord ? driverOf(owner) : contactDriver(owner, env, session);
+        if (driver && handOverWake(driver, home, meta.id, ORCHESTRATOR, env, session)) taken.push(meta.id);
       } catch {
         // A broken contact must not suppress the other tasks.
       }
@@ -364,7 +359,7 @@ export async function runTaskWarden({
     const addrsOf = () =>
       (readTask(home, task).participants ?? []).flatMap((p) => (addressOf(p) ? [addressOf(p)!] : []));
     const snapshot = (participants: Parameters<typeof snapshotOf>[0]) =>
-      snapshotSessions(participantsWithProvedHarness(participants, registry.drivers), recordCoreRegistry(registry));
+      snapshotSessions(participants, coreRegistry(registry));
     watcher = watchInboxes(home, task, addrsOf(), signal);
     let lastBeat = Date.now(),
       failures = 0;
@@ -379,7 +374,7 @@ export async function runTaskWarden({
       try {
         if (sessions === undefined) sessions = snapshot(readTask(home, task).participants);
         const mailboxes = participantSlots(home, task);
-        const tick = await supervisorRound(home, task, { sessions, registry: recordCoreRegistry(registry), mailboxes });
+        const tick = await supervisorRound(home, task, { sessions, registry: coreRegistry(registry), mailboxes });
         if (signal?.aborted) {
           why = 'warden task aborted';
           break;
@@ -396,7 +391,7 @@ export async function runTaskWarden({
           // Stalls into the journal BEFORE the verdict: after it, the task's last stall
           // would not make the round on which `beatRound` decides to exit.
           const fresh = await stallRound(home, task, { sessions, mailboxes });
-          const reported = await reportResets(home, task, fresh, { registry: recordCoreRegistry(registry), mailboxes });
+          const reported = await reportResets(home, task, fresh, { registry: coreRegistry(registry), mailboxes });
           for (const line of [...(await host.formatStalls(task, fresh)), ...reported]) {
             logWarden(home, task, line);
           }

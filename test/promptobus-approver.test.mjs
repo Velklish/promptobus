@@ -103,7 +103,7 @@ const briefNames = (home, taskId) =>
     ? readdirSync(store.filesDir(home, taskId)).filter((name) => name.startsWith('brief-'))
     : [];
 const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
-const { stop, stopSelection } = await import(path.join(here, '..', 'lib', 'stop.js'));
+const { stop } = await import(path.join(here, '..', 'lib', 'stop.js'));
 const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
 const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
 
@@ -878,6 +878,7 @@ describe('approver lifted from the worker worktree', () => {
 
     assert.match(reliftLine, /approver:warden/);
     assert.match(reliftLine, /--approver/);
+    assert.match(reliftLine, /--harness claude/);
     assert.ok(reliftLine.includes(`"${LIVE_WT}"`), reliftLine);
     assert.ok(!reliftLine.includes(`"${LIVE_REPO}"`), reliftLine);
     assert.doesNotMatch(reliftLine, /approver:promptobus/);
@@ -933,7 +934,6 @@ describe('approver lifted from the worker worktree', () => {
           sweepParticipant() {},
         },
       },
-      fallback: 'claude',
     });
     const sweepAddress = (address) => sweep(LIVE_WS, { task: LIVE_TASK, address }, { registry });
     return { registry, stops, sweepAddress };
@@ -1004,10 +1004,8 @@ describe('approver lifted from the worker worktree', () => {
     assert.ok(existsSync(lifecycleTree));
     assert.deepEqual(stops, []);
     await capture(() => stop(LIVE_WS, { task: LIVE_TASK, address }, { registry }));
-    // The selection API and bound dispatch were introduced together. Never accept unbound Stop on that API.
-    const method = stopSelection ? 'stopBound' : 'stop';
-    if (stopSelection) assert.equal(typeof claudeDriver.stopBound, 'function');
-    assert.deepEqual(stops, [{ method, ref: liveApprover.sessionRef }]);
+    assert.equal(typeof claudeDriver.stopBound, 'function');
+    assert.deepEqual(stops, [{ method: 'stopBound', ref: liveApprover.sessionRef }]);
     const out = await capture(() => sweepAddress(address));
     assert.equal(existsSync(lifecycleTree), false, out);
     assert.equal(branchExists(LIVE_REPO, lifecycleBranch), false, out);
@@ -1258,7 +1256,7 @@ describe('approver worktree generations', () => {
       inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
       sweepParticipant: () => {},
     };
-    const deadApprReg = createRegistry({ drivers: { claude: deadApprDriver }, fallback: 'claude' });
+    const deadApprReg = createRegistry({ drivers: { claude: deadApprDriver } });
     store.bindSessionIdentity(() => ({ id: 'owner-appr-gen' }));
 
     t.after(() => store.bindSessionIdentity(null));

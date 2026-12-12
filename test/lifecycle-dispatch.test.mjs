@@ -48,6 +48,7 @@ test('a polling owner cannot interrupt wake handover to the next task', (t) => {
   const [first, next] = store.orchestratedTasks(home, session);
   const owner = store.participantOf(first, 'orchestrator');
   store.upsertParticipant(home, first.id, { ...owner, harness: 'poll' });
+  store.upsertParticipant(home, next.id, { ...store.participantOf(next, 'orchestrator'), harness: 'claude' });
   const wake = t.mock.method(REGISTRY.drivers.claude, 'registerWake', () => true);
   assert.deepEqual(handOverContactPoints(home, { env, session }), [next.id]);
   assert.deepEqual(wake.mock.calls[0].arguments, [home, next.id, 'orchestrator', env, session]);

@@ -6,6 +6,7 @@ import { hostOf } from './host.js';
 import {
   addressOf,
   addressesOf,
+  GateError,
   ORCHESTRATOR,
   ownerRoute,
   ownership,
@@ -17,13 +18,18 @@ import {
   upsertParticipant,
   withTaskLock,
 } from './store.js';
-import { driverOrLift, snapshotOf } from './drivers.js';
+import { driverOf, snapshotOf } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { abandonmentAllowsClose } from './native-lifecycle.js';
 
 function whyUnknown(participant: ParticipantV1) {
   const sessions = snapshotOf([participant]);
-  return unknownWhy(participant, sessions, driverOrLift(participant));
+  try {
+    return unknownWhy(participant, sessions, driverOf(participant));
+  } catch (error) {
+    if (error instanceof GateError) return error.message;
+    throw error;
+  }
 }
 
 function reasonOf(participant: ParticipantV1) {

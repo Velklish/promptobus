@@ -6,9 +6,22 @@ import path from 'node:path';
 import test from 'node:test';
 
 const { busConnection } = await import('../lib/server.js');
-const { bus, createTask, participantRecord, readWake, taskOwner, upsertParticipant, wakeFile, writeWake } =
-  await import('../lib/store.js');
-const { bindSharedWarden } = await import('../lib/warden.js');
+const {
+  bus,
+  changePeerLink,
+  withIdentityEnvironment,
+  participantOf,
+  createTask,
+  participantRecord,
+  readWake,
+  readTask,
+  sendMessage,
+  taskOwner,
+  upsertParticipant,
+  wakeFile,
+  writeWake,
+} = await import('../lib/store.js');
+const { bindSharedWarden, handOverContactPoints, wardenRound } = await import('../lib/warden.js');
 const { registerWake: registerOpenCodeWake } = await import('../lib/driver-opencode.js');
 
 function fixture(t) {
@@ -43,6 +56,110 @@ const inspect = (connection, task) => {
   assert.equal(reply?.isError, undefined);
   assert.match(reply?.content[0]?.text, /^task /);
 };
+
+test('an attached owner uses only its own resolved identity when the task is created', (t) => {
+  const { home } = fixture(t);
+  const owner = 'verified-session';
+  const env = { CODEX_THREAD_ID: owner };
+  const make = (env, owner, id) =>
+    withIdentityEnvironment(env, () => {
+      const task = createTask(home, { id, owner });
+      return participantOf(task, 'orchestrator').harness;
+    });
+  assert.equal(make(env, undefined, 't20261119-090010'), 'codex');
+  assert.equal(make(env, owner, 't20261119-090011'), 'codex');
+  assert.equal(make(env, 'foreign', 't20261119-090012'), 'unknown');
+  assert.equal(make(env, null, 't20261119-090013'), 'unknown');
+  assert.equal(make({ ...env, CLAUDE_CODE_SESSION_ID: 'foreign' }, owner, 't20261119-090014'), 'unknown');
+});
+
+test('a later resolved session can hand over a contact only to its own attached tasks', (t) => {
+  const { home, cwd } = fixture(t);
+  const session = 'late-owner';
+  const socket = path.join(cwd, 'late.sock');
+  const env = { CLAUDE_CODE_SESSION_ID: session, CLAUDE_CODE_MESSAGING_SOCKET: socket };
+  const make = (id, owner) => withIdentityEnvironment({}, () => createTask(home, { id, owner }));
+  const owned = make('t20261119-090020', session);
+  const foreign = make('t20261119-090021', 'other');
+  const ownerless = make('t20261119-090022', null);
+  const managed = make('t20261119-090023', session);
+  const owner = participantOf(owned, 'orchestrator');
+  assert.equal(owner.harness, 'unknown');
+  assert.equal(owner.mode, 'attached');
+  upsertParticipant(home, managed.id, { ...participantOf(managed, 'orchestrator'), mode: 'managed' });
+
+  for (const identity of [{}, { CLAUDE_CODE_SESSION_ID: 'other' }, { ...env, CODEX_THREAD_ID: session }]) {
+    const source = { CLAUDE_CODE_MESSAGING_SOCKET: socket, ...identity };
+    assert.deepEqual(handOverContactPoints(home, { env: source, session }), []);
+    assert.equal(readWake(home, owned.id, 'orchestrator'), null);
+  }
+  assert.deepEqual(handOverContactPoints(home, { env, session }), [owned.id]);
+  assert.equal(readWake(home, owned.id, 'orchestrator')?.socket, socket);
+  assert.equal(readWake(home, owned.id, 'orchestrator')?.session, session);
+  for (const task of [foreign, ownerless, managed])
+    assert.equal(readWake(home, task.id, 'orchestrator'), null, task.id);
+});
+
+test('a late owner contact only routes postcards while the same attached owner holds the task', async (t) => {
+  const { home, cwd } = fixture(t);
+  const session = 'late-owner';
+  const env = { CLAUDE_CODE_SESSION_ID: session, CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'owner.sock') };
+  const id = 't20261119-090024';
+  withIdentityEnvironment({}, () => createTask(home, { id, owner: session }));
+  const owner = participantOf(readTask(home, id), 'orchestrator');
+  assert.equal(owner.harness, 'unknown');
+  upsertParticipant(home, id, participantRecord('worker:one', { harness: 'claude' }));
+  sendMessage(home, id, { from: 'worker:one', to: 'orchestrator', type: 'status', body: 'first report' });
+  const calls = [];
+  const round = () =>
+    wardenRound(home, id, {
+      knock(endpoint) {
+        calls.push(endpoint.socket);
+        return { ok: true };
+      },
+    });
+  await round();
+  assert.deepEqual(calls, [], 'progress alone needs no postcard');
+  sendMessage(home, id, { from: 'worker:one', to: 'orchestrator', type: 'question', body: 'which route?' });
+  const point = { socket: env.CLAUDE_CODE_MESSAGING_SOCKET, session, deliveryHarness: 'claude' };
+  const raw = writeWake(home, id, 'orchestrator', point);
+  assert.equal(raw.deliveryHarness, undefined);
+  await round();
+  assert.deepEqual(calls, [], 'a raw contact cannot supply a missing driver');
+  assert.deepEqual(handOverContactPoints(home, { env, session }), [id]);
+  assert.deepEqual(participantOf(readTask(home, id), 'orchestrator'), owner);
+  assert.equal(readWake(home, id, 'orchestrator').deliveryHarness, 'claude');
+  for (const changed of [
+    { mode: 'managed' },
+    { metadata: { ...owner.metadata, owner: 'other' } },
+    { harness: 'claude' },
+  ]) {
+    upsertParticipant(home, id, { ...owner, ...changed });
+    await round();
+    assert.deepEqual(calls, [], JSON.stringify(changed));
+  }
+  upsertParticipant(home, id, owner);
+  await round();
+  assert.deepEqual(calls, [env.CLAUDE_CODE_MESSAGING_SOCKET]);
+});
+
+test('a sessionless peer hands off a contact only to its authenticated owner', (t) => {
+  const { home, cwd, demands, connect } = fixture(t);
+  const a = 't20261119-090015';
+  const b = 't20261119-090016';
+  createTask(home, { id: a, owner: 'first-owner', adapter: { slug: 'first' } });
+  createTask(home, { id: b, owner: 'peer-owner', adapter: { slug: 'second' } });
+  const peer = changePeerLink(home, a, b, { session: 'first-owner' }).a;
+  const socket = path.join(cwd, 'peer.sock');
+  const join = (session) =>
+    initialize(connect(a, peer, { CLAUDE_CODE_SESSION_ID: session, CLAUDE_CODE_MESSAGING_SOCKET: socket }));
+  join('foreign-session');
+  assert.equal(readWake(home, a, peer), null);
+  assert.deepEqual(demands, []);
+  join('peer-owner');
+  assert.equal(readWake(home, a, peer)?.socket, socket);
+  assert.deepEqual(demands, [[home, a]]);
+});
 
 test('ordinary joins hand off to the real store for a worker, owner, ownerless task and teamlead alias', (t) => {
   const { home, cwd, demands, connect } = fixture(t);
@@ -92,7 +209,7 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
   const worker = 'worker:fixture',
     codex = 'worker:codex-fixture',
     claude = 'worker:claude-fixture';
-  upsertParticipant(home, source, participantRecord(worker, { sessionId: 'fixture-worker' }));
+  upsertParticipant(home, source, participantRecord(worker, { harness: 'claude', sessionId: 'fixture-worker' }));
   const connection = connect(source, worker, {
     CLAUDE_CODE_SESSION_ID: 'fixture-worker',
     CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'new.sock'),
@@ -103,7 +220,7 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
   assert.equal(existsSync(absent), false);
   assert.deepEqual(demands, []);
 
-  upsertParticipant(home, target, participantRecord(worker, { sessionId: 'fixture-holder' }));
+  upsertParticipant(home, target, participantRecord(worker, { harness: 'claude', sessionId: 'fixture-holder' }));
   writeWake(home, target, worker, { socket: path.join(cwd, 'old.sock'), session: 'fixture-holder' });
   const existing = readFileSync(absent);
   inspect(connection, target);
@@ -136,7 +253,11 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
   assert.deepEqual(demands, [[home, target]]);
 
   const handshake = path.join(cwd, 'claude.json');
-  upsertParticipant(home, target, participantRecord(claude, { sessionId: 'fixture-claude', sessionRecord: handshake }));
+  upsertParticipant(
+    home,
+    target,
+    participantRecord(claude, { harness: 'claude', sessionId: 'fixture-claude', sessionRecord: handshake }),
+  );
   const binding = JSON.stringify({ home, task: target, address: claude, sessionId: 'fixture-other-claude' });
   writeFileSync(handshake, binding);
   initialize(

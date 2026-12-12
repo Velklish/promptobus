@@ -29,7 +29,6 @@ const git = (cwd, ...args) =>
 const OWNER = 'sess-orchestrator';
 const APPROVER = 'sess-approver';
 let SESSION = OWNER;
-store.bindSessionIdentity(() => ({ id: SESSION }));
 
 const REPO = path.join(SB, 'repo');
 mkdirSync(REPO, { recursive: true });
@@ -92,7 +91,10 @@ rmSync(VANISHED, { recursive: true, force: true });
 
 const TASK = 'sweep-t20260913-120000';
 const ago = (min) => new Date(Date.now() - min * 60 * 1000).toISOString();
-store.createTask(HOME, { id: TASK, title: 'cleaning up one accepted piece', owner: OWNER });
+store.withIdentityEnvironment({ CLAUDE_CODE_SESSION_ID: OWNER }, () =>
+  store.createTask(HOME, { id: TASK, title: 'cleaning up one accepted piece', owner: OWNER }),
+);
+store.bindSessionIdentity(() => ({ id: SESSION }));
 
 const piece = (address, worktree) => {
   const info = generations.get(worktree);
@@ -265,7 +267,7 @@ function fakeRegistry() {
       swept.push(`${p?.metadata?.address}@${taskId}`);
     },
   };
-  return { registry: bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' }), swept };
+  return { registry: bus.createRegistry({ drivers: { claude: driver } }), swept };
 }
 const stand = fakeRegistry();
 const run = (address) => capture(async () => sweep(HOST, { task: TASK, address }, { registry: stand.registry }));
@@ -771,6 +773,7 @@ await test('Closing after sweep records throughput, latency and counts', async (
     rows.some(
       (r) =>
         r.role === 'orchestrator' &&
+        r.harness === 'claude' &&
         r.model === null &&
         r.tokens?.input === null &&
         r.tokens?.reason === 'session_log_unavailable',

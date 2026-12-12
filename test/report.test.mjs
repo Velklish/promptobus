@@ -320,7 +320,7 @@ describe('reporter on the root bus', () => {
     };
     await capture(() =>
       stopManaged(HOME, TASK, {
-        registry: createRegistry({ drivers: { claude: fake }, fallback: 'claude' }),
+        registry: createRegistry({ drivers: { claude: fake } }),
       }),
     );
     assert.ok(stopped.includes('reporter-session'), stopped.join(', '));

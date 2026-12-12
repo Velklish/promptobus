@@ -659,7 +659,7 @@ function seedExample(usedPercent) {
         schemaVersion: 2,
         takenAt: at,
         harnesses: {
-          example: {
+          claude: {
             state: 'available',
             reason: null,
             message: 'authenticated',
@@ -692,21 +692,26 @@ function seedExample(usedPercent) {
 }
 async function closeRoutedWorker() {
   const SB6 = makeSandbox('promptobus-telemetry-routed-');
-  writeHostConfig(SB6, { tools: ['example'] });
+  writeHostConfig(SB6, { tools: ['claude'] });
   const HOME6 = path.join(SB6, '.promptobus');
   const host6 = hostOf(SB6);
 
+  const catalog = JSON.parse(readFileSync(path.join(FIXTURES, 'catalog.json'), 'utf8'));
+  const catalogFile = path.join(SB6, 'catalog.json');
+  for (const tuple of catalog.tuples) if (tuple.harness === 'example') tuple.harness = 'claude';
+  writeFileSync(catalogFile, JSON.stringify(catalog));
   seedExample(40);
   const ctx = await routingContext(host6, {
     strategy: 'balanced',
     role: 'worker',
     model: 'example-deep',
     dryRun: true,
-    catalogFile: path.join(FIXTURES, 'catalog.json'),
-    adapterFor: adapterMap({ example: availableStub() }),
+    catalogFile,
+    adapterFor: adapterMap({ claude: availableStub() }),
   });
   const decision = ctx.decide();
   const routed = routingMetadata(decision, ctx.snapshot);
+  assert.equal(routed.harness, 'claude');
   assert.equal(routed.windows.length, 2);
   assert.ok(routed.windows.every((w) => typeof w.usedPercent === 'number'));
 
@@ -727,7 +732,7 @@ async function closeRoutedWorker() {
       task: TASK6,
       snapshot: noSessions,
       adapterFor: adapterMap({
-        example: answeringStub({
+        claude: answeringStub({
           state: 'available',
           reason: null,
           message: 'refreshed',

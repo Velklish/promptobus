@@ -218,7 +218,9 @@ test('OpenCode root done requires a bound Stop receipt and caller identity', opt
   }
   writeFileSync(receipt.receiptFile, saved);
   writePrivate(file, { launchId: 'replacement' });
-  await assert.rejects(close(), /unresolved/);
+  await assert.rejects(close(), /participant orchestrator: managed session origin is unproved — task stays open/);
+  assert.equal(readTask(home, task).status, 'active');
+  assert.deepEqual(owner().metadata.nativeStop, receipt);
   rmSync(file);
   for (const env of [{}, { CLAUDE_CODE_SESSION_ID: 'foreign' }]) {
     const denied = await withIdentityEnvironment(env, () => expectFail(() => done(host, { task })));

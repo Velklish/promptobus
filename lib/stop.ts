@@ -1,6 +1,6 @@
 import { liveReservations, prepareRefusedSeatRetirement, recoverLiveSeat } from './live-reservation.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { LibRegistry } from './driver-runtime.js';
+import { coreRegistry, type LibRegistry } from './driver-runtime.js';
 // Stop ONE participant's session and leave the task open. Why a verb of its own rather
 // than a flag on `done` or `dismiss`: ADR-012, and 03-cli § Status, done, dismiss…
 import { ok, info, warn, fail } from './util.js';
@@ -22,7 +22,7 @@ import {
   withTaskLock,
 } from './store.js';
 import { isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
-import { provedRecordHarness, recordCoreRegistry, REGISTRY } from './drivers.js';
+import { provedRecordHarness, REGISTRY } from './drivers.js';
 import { participantSession, unknownWhy } from './status.js';
 
 import type { ParticipantV1, StopSelection } from '../dist/index.js';
@@ -177,7 +177,7 @@ export async function stop(
   }
   const sessions = withTaskLock(home, id, () => {
     verifySelection();
-    return snapshotSessions([recordParticipant], recordCoreRegistry(registry));
+    return snapshotSessions([recordParticipant], coreRegistry(registry));
   });
   const state = participantSession(recordParticipant, sessions);
   if (state === 'unknown') {
@@ -203,7 +203,7 @@ export async function stop(
     session !== '' &&
     session === p!.metadata.sessionId;
   const r = await withTaskLock(home, id, () => {
-    return stopParticipant(recordParticipant, recordCoreRegistry(registry), {
+    return stopParticipant(p, coreRegistry(registry), {
       deferSelf,
       selection: { ...selection!, inactive },
     });

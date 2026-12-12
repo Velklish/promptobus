@@ -95,7 +95,7 @@ check(
 const idle = (registry) => requireNativeIdle(home, store.readTask(home, task), null, { registry });
 assert.throws(() => idle(), /unresolved/, 'isolated lifecycle has no implicit driver');
 const { codexDriver } = await import('../lib/driver-codex.js');
-assert.throws(() => idle({ drivers: { other: codexDriver }, fallback: 'other' }), /unresolved/);
+assert.throws(() => idle({ drivers: { other: codexDriver } }), /unresolved/);
 assert.doesNotThrow(() => idle({ drivers: { codex: codexDriver } }));
 await import('../lib/drivers.js');
 assert.doesNotThrow(() => idle(), 'registered driver consumes the retained implicit proof');

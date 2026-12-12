@@ -54,12 +54,12 @@ function fakeRegistry(reply = () => ({ ok: true, stopped: true, note: 'closed' }
       return reply(ref);
     },
   };
-  return { registry: bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' }), calls };
+  return { registry: bus.createRegistry({ drivers: { claude: driver } }), calls };
 }
 
 const TASK = 'done-t20260901-230000';
 store.createTask(HOME, { id: TASK, title: 'cleanup stops the sessions', owner: null });
-store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api', { name: 'sess-worker' }));
+store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api', { harness: 'claude', name: 'sess-worker' }));
 store.upsertParticipant(
   HOME,
   TASK,
@@ -298,7 +298,11 @@ await test('Journal retention runs after worktree cleanup and protects young and
   store.upsertParticipant(
     sweepHome,
     SWEEP_HELD,
-    store.participantRecord('worker:ostavshiysya', { repoAbs: path.join(SB, 'sweep-repo'), worktree: heldTree }),
+    store.participantRecord('worker:ostavshiysya', {
+      harness: 'claude',
+      repoAbs: path.join(SB, 'sweep-repo'),
+      worktree: heldTree,
+    }),
   );
   const SWEEP_ACTIVE = 'sweep-zhivaya-t20260902-040000';
   store.createTask(sweepHome, { id: SWEEP_ACTIVE, title: 'a live run', owner: null });

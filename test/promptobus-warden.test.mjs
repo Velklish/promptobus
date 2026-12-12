@@ -16,7 +16,16 @@ import {
 import path from 'node:path';
 
 import { scheduled, receipt, bounded } from './fixture-order.mjs';
-import { listenTestSocket, makeSandbox, makeSockPath, snapshotOfList, stubCommand, withStubPath } from './sandbox.mjs';
+import {
+  createClaudeTask,
+  claudeParticipant,
+  listenTestSocket,
+  makeSandbox,
+  makeSockPath,
+  snapshotOfList,
+  stubCommand,
+  withStubPath,
+} from './sandbox.mjs';
 import { capture, quiet } from './console.mjs';
 
 import * as store from '../lib/store.js';
@@ -64,15 +73,15 @@ const TASK = 'sup-t20260829-150000';
 const SESSION = 'sess-sup-0001';
 
 const HOST = hostOf(SB);
-store.createTask(HOME, { id: TASK, title: 'the task warden', owner: SESSION });
-store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api'));
+createClaudeTask(HOME, { id: TASK, title: 'the task warden', owner: SESSION });
+store.upsertParticipant(HOME, TASK, claudeParticipant('worker:api'));
 
 const send = (to, body) => store.sendMessage(HOME, TASK, { from: 'orchestrator', to, type: 'task', body });
 const health = () => store.readHealth(HOME, TASK);
 
 const snap = (task, list) => snapshotOfList(store.readTask(HOME, task).participants, list);
 
-const asRecords = (ps) => ps.map((p) => (p.metadata ? p : store.participantRecord(p.address, p)));
+const asRecords = (ps) => ps.map((p) => (p.metadata ? p : claudeParticipant(p.address, p)));
 const asRecord = (p) => asRecords([p])[0];
 const blocked = (task, ps, list) => {
   const recs = asRecords(ps);
@@ -97,7 +106,7 @@ function giveSocket(task, address, socket, token) {
 const sockPath = makeSockPath('a2s-');
 const SOCK = sockPath('w');
 const DIAG = 'sup-diag-t20260829-170000';
-store.createTask(HOME, { id: DIAG, title: 'participant state diagnostics' });
+createClaudeTask(HOME, { id: DIAG, title: 'participant state diagnostics' });
 const freshStalls = (task, probe) => {
   const { fresh, current } = pendingStalls(HOME, task, probe);
   commitStalls(HOME, task, current);
@@ -148,8 +157,8 @@ async function recordCards(t, endpoint, cards) {
 
 test('progress stays quiet across retries and does not advance question delivery', async () => {
   const PROGRESS_TASK = 'progress-t20261013-000000';
-  store.createTask(HOME, { id: PROGRESS_TASK, title: 'progress without coordinator activation' });
-  store.upsertParticipant(HOME, PROGRESS_TASK, store.participantRecord('worker:progress'));
+  createClaudeTask(HOME, { id: PROGRESS_TASK, title: 'progress without coordinator activation' });
+  store.upsertParticipant(HOME, PROGRESS_TASK, claudeParticipant('worker:progress'));
 
   giveSocket(PROGRESS_TASK, 'orchestrator', sockPath('progress'), 't');
   const progressKnock = stubKnock();
@@ -188,8 +197,8 @@ test('progress stays quiet across retries and does not advance question delivery
 test('actionable silence survives progress and resets on acknowledgement', async () => {
   const progressStart = Date.now();
   const WAIT_TASK = 'progress-wait-t20261013-000000';
-  store.createTask(HOME, { id: WAIT_TASK, title: 'actionable silence after progress' });
-  store.upsertParticipant(HOME, WAIT_TASK, store.participantRecord('worker:progress'));
+  createClaudeTask(HOME, { id: WAIT_TASK, title: 'actionable silence after progress' });
+  store.upsertParticipant(HOME, WAIT_TASK, claudeParticipant('worker:progress'));
   giveSocket(WAIT_TASK, 'orchestrator', sockPath('wait'), 't');
   const waitKnock = stubKnock();
   const waitSend = (type) =>
@@ -246,7 +255,7 @@ test('actionable silence survives progress and resets on acknowledgement', async
 
 test('a warden seat requires both a live PID and a current heartbeat', () => {
   const SEAT = 'seat-t20260829-150000';
-  store.createTask(HOME, { id: SEAT, title: 'exclusive claim' });
+  createClaudeTask(HOME, { id: SEAT, title: 'exclusive claim' });
   assert.equal(store.liveWarden(HOME, SEAT), null, 'no warden — no mark');
 
   const claimed = store.claimWarden(HOME, SEAT, { cli: '0.45.0' });
@@ -292,8 +301,8 @@ test('only owned tasks inherit the contact of the handing session', () => {
   const LIFT_SID = 'sess-pb233-warden';
   const LIFT_OWN = 'sup-lift-own-t20260917-100000';
   const LIFT_FOREIGN = 'sup-lift-foreign-t20260917-100100';
-  store.createTask(HOME, { id: LIFT_OWN, title: 'lifted own', owner: LIFT_SID });
-  store.createTask(HOME, { id: LIFT_FOREIGN, title: 'foreign', owner: 'sess-chuzhaya-7777' });
+  createClaudeTask(HOME, { id: LIFT_OWN, title: 'lifted own', owner: LIFT_SID });
+  createClaudeTask(HOME, { id: LIFT_FOREIGN, title: 'foreign', owner: 'sess-chuzhaya-7777' });
   const liftHanded = wdn.handOverContactPoints(HOME, {
     env: { CLAUDE_CODE_MESSAGING_SOCKET: SOCK, CLAUDE_CODE_MESSAGING_TOKEN: 'deadbeef' },
     session: LIFT_SID,
@@ -320,8 +329,8 @@ test('only owned tasks inherit the contact of the handing session', () => {
 
 test('contact registration preserves socket permissions and session identity', () => {
   const TASK = 'contact-t20260829-150000';
-  store.createTask(HOME, { id: TASK, title: 'contact', owner: SESSION });
-  store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: TASK, title: 'contact', owner: SESSION });
+  store.upsertParticipant(HOME, TASK, claudeParticipant('worker:api'));
   assert.ok(
     registerWake(HOME, TASK, 'worker:api', {}) === null && store.readWake(HOME, TASK, 'worker:api') === null,
     'nothing to hand over — no file appears',
@@ -367,8 +376,8 @@ test('contact registration preserves socket permissions and session identity', (
 });
 test('delivery retries and coalesces until a mailbox take', async () => {
   const TASK = 'retry-t20260829-150000';
-  store.createTask(HOME, { id: TASK, title: 'delivery acknowledgement', owner: SESSION });
-  store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: TASK, title: 'delivery acknowledgement', owner: SESSION });
+  store.upsertParticipant(HOME, TASK, claudeParticipant('worker:api'));
   giveSocket(TASK, 'worker:api', SOCK, 'deadbeef');
   const send = (to, body) => store.sendMessage(HOME, TASK, { from: 'orchestrator', to, type: 'task', body });
   const health = () => store.readHealth(HOME, TASK);
@@ -609,9 +618,9 @@ test('the watch loop consumes its snapshot without invoking the provider', async
       .filter((argv) => argv[0] === 'agents' && argv.includes('--json'));
 
   const ROUND_TASK = 'krug-t20260902-110000';
-  store.createTask(HOME, { id: ROUND_TASK, title: 'a round and a snapshot', owner: SESSION });
+  createClaudeTask(HOME, { id: ROUND_TASK, title: 'a round and a snapshot', owner: SESSION });
   for (const [i, addr] of ['worker:api', 'worker:web'].entries()) {
-    store.upsertParticipant(HOME, ROUND_TASK, store.participantRecord(addr, { name: `Worker: round ${i}` }));
+    store.upsertParticipant(HOME, ROUND_TASK, claudeParticipant(addr, { name: `Worker: round ${i}` }));
     store.sendMessage(HOME, ROUND_TASK, { from: 'orchestrator', to: addr, type: 'task', body: 'work' });
   }
   const roundBack = withStubPath(ROUND_BIN);
@@ -646,17 +655,13 @@ test('the watch loop consumes its snapshot without invoking the provider', async
 
 test('explicit null session references stay distinct from legacy records', () => {
   const SESSION_REF_TASK = 'session-ref-t20260913-000000';
-  store.createTask(HOME, { id: SESSION_REF_TASK, title: 'a missing session reference' });
+  createClaudeTask(HOME, { id: SESSION_REF_TASK, title: 'a missing session reference' });
   store.upsertParticipant(
     HOME,
     SESSION_REF_TASK,
-    store.participantRecord('worker:explicit-null', { name: 'session-not-recorded', session: null }),
+    claudeParticipant('worker:explicit-null', { name: 'session-not-recorded', session: null }),
   );
-  store.upsertParticipant(
-    HOME,
-    SESSION_REF_TASK,
-    store.participantRecord('worker:legacy', { name: 'legacy-no-reference' }),
-  );
+  store.upsertParticipant(HOME, SESSION_REF_TASK, claudeParticipant('worker:legacy', { name: 'legacy-no-reference' }));
   const sessionRefOut = capture(() =>
     status(SB, {
       task: SESSION_REF_TASK,
@@ -826,8 +831,8 @@ test('postcards share a character budget across ordered stubs and bus lines', ()
 
 test('glance identifies malformed refs and leaves them in place', () => {
   const GLANCE = 'sup-glance-t20260829-160003';
-  store.createTask(HOME, { id: GLANCE, title: 'a glance into the mailbox', owner: SESSION });
-  store.upsertParticipant(HOME, GLANCE, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: GLANCE, title: 'a glance into the mailbox', owner: SESSION });
+  store.upsertParticipant(HOME, GLANCE, claudeParticipant('worker:api'));
   store.sendMessage(HOME, GLANCE, { from: 'orchestrator', to: 'worker:api', type: 'task', body: 'whole' });
   const inbox = store.inboxDir(HOME, GLANCE, 'worker:api');
   const brokenName = '20260829T000000000-9999-orchestrator.json';
@@ -851,7 +856,7 @@ test('glance identifies malformed refs and leaves them in place', () => {
 
 test('only active tasks with auto-raise enabled reach the shared warden', async (t) => {
   const TASK = 'demand-t20260829-150000';
-  store.createTask(HOME, { id: TASK, title: 'demand', owner: SESSION });
+  createClaudeTask(HOME, { id: TASK, title: 'demand', owner: SESSION });
   const demands = [];
   const releaseBinding = wdn.bindSharedWarden((home, task) => demands.push([home, task]));
   t.after(releaseBinding);
@@ -873,7 +878,7 @@ test('only active tasks with auto-raise enabled reach the shared warden', async 
   );
 
   const CLOSED = 'sup-closed-t20260829-150001';
-  store.createTask(HOME, { id: CLOSED, title: 'closed', owner: SESSION });
+  createClaudeTask(HOME, { id: CLOSED, title: 'closed', owner: SESSION });
   store.closeTask(HOME, CLOSED);
   assert.ok(
     wdn.ensureWarden(HOME, CLOSED, { env: {}, host: HOST }) === null && demands.length === 1,
@@ -1029,8 +1034,8 @@ test('an absent socket returns a refusal with a reason', async () => {
 
 test('unread mail knocks immediately while stalls only update diagnostics', async (t) => {
   const WAITED = 'sup-knock-t20260829-160000';
-  store.createTask(HOME, { id: WAITED, title: 'a knock on unread mail', owner: SESSION });
-  store.upsertParticipant(HOME, WAITED, store.participantRecord('worker:api', { name: 'Worker: knock addressee' }));
+  createClaudeTask(HOME, { id: WAITED, title: 'a knock on unread mail', owner: SESSION });
+  store.upsertParticipant(HOME, WAITED, claudeParticipant('worker:api', { name: 'Worker: knock addressee' }));
   const WSOCK = sockPath('bl312');
   const knocks = [];
   const waitedListening = await recordCards(t, WSOCK, knocks);
@@ -1063,9 +1068,9 @@ test('unread mail knocks immediately while stalls only update diagnostics', asyn
   }
 
   const STALLED = 'sup-stall-t20260829-160004';
-  store.createTask(HOME, { id: STALLED, title: 'a report on the stalled', owner: SESSION });
-  store.upsertParticipant(HOME, STALLED, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, STALLED, store.participantRecord('worker:api', { name: 'Worker: stalled' }));
+  createClaudeTask(HOME, { id: STALLED, title: 'a report on the stalled', owner: SESSION });
+  store.upsertParticipant(HOME, STALLED, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, STALLED, claudeParticipant('worker:api', { name: 'Worker: stalled' }));
   giveSocket(STALLED, 'orchestrator', WSOCK, 'tok312');
   const BLOCKED = [
     { id: 'sb', name: 'Worker: stalled', state: 'blocked', pid: process.pid, waitingFor: 'permission prompt' },
@@ -1092,9 +1097,9 @@ test('unread mail knocks immediately while stalls only update diagnostics', asyn
   await expectNoKnock('the same stall a second time produces no knock');
 
   const LOST = 'sup-lost-t20260829-160005';
-  store.createTask(HOME, { id: LOST, title: 'a stop without a socket', owner: SESSION });
-  store.upsertParticipant(HOME, LOST, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, LOST, store.participantRecord('worker:api', { name: 'Worker: stalled' }));
+  createClaudeTask(HOME, { id: LOST, title: 'a stop without a socket', owner: SESSION });
+  store.upsertParticipant(HOME, LOST, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, LOST, claudeParticipant('worker:api', { name: 'Worker: stalled' }));
   knocks.length = 0;
   const rl1 = await wdn.reportStalls(HOME, LOST, { sessions: snap(LOST, BLOCKED) });
   assert.ok(
@@ -1146,9 +1151,9 @@ test('unread mail knocks immediately while stalls only update diagnostics', asyn
   await expectNoKnock('not-known produces no knock');
 
   const NOWAKE = 'sup-nowake-t20260829-160006';
-  store.createTask(HOME, { id: NOWAKE, title: 'a stop without the orchestrator socket', owner: SESSION });
-  store.upsertParticipant(HOME, NOWAKE, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, NOWAKE, store.participantRecord('worker:api', { name: 'Worker: stalled' }));
+  createClaudeTask(HOME, { id: NOWAKE, title: 'a stop without the orchestrator socket', owner: SESSION });
+  store.upsertParticipant(HOME, NOWAKE, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, NOWAKE, claudeParticipant('worker:api', { name: 'Worker: stalled' }));
   const rnw = await wdn.reportStalls(HOME, NOWAKE, { sessions: snap(NOWAKE, BLOCKED) });
   assert.ok(
     rnw.length === 1 && /worker:api stalled: permission prompt/.test(rnw[0]),
@@ -1158,9 +1163,9 @@ test('unread mail knocks immediately while stalls only update diagnostics', asyn
 
 test('heartbeat exits on takeover and defers the ceiling for participants or mail', () => {
   const BEAT = 'sup-beat-t20260829-150002';
-  store.createTask(HOME, { id: BEAT, title: 'heartbeat', owner: SESSION });
-  store.upsertParticipant(HOME, BEAT, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, BEAT, store.participantRecord('worker:api', { name: 'Worker: heartbeat' }));
+  createClaudeTask(HOME, { id: BEAT, title: 'heartbeat', owner: SESSION });
+  store.upsertParticipant(HOME, BEAT, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, BEAT, claudeParticipant('worker:api', { name: 'Worker: heartbeat' }));
   const ALIVE = [{ id: 'sx', name: 'Worker: heartbeat', state: 'busy', pid: process.pid }];
 
   assert.equal(
@@ -1180,11 +1185,11 @@ test('heartbeat exits on takeover and defers the ceiling for participants or mai
   );
 
   const FRESH = 'sup-fresh-t20260829-150003';
-  store.createTask(HOME, { id: FRESH, title: 'registration window', owner: SESSION });
+  createClaudeTask(HOME, { id: FRESH, title: 'registration window', owner: SESSION });
   store.upsertParticipant(
     HOME,
     FRESH,
-    store.participantRecord('worker:new', { name: 'Worker: just now', started: new Date().toISOString() }),
+    claudeParticipant('worker:new', { name: 'Worker: just now', started: new Date().toISOString() }),
   );
   assert.equal(
     wdn.liveWatched(HOME, FRESH, snap(FRESH, [])).join(','),
@@ -1236,8 +1241,8 @@ test('heartbeat exits on takeover and defers the ceiling for participants or mai
   );
 
   const CEIL = 'sup-ceil-t20260913-163533';
-  store.createTask(HOME, { id: CEIL, title: 'a conditional ceiling', owner: SESSION });
-  store.upsertParticipant(HOME, CEIL, store.participantRecord('worker:api', { name: 'Worker: ceiling' }));
+  createClaudeTask(HOME, { id: CEIL, title: 'a conditional ceiling', owner: SESSION });
+  store.upsertParticipant(HOME, CEIL, claudeParticipant('worker:api', { name: 'Worker: ceiling' }));
   const ceilMark = { pid: process.pid, started: new Date().toISOString(), beat: new Date().toISOString() };
   store.writeJsonAtomic(store.wardenMarkFile(HOME, CEIL), ceilMark);
   const CEIL_ALIVE = [{ id: 'sx', name: 'Worker: ceiling', state: 'busy', pid: process.pid }];
@@ -1261,8 +1266,8 @@ test('heartbeat exits on takeover and defers the ceiling for participants or mai
     'after the participant is gone and the mailbox is fetched, the process exits quietly',
   );
   const CEIL_IDLE = 'sup-ceil-idle-t20260913';
-  store.createTask(HOME, { id: CEIL_IDLE, title: 'a ceiling on empty', owner: SESSION });
-  store.upsertParticipant(HOME, CEIL_IDLE, store.participantRecord('worker:api', { name: 'Worker: empty' }));
+  createClaudeTask(HOME, { id: CEIL_IDLE, title: 'a ceiling on empty', owner: SESSION });
+  store.upsertParticipant(HOME, CEIL_IDLE, claudeParticipant('worker:api', { name: 'Worker: empty' }));
   store.writeJsonAtomic(store.wardenMarkFile(HOME, CEIL_IDLE), {
     ...ceilMark,
     beat: new Date().toISOString(),
@@ -1293,7 +1298,7 @@ test('heartbeat exits on takeover and defers the ceiling for participants or mai
 
 test('a busy seat and a closed task leave distinct exit evidence', async () => {
   const BUSY = 'sup-busy-t20260829-150004';
-  store.createTask(HOME, { id: BUSY, title: 'an occupied seat', owner: SESSION });
+  createClaudeTask(HOME, { id: BUSY, title: 'an occupied seat', owner: SESSION });
   store.claimWarden(HOME, BUSY, { cli: '0.45.0' });
   const busyOut = await capture(() =>
     wdn.runTaskWarden({ home: HOME, task: BUSY, host: wdn.taskWardenHost(HOST), session: SESSION }),
@@ -1306,7 +1311,7 @@ test('a busy seat and a closed task leave distinct exit evidence', async () => {
   );
 
   const CLOSED = 'loop-closed-t20260829-150001';
-  store.createTask(HOME, { id: CLOSED, title: 'closed', owner: SESSION });
+  createClaudeTask(HOME, { id: CLOSED, title: 'closed', owner: SESSION });
   store.closeTask(HOME, CLOSED);
 
   const closedOut = await capture(() =>
@@ -1324,9 +1329,9 @@ test('a busy seat and a closed task leave distinct exit evidence', async () => {
 
 test('an empty loop writes the departure note and releases its mark', async () => {
   const LOOP = 'sup-loop-t20260829-150005';
-  store.createTask(HOME, { id: LOOP, title: 'the warden loop', owner: SESSION });
-  store.upsertParticipant(HOME, LOOP, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, LOOP, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: LOOP, title: 'the warden loop', owner: SESSION });
+  store.upsertParticipant(HOME, LOOP, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, LOOP, claudeParticipant('worker:api'));
   const loopOut = await watchUntilEmpty(LOOP);
   assert.ok(
     /exited: no live participants remain/.test(loopOut),
@@ -1343,9 +1348,9 @@ test('an empty loop writes the departure note and releases its mark', async () =
 
 test('an empty loop reports its last stall without a postcard', async (t) => {
   const LAST = 'sup-last-t20260829-150007';
-  store.createTask(HOME, { id: LAST, title: 'the last stop', owner: SESSION });
-  store.upsertParticipant(HOME, LAST, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, LAST, store.participantRecord('worker:api', { name: 'Worker: vanished' }));
+  createClaudeTask(HOME, { id: LAST, title: 'the last stop', owner: SESSION });
+  store.upsertParticipant(HOME, LAST, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, LAST, claudeParticipant('worker:api', { name: 'Worker: vanished' }));
   const LSOCK = sockPath('bl312last');
   const lastCards = [];
   const lastListening = await recordCards(t, LSOCK, lastCards);
@@ -1379,8 +1384,8 @@ test('an empty loop reports its last stall without a postcard', async (t) => {
 
 test('consecutive failed rounds are numbered and stop the loop', async () => {
   const FAIL = 'sup-fail-t20260829-150006';
-  store.createTask(HOME, { id: FAIL, title: 'a round refusal', owner: SESSION });
-  store.upsertParticipant(HOME, FAIL, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: FAIL, title: 'a round refusal', owner: SESSION });
+  store.upsertParticipant(HOME, FAIL, claudeParticipant('worker:api'));
   store.sendMessage(HOME, FAIL, { from: 'orchestrator', to: 'worker:api', type: 'task', body: 'brief' });
   mkdirSync(store.healthFile(HOME, FAIL), { recursive: true });
   const failOut = await capture(() =>
@@ -1541,7 +1546,7 @@ test('session details tolerate absent, malformed and long multiline state', () =
     `a reason arriving as an argument is normalized by the same rule — ${sessionStall({ state: 'blocked' }, `waiting\nfor the\treviewer's answer`).reason}`,
   );
 
-  store.upsertParticipant(HOME, DIAG, store.participantRecord('worker:api', { name: `a2a-${DIAG}-api` }));
+  store.upsertParticipant(HOME, DIAG, claudeParticipant('worker:api', { name: `a2a-${DIAG}-api` }));
 });
 
 test('stall marks change with the reason and publish atomically', () => {
@@ -1584,7 +1589,7 @@ test('stall marks change with the reason and publish atomically', () => {
   );
 
   const STALLS = 'otmetki-t20260829-050000';
-  store.createTask(HOME, { id: STALLS, title: 'a mark of reported stops' });
+  createClaudeTask(HOME, { id: STALLS, title: 'a mark of reported stops' });
   const oneStall = [{ address: 'worker:api', name: 'api', id: 'sess-1', kind: 'limit', reason: 'limit' }];
   freshStalls(STALLS, () => oneStall);
   const stallsPath = path.join(store.taskDir(HOME, STALLS), 'stalls.json');
@@ -1670,6 +1675,7 @@ test('dead sessions need a restart route appropriate to their role', () => {
 test('stall lines carry one route across all channels', () => {
   const stallSample = [
     {
+      harness: 'claude',
       address: 'worker:api',
       ref: 'Worker: X',
       id: 'abc123',
@@ -1739,7 +1745,7 @@ test('registration grace protects fresh sessions but not stale or missing record
   );
 
   const FRESH_TASK = 'fresh-t20260828-160000';
-  store.createTask(HOME, { id: FRESH_TASK, title: 'registration window' });
+  createClaudeTask(HOME, { id: FRESH_TASK, title: 'registration window' });
   store.upsertParticipant(HOME, FRESH_TASK, asRecords([freshP])[0]);
   assert.equal(
     freshStalls(FRESH_TASK, (ps) => blocked(FRESH_TASK, ps, registering)).length,
@@ -1862,9 +1868,9 @@ test('turn completion requires evidence of activation since the last reply', () 
   );
 
   const CYCLE = 'cikl-t20260901-190000';
-  store.createTask(HOME, { id: CYCLE, title: 'a participant’s regular end of turn' });
+  createClaudeTask(HOME, { id: CYCLE, title: 'a participant’s regular end of turn' });
   const CYCLE_NAME = `a2a-${CYCLE}-api`;
-  store.upsertParticipant(HOME, CYCLE, store.participantRecord('worker:api', { name: CYCLE_NAME }));
+  store.upsertParticipant(HOME, CYCLE, claudeParticipant('worker:api', { name: CYCLE_NAME }));
 
   const cycleSessions = [
     { id: 'live3', name: `a2a-${CYCLE}-alive`, state: 'working', pid: 5353 },
@@ -2024,7 +2030,7 @@ test('turn completion requires evidence of activation since the last reply', () 
   store.writeHealth(HOME, CYCLE, { 'worker:api': { deliveredAt: beforeMsg } });
 
   const FRESH_IDLE = 'svezhiy-t20260902-000000';
-  store.createTask(HOME, { id: FRESH_IDLE, title: 'a fresh idle session' });
+  createClaudeTask(HOME, { id: FRESH_IDLE, title: 'a fresh idle session' });
   const FRESH_IDLE_NAME = `a2a-${FRESH_IDLE}-api`;
   const freshIdleSessions = [
     { id: 'live5', name: `a2a-${FRESH_IDLE}-alive`, status: 'busy', state: 'working', pid: 5353 },
@@ -2087,8 +2093,8 @@ test('busy sessions suppress repeated knocks until a new contact takes ownership
   const KNOCK_TASK = 'stuk-t20260901-200000';
   const KNOCK_NAME = `a2a-${KNOCK_TASK}-api`;
   const KNOCK_SOCK = sockPath('bl418');
-  store.createTask(HOME, { id: KNOCK_TASK, title: 'a re-knock into a busy session' });
-  store.upsertParticipant(HOME, KNOCK_TASK, store.participantRecord('worker:api', { name: KNOCK_NAME }));
+  createClaudeTask(HOME, { id: KNOCK_TASK, title: 'a re-knock into a busy session' });
+  store.upsertParticipant(HOME, KNOCK_TASK, claudeParticipant('worker:api', { name: KNOCK_NAME }));
   registerWake(HOME, KNOCK_TASK, 'worker:api', {
     CLAUDE_CODE_MESSAGING_SOCKET: KNOCK_SOCK,
     CLAUDE_CODE_MESSAGING_TOKEN: 't',
@@ -2192,9 +2198,9 @@ test('busy sessions suppress repeated knocks until a new contact takes ownership
 test('a handoff burst coalesces until a take and a broken ref is not a take', async () => {
   const BURST_TASK = 'burst-t20260925-000000';
   const BURST_ADDR = 'orchestrator';
-  store.createTask(HOME, { id: BURST_TASK, title: 'hand-off burst' });
+  createClaudeTask(HOME, { id: BURST_TASK, title: 'hand-off burst' });
   giveSocket(BURST_TASK, BURST_ADDR, sockPath('burst'), 't');
-  store.upsertParticipant(HOME, BURST_TASK, store.participantRecord('worker:t10'));
+  store.upsertParticipant(HOME, BURST_TASK, claudeParticipant('worker:t10'));
   const burstSend = (body) =>
     store.sendMessage(HOME, BURST_TASK, { from: 'worker:t10', to: BURST_ADDR, type: 'answer', body });
   const burstKnock = stubKnock();
@@ -2275,9 +2281,9 @@ test('a handoff burst coalesces until a take and a broken ref is not a take', as
 
 test('a refused coalesced knock retains its delta for retry', async () => {
   const CARRY_TASK = 'carry-t20260925-000000';
-  store.createTask(HOME, { id: CARRY_TASK, title: 'refused window knock' });
+  createClaudeTask(HOME, { id: CARRY_TASK, title: 'refused window knock' });
   giveSocket(CARRY_TASK, 'orchestrator', sockPath('carry'), 't');
-  store.upsertParticipant(HOME, CARRY_TASK, store.participantRecord('worker:t10'));
+  store.upsertParticipant(HOME, CARRY_TASK, claudeParticipant('worker:t10'));
   const carrySend = (body) =>
     store.sendMessage(HOME, CARRY_TASK, { from: 'worker:t10', to: 'orchestrator', type: 'answer', body });
   const carryRound = (knock, at) => wdn.wardenRound(HOME, CARRY_TASK, { knock, now: C0 + at });
@@ -2317,8 +2323,8 @@ test('a turn counter update is not a session replacement', async () => {
   const COUNTER_ADDR = 'worker:counter';
   const COUNTER_SESSION = 'counter-session';
   const COUNTER_SOCKET = sockPath('counter');
-  store.createTask(HOME, { id: COUNTER_TASK, title: 'turn counter fingerprint' });
-  store.upsertParticipant(HOME, COUNTER_TASK, store.participantRecord(COUNTER_ADDR));
+  createClaudeTask(HOME, { id: COUNTER_TASK, title: 'turn counter fingerprint' });
+  store.upsertParticipant(HOME, COUNTER_TASK, claudeParticipant(COUNTER_ADDR));
   store.writeWake(HOME, COUNTER_TASK, COUNTER_ADDR, {
     socket: `${COUNTER_SOCKET}#1`,
     token: 't',
@@ -2354,13 +2360,9 @@ test('a turn counter update is not a session replacement', async () => {
 
 test('orchestrator turn marks distinguish busy, unknown and stuck', async () => {
   const ORCH_TASK = 'orkestr-t20260901-201000';
-  store.createTask(HOME, { id: ORCH_TASK, title: 'a participant busy without a bg session' });
+  createClaudeTask(HOME, { id: ORCH_TASK, title: 'a participant busy without a bg session' });
   giveSocket(ORCH_TASK, 'orchestrator', sockPath('bl418o'), 't');
-  store.upsertParticipant(
-    HOME,
-    ORCH_TASK,
-    store.participantRecord('worker:api', { dismissed: new Date().toISOString() }),
-  );
+  store.upsertParticipant(HOME, ORCH_TASK, claudeParticipant('worker:api', { dismissed: new Date().toISOString() }));
   store.sendMessage(HOME, ORCH_TASK, { from: 'worker:api', to: 'orchestrator', type: 'result', body: 'piece result' });
   const orchHealth = () => store.readHealth(HOME, ORCH_TASK).orchestrator;
   const orchRound = (knock, now) => wdn.wardenRound(HOME, ORCH_TASK, { knock, sessions: [], now });
@@ -2450,7 +2452,7 @@ test('orchestrator turn marks distinguish busy, unknown and stuck', async () => 
 test('pending questions hold retries until an answer or lost transcript proof', async () => {
   const ASK_TASK = 'orkestr-ask-t20260925-184500';
   const ASK_SESSION = 'sess-ask-orchestrator';
-  store.createTask(HOME, { id: ASK_TASK, title: 'a turn waiting on its user' });
+  createClaudeTask(HOME, { id: ASK_TASK, title: 'a turn waiting on its user' });
   registerWake(
     HOME,
     ASK_TASK,
@@ -2471,11 +2473,7 @@ test('pending questions hold retries until an answer or lost transcript proof', 
   ].join('');
   writeFileSync(ASK_FILE, ASK_ROWS);
   store.markTranscript(HOME, ASK_TASK, 'orchestrator', ASK_FILE, ASK_SESSION);
-  store.upsertParticipant(
-    HOME,
-    ASK_TASK,
-    store.participantRecord('worker:api', { dismissed: new Date().toISOString() }),
-  );
+  store.upsertParticipant(HOME, ASK_TASK, claudeParticipant('worker:api', { dismissed: new Date().toISOString() }));
   store.sendMessage(HOME, ASK_TASK, {
     from: 'worker:api',
     to: 'orchestrator',
@@ -2574,9 +2572,9 @@ test('pending questions hold retries until an answer or lost transcript proof', 
 
 test('dismissed participants leave watch and stall accounting', async () => {
   const DISMISSED = 'sup-dismiss-t20260902-150000';
-  store.createTask(HOME, { id: DISMISSED, title: 'dismissed from watch', owner: SESSION });
-  store.upsertParticipant(HOME, DISMISSED, store.participantRecord('worker:api', { sessionRef: 'worker-api' }));
-  store.upsertParticipant(HOME, DISMISSED, store.participantRecord('worker:web', { sessionRef: 'worker-web' }));
+  createClaudeTask(HOME, { id: DISMISSED, title: 'dismissed from watch', owner: SESSION });
+  store.upsertParticipant(HOME, DISMISSED, claudeParticipant('worker:api', { sessionRef: 'worker-api' }));
+  store.upsertParticipant(HOME, DISMISSED, claudeParticipant('worker:web', { sessionRef: 'worker-web' }));
   for (const addr of ['worker:api', 'worker:web']) {
     giveSocket(DISMISSED, addr, sockPath(`bl431${addr.slice(-3)}`), 't');
   }
@@ -2630,8 +2628,8 @@ test('dismissed participants leave watch and stall accounting', async () => {
 
 test('status reports the actual driver channel', () => {
   const CH_TASK = 'channel-t20260904-084513';
-  store.createTask(HOME, { id: CH_TASK, title: `the driver's channel in status`, owner: SESSION });
-  store.upsertParticipant(HOME, CH_TASK, store.participantRecord('worker:cur'));
+  createClaudeTask(HOME, { id: CH_TASK, title: `the driver's channel in status`, owner: SESSION });
+  store.upsertParticipant(HOME, CH_TASK, claudeParticipant('worker:cur'));
   store.writeWake(HOME, CH_TASK, 'worker:cur', {
     socket: sockPath('cur-reg'),
     token: 't',
@@ -2654,12 +2652,12 @@ test('status reports the actual driver channel', () => {
 
 test('contact takeover compares full identities and supports old short records', async () => {
   const TAKEN = 'taken-t20260903-010000';
-  store.createTask(HOME, { id: TAKEN, title: 'an intercepted contact point', owner: SESSION });
+  createClaudeTask(HOME, { id: TAKEN, title: 'an intercepted contact point', owner: SESSION });
 
   const OWN_SHORT = 'e8c5be23';
   const OWN_FULL = 'e8c5be23-dfef-4d20-bd96-e2a40a366b97';
   const ALIEN = '7f3a01bc-2210-4f61-9a0e-1c4d5e6f7a8b';
-  store.upsertParticipant(HOME, TAKEN, store.participantRecord('worker:api', { name: 'w-taken', session: OWN_SHORT }));
+  store.upsertParticipant(HOME, TAKEN, claudeParticipant('worker:api', { name: 'w-taken', session: OWN_SHORT }));
   const TSOCK = sockPath('taken');
   const mine = registerWake(HOME, TAKEN, 'worker:api', {
     CLAUDE_CODE_MESSAGING_SOCKET: TSOCK,
@@ -2680,7 +2678,7 @@ test('contact takeover compares full identities and supports old short records',
     `a session that isn't its own does not get a contact point handed over for this address — the record is unchanged — ${JSON.stringify(store.readWake(HOME, TAKEN, 'worker:api'))}`,
   );
 
-  store.upsertParticipant(HOME, TAKEN, store.participantRecord('worker:web', { name: 'w-web' }));
+  store.upsertParticipant(HOME, TAKEN, claudeParticipant('worker:web', { name: 'w-web' }));
   assert.equal(
     registerWake(HOME, TAKEN, 'worker:web', {
       CLAUDE_CODE_MESSAGING_SOCKET: sockPath('web'),
@@ -2762,7 +2760,7 @@ test('contact takeover compares full identities and supports old short records',
   store.upsertParticipant(
     HOME,
     TAKEN,
-    store.participantRecord('worker:full', {
+    claudeParticipant('worker:full', {
       name: 'w-full',
       session: OWN_SHORT,
       sessionId: OWN_FULL,
@@ -2826,7 +2824,7 @@ test('contact takeover compares full identities and supports old short records',
 
 test('status distinguishes self-wake reasons, pull and historical marks', () => {
   const PROG = 'prognosis-t20260912-000000';
-  store.createTask(HOME, { id: PROG, title: 'three self-wake states', owner: SESSION });
+  createClaudeTask(HOME, { id: PROG, title: 'three self-wake states', owner: SESSION });
   const PROG_STATES = [
     [
       'worker:starting',
@@ -2864,7 +2862,7 @@ test('status distinguishes self-wake reasons, pull and historical marks', () => 
   ];
   const progHealth = {};
   for (const [addr, mark, wake] of PROG_STATES) {
-    store.upsertParticipant(HOME, PROG, store.participantRecord(addr, { name: addr.split(':')[1] }));
+    store.upsertParticipant(HOME, PROG, claudeParticipant(addr, { name: addr.split(':')[1] }));
     progHealth[addr] = mark;
     if (wake) store.writeWake(HOME, PROG, addr, wake);
   }
@@ -2877,7 +2875,7 @@ test('status distinguishes self-wake reasons, pull and historical marks', () => 
   const alarmCore = (addr) => alarmOf(addr).replace(/ \(reason:[^)]*\)/, '');
   const progAlarms = PROG_STATES.map(([addr]) => alarmOf(addr));
 
-  store.upsertParticipant(HOME, PROG, store.participantRecord('worker:pull', { name: 'pull' }));
+  store.upsertParticipant(HOME, PROG, claudeParticipant('worker:pull', { name: 'pull' }));
   store.writeHealth(HOME, PROG, { ...progHealth, 'worker:pull': { channel: 'pull', wake: null } });
   const pullOut = capture(() => status(SB, { task: PROG, sessions: snap(PROG, []) }));
   const pullLine = pullOut.split('\n').find((l) => l.includes('worker:pull')) ?? '';
@@ -2895,7 +2893,7 @@ test('status distinguishes self-wake reasons, pull and historical marks', () => 
     `self-wake fields left by an earlier channel do not print under pull — ${pullLine}`,
   );
 
-  store.upsertParticipant(HOME, PROG, store.participantRecord('worker:proto', { name: 'proto' }));
+  store.upsertParticipant(HOME, PROG, claudeParticipant('worker:proto', { name: 'proto' }));
   store.writeHealth(HOME, PROG, { ...progHealth, 'worker:proto': { channel: 'self-wake', selfWake: 'toString' } });
   const protoLine =
     capture(() => status(SB, { task: PROG, sessions: snap(PROG, []) }))
@@ -2941,17 +2939,13 @@ test('a successor replaces the dead owner contact on claim', async (t) => {
   const HEIR_TASK = 'heir-t20260904-020000';
   const OLD_ORCH = 'sess-old-orch-warden';
   const NEW_ORCH = 'sess-new-orch-warden';
-  store.createTask(HOME, { id: HEIR_TASK, title: 'claim rewrites the contact point', owner: OLD_ORCH });
+  createClaudeTask(HOME, { id: HEIR_TASK, title: 'claim rewrites the contact point', owner: OLD_ORCH });
   store.writeWake(HOME, HEIR_TASK, 'orchestrator', {
     socket: sockPath('old-dead'),
     token: 'old',
     session: OLD_ORCH,
   });
-  store.upsertParticipant(
-    HOME,
-    HEIR_TASK,
-    store.participantRecord('worker:api', { dismissed: new Date().toISOString() }),
-  );
+  store.upsertParticipant(HOME, HEIR_TASK, claudeParticipant('worker:api', { dismissed: new Date().toISOString() }));
   store.sendMessage(HOME, HEIR_TASK, {
     from: 'worker:api',
     to: 'orchestrator',
@@ -3013,7 +3007,7 @@ test('a successor replaces the dead owner contact on claim', async (t) => {
   }
 
   const CLAIM_EMPTY = 'claim-empty-t20260904-050000';
-  store.createTask(HOME, { id: CLAIM_EMPTY, title: 'claim without unread mail', owner: OLD_ORCH });
+  createClaudeTask(HOME, { id: CLAIM_EMPTY, title: 'claim without unread mail', owner: OLD_ORCH });
   store.writeWake(HOME, CLAIM_EMPTY, 'orchestrator', {
     socket: sockPath('empty-old'),
     token: 'old',
@@ -3040,9 +3034,9 @@ const UNREAD_TIME = { ...QUOTA_STALL, reset: { said: '6:20am (Europe/Moscow)', a
 
 test('a named reset holds new mail and retries until its deadline', async () => {
   const RESET_TASK = 'reset-t20260925-160000';
-  store.createTask(HOME, { id: RESET_TASK, title: 'a quota with a reset date', owner: SESSION });
-  store.upsertParticipant(HOME, RESET_TASK, store.participantRecord('orchestrator', { owner: SESSION }));
-  store.upsertParticipant(HOME, RESET_TASK, store.participantRecord('worker:api', { name: `a2a-${RESET_TASK}-api` }));
+  createClaudeTask(HOME, { id: RESET_TASK, title: 'a quota with a reset date', owner: SESSION });
+  store.upsertParticipant(HOME, RESET_TASK, claudeParticipant('orchestrator', { owner: SESSION }));
+  store.upsertParticipant(HOME, RESET_TASK, claudeParticipant('worker:api', { name: `a2a-${RESET_TASK}-api` }));
   const RESET_ORCH_SOCK = sockPath('rso');
   giveSocket(RESET_TASK, 'orchestrator', RESET_ORCH_SOCK, 't');
   const rewriteResetWake = (n) =>
@@ -3160,8 +3154,8 @@ test('a named reset holds new mail and retries until its deadline', async () => 
 
 test('repeated contact changes cannot bypass a reset hold', async () => {
   const LOOP_TASK = 'reset-loop-t20260925-170000';
-  store.createTask(HOME, { id: LOOP_TASK, title: 'a quota in the loop', owner: SESSION });
-  store.upsertParticipant(HOME, LOOP_TASK, store.participantRecord('worker:api', { name: `a2a-${LOOP_TASK}-api` }));
+  createClaudeTask(HOME, { id: LOOP_TASK, title: 'a quota in the loop', owner: SESSION });
+  store.upsertParticipant(HOME, LOOP_TASK, claudeParticipant('worker:api', { name: `a2a-${LOOP_TASK}-api` }));
   let loopTurns = 0;
   const loopWake = () =>
     registerWake(HOME, LOOP_TASK, 'worker:api', {
@@ -3265,8 +3259,8 @@ test('reset time uses the last matching event and the zone at the next occurrenc
 
 test('an unreadable reset permits the first probe only', async () => {
   const NEVER_TASK = 'reset-never-t20260925-180000';
-  store.createTask(HOME, { id: NEVER_TASK, title: 'a quota before the first knock', owner: SESSION });
-  store.upsertParticipant(HOME, NEVER_TASK, store.participantRecord('worker:api', { name: `a2a-${NEVER_TASK}-api` }));
+  createClaudeTask(HOME, { id: NEVER_TASK, title: 'a quota before the first knock', owner: SESSION });
+  store.upsertParticipant(HOME, NEVER_TASK, claudeParticipant('worker:api', { name: `a2a-${NEVER_TASK}-api` }));
   const neverWake = (n) =>
     registerWake(HOME, NEVER_TASK, 'worker:api', {
       CLAUDE_CODE_MESSAGING_SOCKET: sockPath(`nv${n}`),
@@ -3289,11 +3283,11 @@ test('an unreadable reset permits the first probe only', async () => {
 
 test('the orchestrator journals its own reset without a postcard', async () => {
   const SELF_TASK = 'reset-self-t20260925-180500';
-  store.createTask(HOME, { id: SELF_TASK, title: 'the orchestrator’s quota', owner: SESSION });
+  createClaudeTask(HOME, { id: SELF_TASK, title: 'the orchestrator’s quota', owner: SESSION });
   store.upsertParticipant(
     HOME,
     SELF_TASK,
-    store.participantRecord('orchestrator', { owner: SESSION, name: 'Orchestrator: quota' }),
+    claudeParticipant('orchestrator', { owner: SESSION, name: 'Orchestrator: quota' }),
   );
   const selfKnock = stubKnock();
   const selfLines = await wdn.reportStalls(HOME, SELF_TASK, {
@@ -3315,8 +3309,8 @@ test('the orchestrator journals its own reset without a postcard', async () => {
 test('reinspection bypasses cached sessions after a quota refusal', () => {
   const CACHE_TASK = 'reset-cache-t20260925-181000';
   const CACHE_NAME = 'Worker: quota in the cache';
-  store.createTask(HOME, { id: CACHE_TASK, title: 'a quota and the list cache', owner: SESSION });
-  store.upsertParticipant(HOME, CACHE_TASK, store.participantRecord('worker:api', { name: CACHE_NAME }));
+  createClaudeTask(HOME, { id: CACHE_TASK, title: 'a quota and the list cache', owner: SESSION });
+  store.upsertParticipant(HOME, CACHE_TASK, claudeParticipant('worker:api', { name: CACHE_NAME }));
   const CACHE_BIN = path.join(SB, 'cache-bin');
   const CACHE_LIST = path.join(SB, 'cache-list.json');
   stubCommand(

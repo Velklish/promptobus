@@ -22,9 +22,12 @@ missing binaries and hidden inventory entries. A named model may earn a
 `role-not-rated-named` warning when automatic selection would refuse that role.
 An exhausted account still blocks the request.
 
-`driverFor(registry, harness)` from `promptobus/driver` reads `registry.drivers`
-and preserves that map's element type. A full driver registry returns `Driver`,
-including its phrases and operations. Looking up `DRIVER_DECLARATIONS_V2` from
+`createRegistry({ drivers })` copies the map without a prototype. Each key must
+match its driver's ID and satisfy the v1 harness format. The marker `unknown`
+is reserved for participants without an established driver.
+`driverFor(registry, harness)` from `promptobus/driver` requires an exact own key
+and preserves the map's element type. A full driver registry returns `Driver`,
+including its phrases and operations. Looking up `DRIVER_DECLARATIONS` from
 `promptobus/integration` returns only `id`, `capabilities` and `options`; it does
 not promise phrases or operations. Missing and unknown harness names still refuse.
 

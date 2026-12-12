@@ -1,7 +1,8 @@
 import path from 'node:path';
-import { bindNativeRegistry, type NativeStopProof } from './native-lifecycle.js';
-import { createHash } from 'node:crypto';
+import { bindNativeRegistry } from './native-lifecycle.js';
 import {
+  createRegistry,
+  driverFor,
   hasFeature,
   holdsSession,
   provedSessionRecordHarness,
@@ -9,6 +10,7 @@ import {
   roleCapabilityRefusal,
   sessionRefOf,
   snapshotSessions,
+  unboundContact,
 } from '../dist/index.js';
 import { harnessName } from './contract.js';
 import {
@@ -23,19 +25,13 @@ import {
 import { readRecordAt } from './driver-common.js';
 import { readPrivate, recordOf, recordVersion } from './service-state.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
-import { existsSync, readFileSync } from 'node:fs';
 import { CLAUDE, CLAUDE_SKILLS_REL, claudeDriver, readClaudeStartupSession } from './driver-claude.js';
 import { CURSOR, CURSOR_SKILLS_REL, cursorDriver } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
 import { OPENCODE, opencodeDriver } from './driver-opencode.js';
 import { verdict } from './model-routing/adapter-common.js';
-import {
-  createLibRegistry as createRegistry,
-  libDriverFor as driverFor,
-  coreDriver,
-  coreRegistry,
-} from './driver-runtime.js';
-import type { LibDriver, LibLaunchPlan, LibMcpServer, LibRegistry, LibToolBin } from './driver-runtime.js';
+import { coreDriver, coreRegistry } from './driver-runtime.js';
+import type { LibDriver, LibLaunchPlan, LibMcpServer, LibToolBin } from './driver-runtime.js';
 import type {
   ActivationTarget,
   ActivateResult,
@@ -51,7 +47,6 @@ interface IdentityScope {
   task: string | null;
   address: string | null;
 }
-export type CodexDriver = typeof codexDriver;
 interface IdentityCandidate {
   harness: string;
   variable: string | null;
@@ -68,16 +63,13 @@ interface IdentityRecord {
 // Driver registry of this CLI — the `harness → driver` map it passes into the state machine
 // explicitly, and the only door from the mechanism to drivers. Four of them today.
 
-/** `fallback` is the harness for a record that names none at all — a pre-task participant
- * or the task owner. A non-empty unknown name is not saved by it: it refuses. */
-export const REGISTRY = createRegistry({
+export const REGISTRY = createRegistry<LibDriver>({
   drivers: {
     [CLAUDE]: claudeDriver,
     [CURSOR]: cursorDriver,
     [CODEX]: codexDriver,
     [OPENCODE]: opencodeDriver,
   },
-  fallback: CLAUDE,
 });
 export { readClaudeStartupSession };
 export {
@@ -234,15 +226,14 @@ export function standInAdapter(driver: Pick<LibDriver, 'id'>) {
   };
 }
 
-const previewRegistry = {
-  ...coreRegistry(REGISTRY),
+const previewRegistry = createRegistry({
   drivers: Object.fromEntries(
     Object.entries(REGISTRY.drivers).map(([id, driver]) => [
       id,
       { ...coreDriver(driver), inspect: driver.inspectPreview },
     ]),
   ),
-};
+});
 
 /** Strictly prove a historical record harness without guessing a fallback driver. */
 export function provedRecordHarness(
@@ -250,36 +241,7 @@ export function provedRecordHarness(
   drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
   scope?: StopSelection,
 ): string | null {
-  const proved = provedSessionRecordHarness(participant, drivers, scope);
-  if (proved) return proved;
-  const stop = participant?.metadata?.nativeStop as NativeStopProof | undefined;
-  const file = participant?.metadata.sessionRecord;
-  if (
-    !participant ||
-    !stop ||
-    stop.alias ||
-    (typeof file === 'string' && existsSync(file)) ||
-    !Object.hasOwn(drivers, CODEX) ||
-    stop.ref !== sessionRefOf(participant) ||
-    !stop.launchId ||
-    (participant.metadata.nativeLaunchId && stop.launchId !== participant.metadata.nativeLaunchId) ||
-    !stop.threadId ||
-    (participant.metadata.sessionId && stop.threadId !== participant.metadata.sessionId)
-  )
-    return null;
-  try {
-    const driver = drivers[CODEX] as LibDriver;
-    if (driver.id !== CODEX || !driver.nativeProof?.confirmed(stop, process.env)) return null;
-    const digest = createHash('sha256').update(readFileSync(stop.receiptFile)).digest('hex');
-    if (digest === stop.sha256) return CODEX;
-  } catch {
-    // Unreadable historical receipts give no driver authority.
-  }
-  return null;
-}
-
-export function recordCoreRegistry(registry: LibRegistry = REGISTRY) {
-  return { ...coreRegistry(registry), fallback: null };
+  return provedSessionRecordHarness(participant, drivers, scope);
 }
 
 export function participantsWithProvedHarness(
@@ -296,43 +258,30 @@ export function participantsWithProvedHarness(
 
 /** Snapshot of participant sessions. Preview observations use local proof only. */
 export function snapshotOf(participants: ParticipantV1[] | null | undefined, preview = false) {
-  return snapshotSessions(participantsWithProvedHarness(participants), {
-    ...(preview ? previewRegistry : coreRegistry(REGISTRY)),
-    fallback: null,
-  });
+  return snapshotSessions(participants, preview ? previewRegistry : coreRegistry(REGISTRY));
 }
 
-/** Driver of a participant record, by the declared harness or proved origin only. */
 export function driverOf(participant: ParticipantV1 | null | undefined) {
-  const proved = provedRecordHarness(participant, REGISTRY.drivers);
-  if (proved) return driverFor(REGISTRY, proved);
-  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
-  return driverFor(REGISTRY, declared || null);
+  return driverByHarness(provedRecordHarness(participant));
 }
 
-/** Lift driver: the harness a command uses to spawn. No name — the map `fallback`; a name —
- * the one a person gave with `--harness`. An unknown one refuses before any write to disk. */
-export function liftDriver(harness: string | null = null) {
-  const named = String(harness ?? '').trim();
-  return driverFor(REGISTRY, named || REGISTRY.fallback);
+// The caller checks mailbox rights. A later identity can prove an attached contact,
+// never a managed launch or an alternative to a recorded driver.
+export function contactDriver(
+  participant: ParticipantV1 | null | undefined,
+  env: NodeJS.ProcessEnv,
+  session: string | null,
+) {
+  if (!participant || !session) return null;
+  if (participant.harness !== 'unknown') return driverOf(participant);
+  if (!unboundContact(participant)) return null;
+  const identity = resolveSessionIdentity(env);
+  if (identity.reason !== 'resolved' || identity.id !== session || !identity.harness) return null;
+  return driverByHarness(identity.harness);
 }
 
-/** Driver of a record; on a FOREIGN harness — the lift driver. A door for where refusing
- * costs more than imprecision: it gives WORDS, and everything that acts uses `driverOf`. */
-export function driverOrLift(participant: ParticipantV1 | null | undefined) {
-  try {
-    return driverOf(participant);
-  } catch {
-    return liftDriver();
-  }
-}
-
-/** Driver by the harness name from a stall report. No field means `fallback`: the report is
- * built from a participant record, and a former-CLI record has no harness. */
-export function driverByHarness(harness: typeof CODEX): typeof codexDriver;
-export function driverByHarness(harness: string | null | undefined): LibDriver;
 export function driverByHarness(harness: string | null | undefined): LibDriver {
-  return driverFor(REGISTRY, harness || REGISTRY.fallback);
+  return driverFor(REGISTRY, harness);
 }
 
 /** Registered harness ids that satisfy all capability requirements for `role`. */
@@ -391,12 +340,13 @@ export function knockRegistry(
         : driver,
     ]),
   );
-  return { ...REGISTRY, drivers };
+  return createRegistry({ drivers });
 }
 
 /** Stall route — from the driver of the participant whose state was just read; the shared
  * line text stays with [stalls.js](stalls.js), so all three surfaces advise the same thing. */
 export function stallRouteOf(stalled: StalledParticipant, task: string) {
+  if (!stalled.harness || !Object.hasOwn(REGISTRY.drivers, stalled.harness)) return 'participant harness is unknown';
   const driver = driverByHarness(stalled.harness);
   return driver.stallRoute!({ ...stalled, task }, stalled.id ?? stalled.ref, stalled.ref);
 }

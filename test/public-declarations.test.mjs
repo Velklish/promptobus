@@ -46,7 +46,7 @@ test('strict consumers compile against the public package declarations', (t) => 
 
 const consumers = {
   'driver.mts': `
-import { driverFor } from 'promptobus/driver';
+import { createRegistry, driverFor } from 'promptobus/driver';
 import type { Driver, DriverOptions, Registry, SpawnContext, LaunchPlan } from 'promptobus/driver';
 import { DRIVER_DECLARATIONS } from 'promptobus/integration';
 
@@ -62,6 +62,9 @@ declare const registry: Registry;
 declare const context: SpawnContext;
 declare const plan: LaunchPlan;
 const driver: Driver = driverFor(registry, harness);
+const extension = { ...driver, privateOption: 1 };
+const exact: number = driverFor(createRegistry({ drivers: { [extension.id]: extension } }), extension.id).privateOption;
+void exact;
 driver.phrases;
 driver.prepare?.(context);
 driver.spawn?.(plan, context);

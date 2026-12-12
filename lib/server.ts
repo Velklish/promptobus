@@ -22,7 +22,7 @@ import { addressList, admitsAddress, createMcpServer, registryOf } from '../dist
 import { buildDigest } from './digest.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import { blockedParticipants, stallLine, stallTail, status } from './status.js';
-import { driverOf, forgetSessions } from './drivers.js';
+import { contactDriver, forgetSessions } from './drivers.js';
 import { ensureWarden, handOverWake } from './warden.js';
 import { branchLine, worktreeBranch } from './worktree.js';
 import { PROMPTOBUS_SERVER, PROTOCOL_VERSIONS } from './contract.js';
@@ -89,8 +89,8 @@ function joinBus({
   if (host == null) throw new Error('joinBus: host is required');
   if (!mayRegister || !session) return false;
   const participant = participantOf(readTask(home, task), address);
-  if (!participant) return false;
-  const driver = driverOf(participant);
+  const driver = contactDriver(participant, env, session);
+  if (!driver) return false;
   const identityVar = driver.options.identityVar;
   if (
     identityVar &&

@@ -18,6 +18,7 @@ import {
   dismissedOf,
   foreignSessionOf,
   ORCHESTRATOR,
+  ownerOf,
   repoAbsOf,
   sessionIdOf,
   sessionOf,
@@ -29,7 +30,16 @@ import { countInbox, glanceInbox, inboxIdentity, lastSentAt } from './v1/message
 import type { BrokenNote, FaultHook } from './v1/messages.js';
 import type { MessageV1, ParticipantV1, TaskV1 } from './v1/model.js';
 import { readTask } from './v1/store.js';
-import { driverFor, harnessOf, pushes, resetAhead, resetText, sessionRefOf } from './driver.js';
+import {
+  driverFor,
+  harnessOf,
+  unboundContact,
+  pushes,
+  resetAhead,
+  resetText,
+  reviewStopped,
+  sessionRefOf,
+} from './driver.js';
 import type {
   ActivateResult,
   ActivationTarget,
@@ -573,19 +583,10 @@ function brokenPreview(note: BrokenNote, now: number): NotificationMessage {
   };
 }
 
-function stoppedRuntimeRecord(p: ParticipantV1, review?: import('./driver.js').ReviewStop): boolean {
+function stoppedRuntimeRecord(p: ParticipantV1): boolean {
   const m = p?.metadata as Record<string, unknown> | undefined;
   if (!m) return false;
   if (typeof m.nativeLaunchId === 'string' && m.nativeUnlaunched === m.nativeLaunchId) return true;
-  if (
-    review &&
-    typeof m.reviewLaunchId === 'string' &&
-    review.launchId === m.reviewLaunchId &&
-    (review.refusedBeforeAdmission === true
-      ? m.revokedReviewLaunchId === m.reviewLaunchId && !m.sessionId && !m.sessionRecord
-      : typeof review.sessionId === 'string' && review.sessionId === m.sessionId)
-  )
-    return true;
   const stop = m.nativeStop as { alias?: unknown; launchId?: unknown; threadId?: unknown } | undefined;
   if (
     stop &&
@@ -596,6 +597,19 @@ function stoppedRuntimeRecord(p: ParticipantV1, review?: import('./driver.js').R
     return true;
   }
   return false;
+}
+
+function deliveryDriver(p: ParticipantV1, endpoint: Wake | null, registry: Registry) {
+  if (!endpoint?.deliveryHarness) return driverFor(registry, harnessOf(p, registry));
+  if (
+    !unboundContact(p) ||
+    addressOf(p) !== ORCHESTRATOR ||
+    endpoint.address !== ORCHESTRATOR ||
+    !endpoint.session ||
+    ownerOf(p) !== endpoint.session
+  )
+    throw new Error('Contact no longer belongs to the attached owner');
+  return driverFor(registry, endpoint.deliveryHarness);
 }
 
 /** One watch round: look at all mailboxes, wake those with unread, update health. `sessions` is the
@@ -763,10 +777,11 @@ export async function supervisorRound(
 
     // The driver is taken from the registry by harness, and one participant's failure may not take
     // the watch over the others: an unknown harness stays a line in the journal, and the round goes on.
-    let driver, stopped;
+    let driver, stopped, observedRuntime;
     try {
-      driver = driverFor(registry, harnessOf(p, registry));
-      stopped = stoppedRuntimeRecord(p, driver.reviewStop?.(p));
+      driver = deliveryDriver(p, endpoint, registry);
+      observedRuntime = sessions !== undefined && sessionRefOf(p) ? liveParticipant(p, sessions) : null;
+      stopped = !endpoint?.deliveryHarness && (stoppedRuntimeRecord(p) || reviewStopped(p, driver, observedRuntime));
     } catch (e) {
       if (h.channel !== 'no-driver' || h.knockError !== (e as Error).message) {
         events.push(`nothing to wake with ${addr}: ${(e as Error).message}`);
@@ -801,9 +816,7 @@ export async function supervisorRound(
     const since = Date.parse((addr === ORCHESTRATOR ? h.actionableSince : h.since) ?? '');
     const waited = Number.isFinite(since) ? now - since : 0;
     // Do not fall back to generic idle checks when runtime liveness is stopped or unknown.
-    const hasManagedRuntime = Boolean(sessionRefOf(p)) || stopped;
-    const runtimeState =
-      sessions !== undefined && hasManagedRuntime ? (stopped ? 'dead' : liveParticipant(p, sessions)) : null;
+    const runtimeState = sessions !== undefined && stopped ? 'dead' : observedRuntime;
     // The bound session holds the turn until its own end-of-turn hook runs or resets are clear.
     const busy =
       stale &&
@@ -818,6 +831,7 @@ export async function supervisorRound(
       runtimeState !== 'dead' &&
       runtimeState !== 'unknown' &&
       pushes(driver) &&
+      !endpoint?.deliveryHarness &&
       awaitingUser(home, task, addr, driver, endpoint);
     if (asking && !h.asking) {
       h.asking = new Date(now).toISOString();
@@ -1094,14 +1108,14 @@ async function reportTo(
     mailboxes: MailboxesOf | null;
   },
 ): Promise<string | null> {
+  const endpoint = readWake(home, task, ORCHESTRATOR);
   let driver;
   try {
-    driver = driverFor(registry, harnessOf(orchestrator, registry));
+    driver = deliveryDriver(orchestrator, endpoint, registry);
   } catch (e) {
     return (e as Error).message;
   }
   if (!pushes(driver)) return 'its driver polls, and the stall line waits in its mailbox reply';
-  const endpoint = readWake(home, task, ORCHESTRATOR);
   if (!endpoint?.socket) return 'no contact point';
   const taken = wakeTakenBy(home, task, orchestrator, endpoint);
   if (taken) return `contact point is held by session ${taken}`;

@@ -72,7 +72,7 @@ import process from 'node:process';
 // imported before any module that is not a Node built-in).
 import { resetBgSessionsCache } from '../lib/liftoff.js';
 import { claudeDriver } from '../lib/driver-claude.js';
-import { addressOf } from '../lib/store.js';
+import { addressOf, createTask, participantOf, participantRecord, upsertParticipant } from '../lib/store.js';
 import { markRunUnresolved } from '../scripts/canary-runs.mjs';
 
 // Reset of CLI process memory: the suite swaps PATH, the stub-binary
@@ -132,6 +132,16 @@ export function withStubPath(dir, { only = false } = {}) {
     process.env.PATH = before;
     resetCliCaches();
   };
+}
+
+export function createClaudeTask(home, fields) {
+  const task = createTask(home, fields);
+  const owner = participantOf(task, 'orchestrator');
+  upsertParticipant(home, task.id, { ...owner, harness: 'claude' });
+}
+
+export function claudeParticipant(address, fields) {
+  return participantRecord(address, { harness: 'claude', ...fields });
 }
 
 // Session snapshot from a stub harness answer — the state-machine

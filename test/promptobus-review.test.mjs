@@ -1,29 +1,40 @@
-// Regression test for a live reviewer on the Promptobus bus. Run: npm test
-//
-// Subject — the review plan: everything computed before the `claude --bg` exec — the
-// address and task, the module's review-skill resolve, the prompt and its read-only
-// invariants, the diff path and its tracked-tree state, the re-review branch to the same
-// address. The exec itself is not under test: it raises a live session.
-//
-// **Names like `a2a-…` in fixtures are left in on purpose**: that's what the previous
-// CLI called branches, worktree directories, and sessions, and they check that the hard
-// rename didn't break what was already established.
-import { mkdirSync, readdirSync, writeFileSync, existsSync, readFileSync, utimesSync } from 'node:fs';
+import {
+  cpSync,
+  realpathSync,
+  rmSync,
+  mkdirSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+  utimesSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import os from 'node:os';
-import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { check } from './check.mjs';
-import { captureLaunch, checkOldClaude, checkRole, oldClaudeTool, rulesDifference, runRole } from './role-launch.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import './home.mjs';
+import {
+  captureLaunch,
+  assertOldClaude,
+  assertRole,
+  oldClaudeTool,
+  assertRules,
+  assertSessionStart,
+  runRole,
+  runCli,
+  assertCliRefusal,
+  git,
+  withContact,
+} from './role-launch.mjs';
 import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
 import { codexStateHome, sessionKey } from '../lib/codex-session.js';
 import { reviewerFiles } from '../lib/reviewer-files.js';
 import { retainNativeStop } from '../lib/native-lifecycle.js';
-import { ownedServiceFixture, stubCommand, writeHostConfig } from './sandbox.mjs';
+import { makeSandbox, ownedServiceFixture, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { capture, expectThrow, quiet } from './console.mjs';
-import { shellQuote } from '../lib/util.js';
 import {
   ATTACHMENT_CONTRACT,
   GATE_LINE_COUNTS,
@@ -33,22 +44,15 @@ import {
   HANDOVER_RECORD_SCHEMA,
   RESULT_BODY_MAX,
 } from '../lib/handoff.js';
-
 ownedServiceFixture();
 mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
-
-// realpath: the scheduler canonicalizes the root (macOS: /var → /private/var), and the
-// test's expectations must be compared against canonical paths.
-const SB = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-promptobus-review-')));
+const SB = realpathSync(makeSandbox('promptobus-promptobus-review-'));
 process.env.PROMPTOBUS_CODEX_HOME = path.join(SB, 'native-state');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_PATH = path.join(here, '..', 'package.json');
 const PACKAGE_VERSION = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8')).version;
 const reviewUrl = new URL('../lib/review.js', import.meta.url).href;
 const { planReview, review, requireStepResults, denyToolsRefusal, writeDiff } = await import(reviewUrl);
-// The harness's vocabulary comes from the driver's home: effort levels, the variables
-// stripped from the raised session, and the list of stripped tools — that one is its
-// own, not the bus's.
 const { EFFORT_LEVELS, REVIEWER_DENY, SESSION_ENV_DROP } = await import(
   path.join(here, '..', 'lib', 'driver-claude.js')
 );
@@ -77,21 +81,12 @@ function stoppedCodexFixture(home, task) {
     deadlineAt,
     originalToolReceipt: 'not synthesized',
   });
-  check(
-    'telemetry fixture: prior native generation has a bound terminal receipt',
-    readStopConfirmation(file, record).ok,
-  );
+  assert.ok(readStopConfirmation(file, record).ok);
   store.withTaskLock(home, task, () => retainNativeStop(record, file));
 }
 const { status } = await import(path.join(here, '..', 'lib', 'status.js'));
 const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
 const { GUARD_HOOK_EVENT, managedGuardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
-// The participant file path under `workers/` — in the journal, next to `workersDir`:
-// spawn, review, and cleanup all compute it, and it's the only thing shared by these
-// three.
-
-// --- workspace: base, a module with a review skill, a skills plugin, a live git clone ---
-
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
@@ -108,500 +103,275 @@ writeFileSync(
     2,
   ),
 );
-
-const g = (cwd, ...args) => {
-  const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
-};
-// The workspace root is a git repository itself, like in real life: without this, a
-// group folder inside repos/ would not reproduce the toplevel walking up to the root.
-//
-// The standalone host's `cloneOf` descends from the workspace root — there is
-// no dest-owned `repos/` layout. This file plants `WS/repos/<group>/<clone>` as
-// fixture data so that walk finds a nested tree. Expected `nsPath` values therefore
-// start with the planted `repos/` segment; that is not a dest default.
-g(WS, 'init', '-b', 'main');
+git(WS, 'init', '-b', 'main');
 const REPO = path.join(WS, 'repos', 'demo_team', 'orders-api');
 mkdirSync(REPO, { recursive: true });
-g(REPO, 'init', '-b', 'main');
+git(REPO, 'init', '-b', 'main');
 writeFileSync(path.join(REPO, 'AGENTS.md'), 'Repository rules.\n');
 writeFileSync(path.join(REPO, 'a.txt'), 'v1\n');
-g(REPO, 'add', '.');
-g(REPO, 'commit', '-m', 'init', '-q');
-// Origin refs, like a real clone: `git clone` sets both `origin/<default>` and
-// `origin/HEAD` pointing at it. Default-branch detection reads `origin/HEAD` first and
-// stops there; without the refs it walks a ladder of candidates — five `git` processes
-// — while with the refs the plan pays for one more `merge-base`: two processes instead
-// of five per plan, and there are more than forty plans against this clone in the file.
-// After this, the `detectBase` ladder is exercised by `CLEAN` and `SUB` (both → null),
-// `no-local-default` (→ origin/main) and `flood-api` (→ origin/master); the
-// `baseRef === null` branch by `CLEAN` and `SUB`; the reachability of the
-// `['master','main']` fallback in `localDefault` by `rebase-api` and `merged-api`, with
-// the order within it covered by promptobus-review-ladder.test.mjs (here both have one
-// local branch each); `dual-default` exercises the shared `defaultBranch`
-// ladder ([standalone.ts](../src/standalone.ts)) (`origin/HEAD` → `origin/master`).
-g(REPO, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-g(REPO, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+git(REPO, 'add', '.');
+git(REPO, 'commit', '-m', 'init', '-q');
+git(REPO, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+git(REPO, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
 writeFileSync(path.join(REPO, 'a.txt'), 'v2\n');
 writeFileSync(path.join(REPO, 'new.txt'), 'a new file\n');
 
-// --- first call: spawn the reviewer ---------------------------------------------
+await test('A new reviewer requires a nonblank title', () => {
+  const unnamed = expectThrow(() => planReview(WS, { target: REPO }));
+  assert.ok(unnamed.threw);
+  assert.match(unnamed.msg, /opens a new task/);
+  assert.match(unnamed.msg, /--title/);
 
-const unnamed = expectThrow(() => planReview(WS, { target: REPO }));
-check(
-  'new task: without --title, a clear refusal naming the flag',
-  unnamed.threw && /opens a new task/.test(unnamed.msg) && /--title/.test(unnamed.msg),
-  unnamed.msg,
-);
-const blankTitle = expectThrow(() => planReview(WS, { target: REPO, title: '  ' }));
-check(
-  "new task: a blank --title doesn't count as a name either",
-  blankTitle.threw && /--title/.test(blankTitle.msg),
-  blankTitle.msg,
-);
+  const blankTitle = expectThrow(() => planReview(WS, { target: REPO, title: '  ' }));
+  assert.ok(blankTitle.threw);
+  assert.match(blankTitle.msg, /--title/);
+});
 
-// The name gate doesn't take away the command's cheapest move: on a clean clone the
-// "no changes — nothing to review" comes before the name requirement because no task is opened.
 const CLEAN = path.join(WS, 'repos', 'demo_team', 'clean-api');
+// Copy only standalone repositories. Git creates each linked worktree against its own copy.
 const template = path.join(SB, 'clean-template');
 mkdirSync(template);
-g(template, 'init', '-b', 'main');
+git(template, 'init', '-b', 'main');
 writeFileSync(path.join(template, 'a.txt'), 'v1\n');
-g(template, 'add', '.');
-g(template, 'commit', '-m', 'init', '-q');
-// Only the standalone repository is copied. Linked worktrees are created by Git below.
-const copyCleanRepo = (dir) => cpSync(template, dir, { recursive: true });
+git(template, 'add', '.');
+git(template, 'commit', '-m', 'init', '-q');
+const copyCleanRepo = (dir) => cpSync(template, dir, { recursive: true, errorOnExist: true, force: false });
 copyCleanRepo(CLEAN);
-// We catch the refusal ourselves: the gate, returning above the diff computation, throws
-// from planReview, and without a catch the check wouldn't fail red — it would drop the
-// whole file, and that diagnosis is more expensive.
-let cleanOut = '';
-let cleanThrew = null;
-try {
-  cleanOut = await capture(() => review(WS, { target: CLEAN }));
-} catch (e) {
-  cleanThrew = e.message;
-}
-check(
-  'clean clone without --title: answers "no changes — nothing to review" instead of demanding a name',
-  !cleanThrew && /nothing to review/.test(cleanOut) && /tree clean/.test(cleanOut) && !/--title/.test(cleanOut),
-  cleanThrew ?? cleanOut.slice(-400),
-);
-
-// : a name that doesn't survive transliteration (CJK, emoji, punctuation only) used to
-// give an "it has no name" refusal on a command where --title WAS named. The person
-// called it again with the same name and got the same refusal. The name is named — the
-// task is opened, the id stays a machine stamp (its legitimate form), and the name
-// itself isn't lost.
-// We catch the refusal ourselves, with the same trick as the clean clone above: the
-// gate throws from planReview, and without a catch the check wouldn't fail red — it
-// would drop the whole file.
-let cjk = null;
-let cjkErr = '';
-try {
-  cjk = planReview(WS, { target: REPO, title: '日本語の作業' });
-} catch (e) {
-  cjkErr = e.message;
-}
-check(
-  ': a name without Latin letters no longer cancels the task — the "it has no name" refusal is gone',
-  // There's no slug in the journal at all, not `null`: the journal carries no empty fields.
-  !!cjk && cjk.createNew?.title === '日本語の作業' && cjk.createNew.adapter.slug === undefined,
-  cjkErr || JSON.stringify(cjk?.createNew),
-);
-check(
-  ': the id of such a task is a machine stamp, and that is said out loud, not silently',
-  !!cjk &&
-    /^t\d{8}-\d{6}$/.test(cjk.taskId) &&
-    (cjk.warnings ?? []).some((w) => w.includes('日本語の作業') && /machine stamp/.test(w)),
-  cjkErr || `${cjk?.taskId} · ${(cjk?.warnings ?? []).join(' | ')}`,
-);
-check(
-  `: the name went entirely into the reviewer's session name`,
-  !!cjk && cjk.name.includes('日本語の作業'),
-  cjkErr || String(cjk?.name),
-);
-
-// --- : the path is required, there is no resolve by cwd ------------------------------
-//
-// The shape of the refusal is half the decision, so what's checked isn't just the fact
-// of the refusal but its text: the repository is named, the ready-made command is
-// printed exactly where the next gate would accept it, and it carries the same flags.
-//
-// A clone right under repos/ (without a group) is a legitimate fixture: the "expected
-// repos/<group>/<repo>" gate rejects such a target, and there should be no ready-made
-// command for it.
-const LONELY = path.join(WS, 'repos', 'lonely-api');
-mkdirSync(LONELY, { recursive: true });
-g(LONELY, 'init', '-b', 'main');
-
-const cwd0 = process.cwd();
-let noTarget;
-let noTargetDry;
-let noTargetFlags;
-let outsideRepos;
-let shallowClone;
-let notARepo;
-try {
-  process.chdir(REPO);
-  noTarget = expectThrow(() => planReview(WS, {}));
-  noTargetDry = expectThrow(() => planReview(WS, { dryRun: true }));
-  noTargetFlags = expectThrow(() => planReview(WS, { task: 'no-such', title: 'my work', dryRun: true }));
-  process.chdir(WS);
-  outsideRepos = expectThrow(() => planReview(WS, {}));
-  process.chdir(LONELY);
-  shallowClone = expectThrow(() => planReview(WS, {}));
-  // The third shape of refusal — the current directory isn't in a git repository at
-  // all (a sandbox outside the workspace). Run in this same process: with the path
-  // gate removed, the call goes into `resolveRepoDir`, and that one, with , returns
-  // the refusal as a field and doesn't carry the process away — a mutation fails the
-  // check with an honest ✖, not the whole file past the verdict summary.
-  process.chdir(SB);
-  notARepo = expectThrow(() => planReview(WS, {}));
-} finally {
-  process.chdir(cwd0);
-}
-
-// The helper's refusal — as a value, not a process exit. Checked directly: a non-git
-// target passes the path gate and goes into `resolveRepoDir`, and that one returns
-// `refusal`. It used to call `fail()`, and a separate process for the neighboring check
-// was built on that.
 const NOT_A_REPO = path.join(SB, 'ne-repozitorij');
 mkdirSync(NOT_A_REPO, { recursive: true });
-const notGit = planReview(WS, { target: NOT_A_REPO });
-check(
-  ': a non-git target — the plan returns a refusal as a field instead of killing the process',
-  notGit.refusal === `${NOT_A_REPO}: not a git repository`,
-  JSON.stringify(notGit.refusal ?? null),
-);
-check(
-  ': without a path the command refuses instead of taking the current directory',
-  noTarget.threw &&
-    /repository path is required/.test(noTarget.msg) &&
-    /There is no resolve from the current directory/.test(noTarget.msg),
-  noTarget.msg,
-);
-// It must specifically name the "repository": cwdRepo returns the git toplevel, and
-// from repos/<group>/<repo>/src a person would read about a directory they aren't
-// standing in.
-check(
-  ": the refusal names the current directory's repository and prints a ready-made command with it",
-  noTarget.msg.includes('The repository of the current directory is repos/demo_team/orders-api') &&
-    noTarget.msg.includes(`promptobus review "${REPO}"`),
-  noTarget.msg,
-);
-check(
-  ": the call's flags go into the hint — the repeat costs saying them once",
-  noTargetFlags.threw &&
+
+await test('A clean checkout needs no title because it opens no task', async () => {
+  const cleanOut = await capture(() => review(WS, { target: CLEAN }));
+  assert.match(cleanOut, /nothing to review/);
+  assert.match(cleanOut, /tree clean/);
+  assert.doesNotMatch(cleanOut, /--title/);
+});
+
+await test('A non-Latin title survives even when the machine id has no slug', () => {
+  const cjk = planReview(WS, { target: REPO, title: '日本語の作業' });
+  assert.equal(cjk.createNew?.title, '日本語の作業');
+  assert.equal(cjk.createNew.adapter.slug, undefined);
+  assert.match(cjk.taskId, /^t\d{8}-\d{6}$/);
+  assert.ok(
+    (cjk.warnings ?? []).some((w) => w.includes('日本語の作業') && /machine stamp/.test(w)),
+    'the id of such a task is a machine stamp, and that is said out loud, not silently',
+  );
+  assert.equal(cjk.name.includes('日本語の作業'), true);
+});
+
+await test('Missing targets suggest commands only for eligible working directories', () => {
+  const LONELY = path.join(WS, 'repos', 'lonely-api');
+  mkdirSync(LONELY, { recursive: true });
+  git(LONELY, 'init', '-b', 'main');
+  const cwd0 = process.cwd();
+  let noTarget;
+  let noTargetDry;
+  let noTargetFlags;
+  let outsideRepos;
+  let shallowClone;
+  let notARepo;
+  try {
+    process.chdir(REPO);
+    noTarget = expectThrow(() => planReview(WS, {}));
+    noTargetDry = expectThrow(() => planReview(WS, { dryRun: true }));
+    noTargetFlags = expectThrow(() => planReview(WS, { task: 'no-such', title: 'my work', dryRun: true }));
+    process.chdir(WS);
+    outsideRepos = expectThrow(() => planReview(WS, {}));
+    process.chdir(LONELY);
+    shallowClone = expectThrow(() => planReview(WS, {}));
+
+    process.chdir(SB);
+    notARepo = expectThrow(() => planReview(WS, {}));
+  } finally {
+    process.chdir(cwd0);
+  }
+
+  const notGit = planReview(WS, { target: NOT_A_REPO });
+  assert.equal(notGit.refusal, `${NOT_A_REPO}: not a git repository`);
+  assert.ok(noTarget.threw);
+  assert.match(noTarget.msg, /repository path is required/);
+  assert.match(noTarget.msg, /There is no resolve from the current directory/);
+  assert.match(noTarget.msg, /The repository of the current directory is repos\/demo_team\/orders-api/);
+  assert.equal(noTarget.msg.includes(`promptobus review "${REPO}"`), true);
+  assert.ok(noTargetFlags.threw);
+  assert.equal(
     noTargetFlags.msg.includes(`promptobus review "${REPO}" --task no-such --title "my work" --dry-run`),
-  noTargetFlags.msg,
-);
-check(
-  ": --dry-run doesn't cancel the path requirement — the gate comes before the plan",
-  noTargetDry.threw && /repository path is required/.test(noTargetDry.msg),
-  noTargetDry.msg,
-);
-check(
-  ': cwd at the workspace root — a refusal with no ready-made command (toplevel workspace)',
-  outsideRepos.threw && /outside the workspace/.test(outsideRepos.msg) && !outsideRepos.msg.includes('repeat with it'),
-  outsideRepos.msg,
-);
-check(
-  ': a clone sitting directly on the workspace disk — the refusal names the path and a ready-made command',
-  shallowClone.threw &&
-    /repository path is required/.test(shallowClone.msg) &&
-    shallowClone.msg.includes('repeat with it'),
-  shallowClone.msg,
-);
-check(
-  ': a directory outside git — a refusal with no ready-made command',
-  notARepo.threw && /not in a git repository/.test(notARepo.msg) && !notARepo.msg.includes('repeat with it'),
-  notARepo.msg,
-);
-const plan = planReview(WS, { target: REPO, title: 'orchestrator work in orders-api' });
-const splitRuntimeHost = hostOf(WS);
-splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
-const splitRuntimePlan = planReview(splitRuntimeHost, { target: REPO, title: 'orchestrator work in orders-api' });
-check(
-  'reviewer owned hooks use busArgv when the project guard has a distinct installed entry',
-  splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes(`"${splitRuntimeHost.busArgv([])[0]}"`) &&
-    !splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes('/installed/layout-entry.mjs'),
-  JSON.stringify(splitRuntimePlan.launch.settings.hooks),
-);
-check(
-  `plan: the reviewer's address comes from the repository name`,
-  plan.address === 'reviewer:orders-api',
-  plan.address,
-);
-check(
-  'prompt: the reviewer is told it may write only the orchestrator of its new task',
-  plan.prompt.includes(
-    `## Whom you may write\n\n- orchestrator (all seven types) in task ${plan.taskId}\n\nThe bus refuses`,
-  ),
-  plan.prompt.slice(plan.prompt.indexOf('## Whom you may write'), plan.prompt.indexOf('## Communication protocol')),
-);
-check(
-  'plan: the task is opened with the name the person gave it',
-  plan.createNew?.id === plan.taskId && plan.createNew.title === 'orchestrator work in orders-api',
-  plan.createNew?.title,
-);
-// The name also produces the slug: the person copies the task id into wait and
-// re-review commands, and it becomes readable together with the name.
-check(
-  'plan: the name went into the task slug, the id is readable',
-  plan.createNew.adapter.slug === store.slugify(plan.createNew.title) &&
-    plan.taskId.startsWith(`${plan.createNew.adapter.slug}-t`),
-  `${plan.createNew.adapter.slug} · ${plan.taskId}`,
-);
-check(
-  'plan: the diff is not empty and includes what is uncommitted',
-  /a\.txt/.test(plan.diff) && plan.untracked.includes('new.txt'),
-  plan.untracked.join(','),
-);
-check(
-  'PB-157: purely uncommitted tracked work stays in the snapshot and is named as dirty',
-  plan.snapshot.clean === false &&
-    JSON.stringify(plan.snapshot.modifiedTracked) === JSON.stringify(['a.txt']) &&
-    plan.diff ===
-      spawnSync('git', ['-C', REPO, '-c', 'core.quotePath=false', 'diff', plan.baseRef], { encoding: 'utf8' }).stdout,
-  JSON.stringify(plan.snapshot),
-);
-// The stat now comes out of the prefix of the same `--raw --stat --patch` read rather than
-// from a call of its own, and the format is what silently drifts under that move: leading
-// spaces, the summary line, the separator before the patch. Pinned byte-for-byte against
-// the call it replaced.
-check(
-  'PB-157: the stat cut out of the single pass equals the stat of its own call',
-  plan.stat ===
+    true,
+  );
+  assert.ok(noTargetDry.threw);
+  assert.match(noTargetDry.msg, /repository path is required/);
+  assert.ok(outsideRepos.threw);
+  assert.match(outsideRepos.msg, /outside the workspace/);
+  assert.doesNotMatch(outsideRepos.msg, /repeat with it/);
+  assert.ok(shallowClone.threw);
+  assert.match(shallowClone.msg, /repository path is required/);
+  assert.match(shallowClone.msg, /repeat with it/);
+  assert.ok(notARepo.threw);
+  assert.match(notARepo.msg, /not in a git repository/);
+  assert.doesNotMatch(notARepo.msg, /repeat with it/);
+});
+
+let plan;
+
+await test('Reviewer identity, hooks, diff and session name follow the selected repository', () => {
+  plan = planReview(WS, { target: REPO, title: 'orchestrator work in orders-api' });
+  const splitRuntimeHost = hostOf(WS);
+  splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
+
+  const splitRuntimePlan = planReview(splitRuntimeHost, { target: REPO, title: 'orchestrator work in orders-api' });
+  assert.equal(
+    splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes(`"${splitRuntimeHost.busArgv([])[0]}"`),
+    true,
+  );
+  assert.equal(
+    splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes('/installed/layout-entry.mjs'),
+    false,
+  );
+  assert.equal(plan.address, 'reviewer:orders-api');
+  assert.equal(
+    plan.prompt.includes(
+      `## Whom you may write\n\n- orchestrator (all seven types) in task ${plan.taskId}\n\nThe bus refuses`,
+    ),
+    true,
+  );
+  assert.equal(plan.createNew?.id, plan.taskId);
+  assert.equal(plan.createNew.title, 'orchestrator work in orders-api');
+  assert.equal(plan.createNew.adapter.slug, store.slugify(plan.createNew.title));
+  assert.ok(plan.taskId.startsWith(`${plan.createNew.adapter.slug}-t`));
+  assert.match(plan.diff, /a\.txt/);
+  assert.equal(plan.untracked.includes('new.txt'), true);
+  assert.equal(plan.snapshot.clean, false);
+  assert.deepEqual(plan.snapshot.modifiedTracked, ['a.txt']);
+  assert.equal(
+    plan.diff,
+    spawnSync('git', ['-C', REPO, '-c', 'core.quotePath=false', 'diff', plan.baseRef], { encoding: 'utf8' }).stdout,
+  );
+  assert.equal(
+    plan.stat,
     spawnSync('git', ['-C', REPO, '-c', 'core.quotePath=false', 'diff', '--stat', plan.baseRef], {
       encoding: 'utf8',
     }).stdout.trim(),
-  plan.stat,
-);
-// The title goes into the session name, and the tail carries a short stamp: the raw id
-// there used to read as fifteen technical characters instead of a date and time.
-check(
-  `reviewer's session name: role as the first word, task name, short stamp in the tail`,
-  /^Review: orchestrator work in orders-api \(\d{4}-\d{4}\)$/.test(plan.name) &&
-    plan.argv[plan.argv.indexOf('--name') + 1] === plan.name,
-  plan.name,
-);
-// The reviewer is raised without its own worktree — the subject of the review sits in
-// someone else's tree, and it doesn't need a machine name at all: `--name` checks
-// neither spaces nor length.
-check(
-  "reviewer: no worktree is opened, it doesn't need a machine name",
-  !plan.argv.includes('--worktree') && plan.name.startsWith('Review: '),
-  plan.argv.join(' '),
-);
-// The same lever as the worker's: the memory gate is unenforceable for a background
-// session — there's no one there to confirm a candidate. The environment lives in the
-// plan, otherwise `--dry-run` stays silent about it. The ancestor's leaking variables
-// are stripped from both participants by one function: if the environment assembly for
-// the worker and the reviewer diverged, two background sessions of the same run would
-// come up with different environments.
-check(
-  `reviewer's environment: the ancestor's leaking variables are stripped`,
-  SESSION_ENV_DROP.every((k) => !(k in plan.env)) &&
+  );
+  assert.match(plan.name, /^Review: orchestrator work in orders-api \(\d{4}-\d{4}\)$/);
+  assert.equal(plan.argv[plan.argv.indexOf('--name') + 1], plan.name);
+  assert.equal(plan.argv.includes('--worktree'), false);
+  assert.ok(plan.name.startsWith('Review: '));
+});
+
+await test('The preview strips inherited session identity and scopes its lease', () => {
+  assert.ok(
+    SESSION_ENV_DROP.every((k) => !(k in plan.env)),
+    `reviewer's environment: the ancestor's leaking variables are stripped`,
+  );
+  assert.ok(
     Object.keys(process.env)
       .filter((k) => !SESSION_ENV_DROP.includes(k))
       .every((k) => k in plan.env),
-  Object.keys(plan.env)
-    .filter((k) => SESSION_ENV_DROP.includes(k))
-    .join(','),
-);
-// : there's no bus identity in the reviewer's session environment — by the same
-// function and for the same reason as the worker's. The harness hands the background
-// session its environment from the run's first spawn, and the triple placed here would
-// have gone to the neighbors. The Stop hook reads the identity, and it arrives as
-// command arguments in the settings file (below).
-check(
-  `reviewer's environment: there's no bus identity in it`,
-  ['PROMPTOBUS_ROLE', 'PROMPTOBUS_TASK', 'PROMPTOBUS_HOME'].every((k) => !(k in plan.env)),
-  JSON.stringify({ role: plan.env.PROMPTOBUS_ROLE, task: plan.env.PROMPTOBUS_TASK, home: plan.env.PROMPTOBUS_HOME }),
-);
-check(
-  "plan: the diff goes into the task's artifacts",
-  plan.diffPath === path.join(WS, '.promptobus', 'tasks', plan.taskId, 'files', 'review-orders-api.diff'),
-  plan.diffPath,
-);
-check(
-  'plan: the standalone host does not resolve a module review skill',
-  plan.skill == null,
-  JSON.stringify(plan.skill),
-);
-check(
-  'prompt: the repository is named, there is no foreign module layout',
-  plan.prompt.includes(path.join(REPO, 'AGENTS.md')),
-);
-check(
-  'prompt: a reviewer is told the machine lease is not its own and is not taught the command',
-  plan.prompt.includes('machine lease is not yours to take') && !plan.prompt.includes(' lease --as '),
-);
-const unavailableTools = [
-  ['search', 'facts'],
-  ['save', 'fact'],
-].map((parts) => parts.join('_'));
-for (const [kind, prompt] of [
-  ['review', plan.prompt],
-  ['re-review', plan.reReview],
-]) {
-  const leaked = unavailableTools.filter((name) => prompt.includes(name));
-  check(`prompt: standalone ${kind} does not name unavailable memory tools`, leaked.length === 0, leaked.join(', '));
-}
-// The reviewer gets the whole canon, and every name is pre-approved: there will be no
-// permission request, there's no human behind the session, and the deny list does not
-// cover writing MCP tools — it's about Edit/Write/NotebookEdit/Bash/WebFetch/WebSearch.
-// The boundary here is held by the prompt, and it must be named in it, not implied
-// (review note 2026-08-28).
-check(
-  'prompt: external-system MCP is read-only only — the boundary is held by the reviewer itself',
-  plan.prompt.includes('read-only') &&
-    /Do not create, change, delete or publish/.test(plan.prompt) &&
-    plan.prompt.includes('pre-approved'),
-);
-// : the reviewer has nothing to wait with and doesn't need to — the warden wakes it.
-// A gate paired with the worker's own prompt check elsewhere in this suite:
-// the participant's prompt sits in its context always, so a surviving
-// "wait" there outlives any rule removed elsewhere.
-check(
-  ": the reviewer's prompt does not instruct opening a wait — there's one alarm clock per task",
-  /nothing to wait with/.test(plan.prompt) &&
-    !/\bpromptobus wait\b/.test(plan.prompt) &&
-    /listened to by the bus warden/.test(plan.prompt),
-  plan.prompt,
-);
+    `reviewer's environment: the ancestor's leaking variables are stripped`,
+  );
+  assert.ok(
+    ['PROMPTOBUS_ROLE', 'PROMPTOBUS_TASK', 'PROMPTOBUS_HOME'].every((k) => !(k in plan.env)),
+    `reviewer's environment: there's no bus identity in it`,
+  );
+  assert.equal(plan.diffPath, path.join(WS, '.promptobus', 'tasks', plan.taskId, 'files', 'review-orders-api.diff'));
+  assert.ok(plan.skill == null);
+  assert.equal(plan.prompt.includes(path.join(REPO, 'AGENTS.md')), true);
+  assert.match(plan.prompt, /machine lease is not yours to take/);
+  assert.doesNotMatch(plan.prompt, / lease --as /);
+});
 
-// : the same norm as the worker's, adjusted for the reviewer's toolset — it has no
-// background command at all, it declares a review that's dragging on.
-check(
-  ': the prompt requires announcing dragging-on work with a status carrying a time estimate',
-  /Work stretches past a couple of minutes of silence/.test(plan.prompt) && /time estimate/.test(plan.prompt),
-  plan.prompt,
-);
-check(
-  'prompt: mechanical checks are declared unavailable; standalone procedure without a skill',
-  plan.prompt.includes('were not run') && /No findings/.test(plan.prompt) && !plan.prompt.includes('report only'),
-);
-// PB-210: the built-in format used to list the labels and define none, and the reviewer
-// filled the label by fix size — measured 154 `minor`, 123 of them `minor` by cost.
-check(
-  'PB-210: the built-in finding format defines the label as cost, not as the size of the fix',
-  /The label is the finding's COST/.test(plan.prompt) &&
-    /what breaks, or stays unverified, if nobody fixes it/.test(plan.prompt) &&
-    /The size of the fix is not the label/.test(plan.prompt) &&
-    /A two-line fix is `major` when the cost is high/.test(plan.prompt) &&
-    /a large rewrite stays `minor` when the cost is low/.test(plan.prompt) &&
-    /Do not write in prose that the cost is really higher than the label/.test(plan.prompt) &&
-    /In doubt raise it/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => /COST/.test(l)) ?? plan.prompt,
-);
-// PB-210: the three boundaries are what the label is actually filled from, and each is
-// bound to its own label here — deleting one or swapping two has to go red.
-check(
-  'PB-210: each of the three labels carries its own cost rule, and the rules are not interchangeable',
-  /`critical`: it breaks in use, loses data, or grants a right nobody granted\./.test(plan.prompt) &&
-    /`major`: a stated contract or rule is broken, or a case the change claims to cover stays unchecked\./.test(
-      plan.prompt,
-    ) &&
-    /`minor`: the cost is local and nothing else depends on it\./.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => /`critical`:/.test(l)) ?? plan.prompt,
-);
-check(
-  'prompt: rules — repository (standalone: without a workspace module)',
-  plan.prompt.includes(path.join(REPO, 'AGENTS.md')) && !plan.prompt.includes(['.', 'agents/base/rules'].join('')),
-);
-// PB-201: the reviewer runs nothing, so a gate claim reaches it as a record it can read
-// and compare. All four not-evidence cases are named, or the verdict has a silent branch.
-check(
-  'PB-201: the reviewer is told to read the gate record and compare its sha with the reviewed tree',
-  plan.prompt.includes(GATE_RECORD_SCHEMA) &&
-    /Compare a record's `tree` with the worktree HEAD/.test(plan.prompt) &&
-    /Another sha, a dirty tree, a non-zero exit, or no record at all/.test(plan.prompt) &&
-    /do not refuse over it/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => l.includes(GATE_RECORD_SCHEMA)) ?? plan.prompt,
-);
-check(
-  'PB-232: the reviewer recomputes gates by command, and a verification run is named after the aggregate',
-  plan.prompt.includes(GATE_LINE_COUNTS) && plan.prompt.includes(GATE_LINE_VERIFICATION),
-  plan.prompt.split('\n').find((l) => /counts by command/.test(l)) ?? plan.prompt,
-);
-// The claim a matching sha supports is about the COMMIT. Uncommitted and untracked
-// content of the subject is outside it, and HEAD does not move when either appears.
-check(
-  'PB-201: a matching sha is evidence about the commit, not about whatever else the subject holds',
-  /evidence about the COMMIT at that sha, and about nothing else/.test(plan.prompt) &&
-    /uncommitted changes and untracked files of the subject are outside it/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => /COMMIT at that sha/.test(l)) ?? plan.prompt,
-);
-// PB-213: the second record. The reviewer runs nothing, so it does not repeat the checks —
-// it reads which of the five the author claims, and says which are absent or declared `notRun`.
-check(
-  'PB-213: the reviewer is told to read the handover record and name the checks that are not there',
-  plan.prompt.includes(HANDOVER_RECORD_SCHEMA) &&
-    /difference of verdict NAMES against the base commit/.test(plan.prompt) &&
-    /mutation probe with the line it broke/.test(plan.prompt) &&
-    /`git status --porcelain` at both ends of that probe/.test(plan.prompt) &&
-    /every red called environmental with its run on the base commit/.test(plan.prompt) &&
-    /every gate that was not run with its reason/.test(plan.prompt) &&
-    /You produce no such record of your own/.test(plan.prompt) &&
-    /you do not repeat these checks by hand/.test(plan.prompt) &&
-    /neither reads as a pass/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => l.includes(HANDOVER_RECORD_SCHEMA)) ?? plan.prompt,
-);
-check(
-  'PB-213: no handover record attached is said out loud, not left to be inferred',
-  /No handover record is attached to this task/.test(plan.prompt) &&
-    /that is not a refusal and not a green/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => /No handover record/.test(l)) ?? plan.prompt,
-);
-check(
-  'PB-201: with no record attached the reviewer is told the claim has nothing behind it',
-  plan.gateRecords.length === 0 &&
-    /No gate record is attached to this task/.test(plan.prompt) &&
-    /that is not a refusal and not a green/.test(plan.prompt),
-  JSON.stringify(plan.gateRecords),
-);
-check(
-  'PB-201: the limit of the record is stated where the claim is read, not only in the reference',
-  /cannot do is prove the run happened/.test(plan.prompt) &&
-    /only a re-run on that sha by someone allowed to run/.test(plan.prompt),
-  plan.prompt.split('\n').find((l) => /prove the run happened/.test(l)) ?? plan.prompt,
-);
-// PB-204: the reviewer's own hand-off carries the same four lines and the same bound,
-// and its Gate line is the permanent instance of "not run, because …".
-const reviewHandoff = plan.prompt.slice(plan.prompt.indexOf('## Hand-off form'));
-check(
-  'PB-204: the reviewer preamble carries the same header and the same bound as the worker',
-  plan.prompt.includes('## Hand-off form') &&
+await test('Reviewer prompts forbid external writes, waits and unavailable memory tools', () => {
+  const unavailableTools = [
+    ['search', 'facts'],
+    ['save', 'fact'],
+  ].map((parts) => parts.join('_'));
+  for (const [kind, prompt] of [
+    ['review', plan.prompt],
+    ['re-review', plan.reReview],
+  ]) {
+    const leaked = unavailableTools.filter((name) => prompt.includes(name));
+    assert.equal(leaked.length, 0, `prompt: standalone ${kind} does not name unavailable memory tools`);
+  }
+  assert.match(plan.prompt, /read-only/);
+  assert.match(plan.prompt, /Do not create, change, delete or publish/);
+  assert.match(plan.prompt, /pre-approved/);
+  assert.match(plan.prompt, /nothing to wait with/);
+  assert.doesNotMatch(plan.prompt, /\bpromptobus wait\b/);
+  assert.match(plan.prompt, /listened to by the bus warden/);
+  assert.match(plan.prompt, /Work stretches past a couple of minutes of silence/);
+  assert.match(plan.prompt, /time estimate/);
+  assert.match(plan.prompt, /were not run/);
+  assert.match(plan.prompt, /No findings/);
+  assert.doesNotMatch(plan.prompt, /report only/);
+});
+
+await test('Review criteria cover every finding classification and boundary', () => {
+  assert.match(plan.prompt, /The label is the finding's COST/);
+  assert.match(plan.prompt, /what breaks, or stays unverified, if nobody fixes it/);
+  assert.match(plan.prompt, /The size of the fix is not the label/);
+  assert.match(plan.prompt, /A two-line fix is `major` when the cost is high/);
+  assert.match(plan.prompt, /a large rewrite stays `minor` when the cost is low/);
+  assert.match(plan.prompt, /Do not write in prose that the cost is really higher than the label/);
+  assert.match(plan.prompt, /In doubt raise it/);
+  assert.match(plan.prompt, /`critical`: it breaks in use, loses data, or grants a right nobody granted\./);
+  assert.match(
+    plan.prompt,
+    /`major`: a stated contract or rule is broken, or a case the change claims to cover stays unchecked\./,
+  );
+  assert.match(plan.prompt, /`minor`: the cost is local and nothing else depends on it\./);
+  assert.equal(plan.prompt.includes(['.', 'agents/base/rules'].join('')), false);
+});
+
+await test('Review instructions distinguish committed gates from uncommitted changes', () => {
+  assert.equal(plan.prompt.includes(GATE_RECORD_SCHEMA), true);
+  assert.match(plan.prompt, /Compare a record's `tree` with the worktree HEAD/);
+  assert.match(plan.prompt, /Another sha, a dirty tree, a non-zero exit, or no record at all/);
+  assert.match(plan.prompt, /do not refuse over it/);
+  assert.equal(plan.prompt.includes(GATE_LINE_COUNTS), true);
+  assert.equal(plan.prompt.includes(GATE_LINE_VERIFICATION), true);
+  assert.match(plan.prompt, /evidence about the COMMIT at that sha, and about nothing else/);
+  assert.match(plan.prompt, /uncommitted changes and untracked files of the subject are outside it/);
+  assert.equal(plan.prompt.includes(HANDOVER_RECORD_SCHEMA), true);
+  assert.match(plan.prompt, /difference of verdict NAMES against the base commit/);
+  assert.match(plan.prompt, /mutation probe with the line it broke/);
+  assert.match(plan.prompt, /`git status --porcelain` at both ends of that probe/);
+  assert.match(plan.prompt, /every red called environmental with its run on the base commit/);
+  assert.match(plan.prompt, /every gate that was not run with its reason/);
+  assert.match(plan.prompt, /You produce no such record of your own/);
+  assert.match(plan.prompt, /you do not repeat these checks by hand/);
+  assert.match(plan.prompt, /neither reads as a pass/);
+  assert.match(plan.prompt, /No handover record is attached to this task/);
+  assert.match(plan.prompt, /that is not a refusal and not a green/);
+  assert.equal(plan.gateRecords.length, 0);
+  assert.match(plan.prompt, /No gate record is attached to this task/);
+  assert.match(plan.prompt, /cannot do is prove the run happened/);
+  assert.match(plan.prompt, /only a re-run on that sha by someone allowed to run/);
+});
+
+await test('Reviewer handoff respects the body bound without writing overflow', () => {
+  const reviewHandoff = plan.prompt.slice(plan.prompt.indexOf('## Hand-off form'));
+  assert.match(plan.prompt, /## Hand-off form/);
+  assert.ok(
     ['Done', 'Gate', 'Open', 'Decide'].every(
       (word, i, all) => reviewHandoff.indexOf(`**${word}**`) > (i ? reviewHandoff.indexOf(`**${all[i - 1]}**`) : -1),
-    ) &&
-    reviewHandoff.includes(`at most ${RESULT_BODY_MAX} characters`) &&
-    /not run, because a reviewer runs nothing/.test(reviewHandoff),
-  reviewHandoff.slice(0, 800),
-);
-// The overflow path a worker has does not exist here: file writes are denied to this
-// session, so a rule that sent findings into an attached file could never be obeyed.
-check(
-  'reviewer checkpoint: the preamble permits inline reports and still forbids filesystem artifacts',
-  /produce no filesystem artifact of your own/.test(reviewHandoff) &&
-    /artifact:\{content:/.test(reviewHandoff) &&
-    /not a terminal result/.test(reviewHandoff) &&
-    !/attached with artifactPath/.test(reviewHandoff) &&
-    plan.settings.permissions.deny.includes('Write'),
-  reviewHandoff.slice(0, 900),
-);
-check(
-  "PB-204: the reviewer preamble may cite another participant's landed filename",
-  /may \*\*cite\*\* a landed filename another participant sent/.test(reviewHandoff),
-  reviewHandoff.slice(0, 900),
-);
-check(
-  'read-only: deny overrides writing and executing',
-  ['Edit', 'Write', 'NotebookEdit', 'Bash'].every((t) => plan.settings.permissions.deny.includes(t)) &&
-    plan.settings.permissions.deny === REVIEWER_DENY,
-);
+    ),
+    'the reviewer preamble carries the same header and the same bound as the worker',
+  );
+  assert.equal(reviewHandoff.includes(`at most ${RESULT_BODY_MAX} characters`), true);
+  assert.match(reviewHandoff, /not run, because a reviewer runs nothing/);
+  assert.match(reviewHandoff, /produce no filesystem artifact of your own/);
+  assert.match(reviewHandoff, /artifact:\{content:/);
+  assert.match(reviewHandoff, /not a terminal result/);
+  assert.doesNotMatch(reviewHandoff, /attached with artifactPath/);
+  assert.equal(plan.settings.permissions.deny.includes('Write'), true);
+  assert.match(reviewHandoff, /may \*\*cite\*\* a landed filename another participant sent/);
+  assert.ok(
+    ['Edit', 'Write', 'NotebookEdit', 'Bash'].every((t) => plan.settings.permissions.deny.includes(t)),
+    'read-only: deny overrides writing and executing',
+  );
+  assert.equal(plan.settings.permissions.deny, REVIEWER_DENY);
+});
+
 const classifiedHost = {
   ...multiHost,
   participantServers: () => ({
@@ -613,104 +383,84 @@ const classifiedHost = {
       ? { tools: [{ server: 'catalog', tool: 'create_entry' }], complete: true }
       : { tools: [], complete: true },
 };
-const classifiedPlan = planReview(classifiedHost, { harness: 'claude', target: REPO, title: 'classified MCP tools' });
-check(
-  'PB-87: Claude reviewer denies the host-classified MCP write tool',
-  classifiedPlan.settings.permissions.deny.includes('mcp__catalog__create_entry'),
-  JSON.stringify(classifiedPlan.settings.permissions.deny),
-);
-check(
-  'PB-87: Claude reviewer keeps the bus tool out of host-derived denies',
-  !classifiedPlan.settings.permissions.deny.includes('mcp__promptobus__promptobus_send'),
-  JSON.stringify(classifiedPlan.settings.permissions.deny),
-);
-const emptyClassificationHost = {
-  ...hostOf(WS),
-  participantDenyTools: () => ({ tools: [], complete: true }),
-};
-const emptyClassificationPlan = planReview(emptyClassificationHost, {
-  target: REPO,
-  title: 'empty MCP classification',
-});
-check(
-  'PB-87: an empty host classification preserves Claude built-in denies',
-  JSON.stringify(emptyClassificationPlan.settings.permissions.deny) === JSON.stringify(REVIEWER_DENY),
-  JSON.stringify(emptyClassificationPlan.settings.permissions.deny),
-);
-const hostWithoutClassification = { ...hostOf(WS) };
-delete hostWithoutClassification.participantDenyTools;
-const noClassificationPlan = planReview(hostWithoutClassification, {
-  target: REPO,
-  title: 'missing MCP classification',
-});
-check(
-  'PB-87: a host without classification preserves Claude built-in denies',
-  JSON.stringify(noClassificationPlan.settings.permissions.deny) === JSON.stringify(REVIEWER_DENY) &&
-    noClassificationPlan.refusal == null,
-  JSON.stringify({ deny: noClassificationPlan.settings.permissions.deny, refusal: noClassificationPlan.refusal }),
-);
-const noClassification = { ...classifiedHost, commandName: 'missing-review-classification' };
-delete noClassification.participantDenyTools;
-for (const [harness, driver, issue] of [
-  ['codex', 'Codex', 'PB-87.1'],
-  ['cursor', 'Cursor', 'PB-87'],
-]) {
-  const { refusal } = planReview(noClassification, {
+
+await test('MCP classification follows host declarations', () => {
+  const classifiedPlan = planReview(classifiedHost, { harness: 'claude', target: REPO, title: 'classified MCP tools' });
+  assert.equal(classifiedPlan.settings.permissions.deny.includes('mcp__catalog__create_entry'), true);
+  assert.equal(classifiedPlan.settings.permissions.deny.includes('mcp__promptobus__promptobus_send'), false);
+
+  const emptyClassificationHost = {
+    ...hostOf(WS),
+    participantDenyTools: () => ({ tools: [], complete: true }),
+  };
+
+  const emptyClassificationPlan = planReview(emptyClassificationHost, {
     target: REPO,
-    title: `missing ${driver} classification`,
-    harness,
+    title: 'empty MCP classification',
   });
-  check(
-    `${issue}: ${driver} refuses a host with declared servers and no classification member`,
-    typeof refusal === 'string' && refusal.includes('missing-review-classification') && refusal.includes('catalog'),
-    String(refusal),
-  );
+  assert.deepEqual(emptyClassificationPlan.settings.permissions.deny, REVIEWER_DENY);
+
+  const hostWithoutClassification = { ...hostOf(WS) };
+  delete hostWithoutClassification.participantDenyTools;
+
+  const noClassificationPlan = planReview(hostWithoutClassification, {
+    target: REPO,
+    title: 'missing MCP classification',
+  });
+  assert.deepEqual(noClassificationPlan.settings.permissions.deny, REVIEWER_DENY);
+  assert.ok(noClassificationPlan.refusal == null);
+});
+
+for (const harness of ['codex', 'cursor']) {
+  await test(`${harness} refuses an external server with no classification member`, () => {
+    const host = { ...classifiedHost, commandName: 'missing-review-classification' };
+    delete host.participantDenyTools;
+    const { refusal } = planReview(host, { target: REPO, title: `missing ${harness} classification`, harness });
+    assert.match(refusal, /missing-review-classification/);
+    assert.match(refusal, /catalog/);
+  });
 }
-const malformedCursorHost = {
-  ...classifiedHost,
-  commandName: 'malformed-cursor-host',
-  participantDenyTools: () => ({
-    tools: [
-      { server: 'catalog', tool: 'create_entry' },
-      { server: 'catalog' },
-      { server: 'promptobus', tool: 'promptobus_send' },
-    ],
-    complete: true,
-  }),
-};
-const malformedCursorPlan = planReview(malformedCursorHost, {
-  target: REPO,
-  title: 'malformed Cursor classification',
-  harness: 'cursor',
+
+await test('Malformed Cursor classifications cannot grant write access', () => {
+  const malformedCursorHost = {
+    ...classifiedHost,
+    commandName: 'malformed-cursor-host',
+    participantDenyTools: () => ({
+      tools: [
+        { server: 'catalog', tool: 'create_entry' },
+        { server: 'catalog' },
+        { server: 'promptobus', tool: 'promptobus_send' },
+      ],
+      complete: true,
+    }),
+  };
+
+  const malformedCursorPlan = planReview(malformedCursorHost, {
+    target: REPO,
+    title: 'malformed Cursor classification',
+    harness: 'cursor',
+  });
+  assert.equal(typeof malformedCursorPlan.refusal, 'string');
+  assert.match(malformedCursorPlan.refusal, /malformed/);
+  assert.match(malformedCursorPlan.refusal, /catalog/);
 });
-check(
-  'PB-87: Cursor refuses a malformed external write and still ignores the bus pair',
-  typeof malformedCursorPlan.refusal === 'string' &&
-    malformedCursorPlan.refusal.includes('malformed') &&
-    malformedCursorPlan.refusal.includes('catalog'),
-  String(malformedCursorPlan.refusal),
-);
-const legacyArrayCodexHost = {
-  ...classifiedHost,
-  commandName: 'legacy-array-review-host',
-  participantDenyTools: () => [{ server: 'catalog', tool: 'create_entry' }],
-};
-const legacyArrayCodexPlan = planReview(legacyArrayCodexHost, {
-  target: REPO,
-  title: 'legacy Codex classification',
-  harness: 'codex',
+
+await test('Codex refuses legacy classification arrays', () => {
+  const legacyArrayCodexHost = {
+    ...classifiedHost,
+    commandName: 'legacy-array-review-host',
+    participantDenyTools: () => [{ server: 'catalog', tool: 'create_entry' }],
+  };
+
+  const legacyArrayCodexPlan = planReview(legacyArrayCodexHost, {
+    target: REPO,
+    title: 'legacy Codex classification',
+    harness: 'codex',
+  });
+  assert.equal(typeof legacyArrayCodexPlan.refusal, 'string');
+  assert.match(legacyArrayCodexPlan.refusal, /pre-\{ tools, complete \} shape/);
 });
-check(
-  'PB-87.1: Codex refuses the legacy array classification shape',
-  typeof legacyArrayCodexPlan.refusal === 'string' &&
-    legacyArrayCodexPlan.refusal.includes('pre-{ tools, complete } shape'),
-  String(legacyArrayCodexPlan.refusal),
-);
-const cursorClassifiedPlan = planReview(classifiedHost, {
-  target: REPO,
-  title: 'classified Cursor tools',
-  harness: 'cursor',
-});
+
 const readSkill = path.join(WS, '.codex', 'skills', 'review-reader');
 mkdirSync(readSkill, { recursive: true });
 writeFileSync(path.join(readSkill, 'SKILL.md'), '# Review reader\n');
@@ -719,345 +469,233 @@ const skillHost = {
   resolveRepoModule: () => ({ name: 'review-reader', meta: { review: { skill: 'review-reader' } } }),
   reviewSkillDir: () => readSkill,
 };
-const skillPrompts = Object.fromEntries(
-  ['claude', 'cursor', 'codex'].map((harness) => [
-    harness,
-    planReview(skillHost, { target: REPO, title: `${harness} reader`, harness }).prompt,
-  ]),
-);
-check(
-  'reviewer prompt: Claude keeps its command-start denial',
-  plan.prompt.includes('- File edits and command starts are disabled for you by the mechanism. Edit nothing') &&
-    skillPrompts.claude.includes('Skip steps that need a write, a command start, or an unavailable MCP server') &&
-    plan.prompt.includes('not run, because a reviewer runs nothing'),
-  plan.prompt.split('\n').find((line) => line.includes('command starts')) ?? plan.prompt,
-);
-check(
-  'reviewer prompt: Cursor keeps its command-start denial',
-  cursorClassifiedPlan.prompt.includes(
-    '- File edits and command starts are disabled for you by the mechanism. Edit nothing',
-  ) &&
-    skillPrompts.cursor.includes('Skip steps that need a write, a command start, or an unavailable MCP server') &&
-    cursorClassifiedPlan.prompt.includes('not run, because a reviewer runs nothing'),
-  cursorClassifiedPlan.prompt.split('\n').find((line) => line.includes('command starts')) ??
-    cursorClassifiedPlan.prompt,
-);
-check(
-  'PB-87: Cursor translates a host pair to Mcp(server:tool) and does not use the Claude spelling',
-  cursorClassifiedPlan.settings.permissions.deny.includes('Mcp(catalog:create_entry)') &&
-    cursorClassifiedPlan.settings.permissions.deny.includes('Write(**)') &&
-    cursorClassifiedPlan.settings.permissions.deny.includes('Shell(**)') &&
-    !JSON.stringify(cursorClassifiedPlan.settings).includes('mcp__catalog__create_entry') &&
-    cursorClassifiedPlan.refusal == null,
-  JSON.stringify(cursorClassifiedPlan.settings),
-);
-const codexClassifiedPlan = planReview(classifiedHost, {
-  target: REPO,
-  title: 'classified Codex tools',
-  harness: 'codex',
-});
-check(
-  'reviewer prompt: Codex reads through MCP without native execution or checks',
-  codexClassifiedPlan.prompt.includes('Shell execution tools are disabled and the sandbox is read-only.') &&
-    codexClassifiedPlan.prompt.includes('reviewer_files read_file, read_files, list_files and search_text MCP tools') &&
-    codexClassifiedPlan.prompt.includes('Do not run builds, tests or analyzers') &&
-    skillPrompts.codex.includes('Skip steps that need a write, a command that builds, tests or runs an analyzer') &&
-    codexClassifiedPlan.prompt.includes('not run, because a reviewer runs no gates or mechanical checks') &&
-    !codexClassifiedPlan.prompt.includes('File edits and command starts are disabled for you by the mechanism.'),
-  codexClassifiedPlan.prompt.split('\n').find((line) => line.includes('read-only sandbox')) ??
-    codexClassifiedPlan.prompt,
-);
-check(
-  'PB-87.1: Codex applies its sandbox plan and mechanical MCP boundary',
-  codexClassifiedPlan.settings.sandbox === 'read-only' &&
-    codexClassifiedPlan.settings.approvalPolicy === 'on-request' &&
-    !JSON.stringify(codexClassifiedPlan.settings).includes('mcp__catalog__create_entry') &&
-    codexClassifiedPlan.mcpConfig.mcpServers.catalog.disabled_tools?.join(',') === 'create_entry' &&
-    // Since PB-161 the sentence no longer carves out a personal set beside the
-    // mechanism's entries: a Codex reviewer lifts in an isolated home and there is none.
-    /no MCP server but the ones the mechanism gave it/.test(codexClassifiedPlan.prompt) &&
-    /isolated Codex home/.test(codexClassifiedPlan.prompt) &&
-    !/personal MCP set/.test(codexClassifiedPlan.prompt) &&
-    // PB-87.3 turned the hedge into a measurement: the sentence now states the absence
-    // from the thread inventory instead of saying enforcement was not observed.
-    /absent from the thread's tool inventory, measured/.test(codexClassifiedPlan.prompt) &&
-    !/was not observed/.test(codexClassifiedPlan.prompt) &&
-    /[Ee]very external MCP write is forbidden by this prompt as well/.test(codexClassifiedPlan.prompt),
-  `${JSON.stringify(codexClassifiedPlan.settings)}\n${codexClassifiedPlan.prompt}`,
-);
-const incompleteCodexHost = {
-  ...classifiedHost,
-  commandName: 'incomplete-review-host',
-  participantDenyTools: () => ({
-    tools: [],
-    complete: false,
-  }),
-};
-const incompleteCodexPlan = planReview(incompleteCodexHost, {
-  target: REPO,
-  title: 'incomplete Codex classification',
-  harness: 'codex',
-});
-check(
-  'PB-87.1: Codex refuses an incomplete external MCP classification before launch',
-  typeof incompleteCodexPlan.refusal === 'string' &&
-    incompleteCodexPlan.refusal.includes('incomplete-review-host') &&
-    incompleteCodexPlan.refusal.includes('catalog'),
-  String(incompleteCodexPlan.refusal),
-);
-const completeCodexHost = {
-  ...incompleteCodexHost,
-  participantDenyTools: () => ({
-    tools: [{ server: 'catalog', tool: 'create_entry' }],
-    complete: true,
-  }),
-};
-const completeCodexPlan = planReview(completeCodexHost, {
-  target: REPO,
-  title: 'complete Codex classification',
-  harness: 'codex',
-});
-check(
-  'PB-87.1: a complete external MCP classification permits the Codex launch plan',
-  completeCodexPlan.refusal == null &&
-    completeCodexPlan.mcpConfig.mcpServers.catalog.disabled_tools?.join(',') === 'create_entry',
-  JSON.stringify({ refusal: completeCodexPlan.refusal, mcp: completeCodexPlan.mcpConfig }),
-);
-// : read-only isn't a wish, it's a capability of the driver. A harness unable to strip
-// tools would raise the reviewer with write access to the tree under review, so the
-// refusal stands BEFORE the raise and before any write to disk. There's no live driver
-// without `denyTools` in the map, and the branch is checked with a stand-in object —
-// the same trick as `restampOutcome`.
-const denyLess = denyToolsRefusal({ id: 'bezrukiy', capabilities: { denyTools: false } });
-check(
-  ': a harness without denyTools does not raise a review — the refusal names the harness and the reason',
-  typeof denyLess === 'string' &&
-    denyLess.includes('bezrukiy') &&
-    /cannot strip/.test(denyLess) &&
-    /would write/.test(denyLess),
-  String(denyLess),
-);
-check(
-  ': a driver with denyTools declared has no refusal',
-  denyToolsRefusal(plan.driver) === null,
-  String(denyToolsRefusal(plan.driver)),
-);
-// : the reviewer's file names under `workers/` are the same seam that cleanup
-// (`promptobus done`) uses to remove them. If the plan and the cleanup diverged, the
-// reviewer's config with substituted tokens would stay on disk forever, and silently:
-// `done` would report success.
-check(
-  `: the reviewer's config path is derived from its address, not assembled separately`,
-  plan.mcpConfigPath === store.participantMcpPath(store.promptobusHome(WS, hostOf(WS)), plan.taskId, plan.address) &&
-    plan.settingsPath ===
-      store.participantSettingsPath(store.promptobusHome(WS, hostOf(WS)), plan.taskId, plan.address) &&
-    path.basename(plan.mcpConfigPath).startsWith('reviewer-'),
-  `${path.basename(plan.mcpConfigPath)} · ${path.basename(plan.settingsPath)}`,
-);
-check(
-  "settings: the repository's MCP servers are enabled without an interactive dialog",
-  plan.settings.enableAllProjectMcpServers === true,
-);
-check(
-  `settings: the compact transcript view, same as the worker's`,
-  plan.settings.viewMode === 'focus',
-  JSON.stringify(plan.settings),
-);
-check(
-  'argv: settings and the bus are declared, the prompt comes last',
-  plan.argv.includes('--settings') &&
-    plan.argv[plan.argv.indexOf('--settings') + 1] === plan.settingsPath &&
-    plan.argv[plan.argv.indexOf('--allowedTools') + 1] === 'mcp__promptobus' &&
-    plan.argv[plan.argv.length - 1] === plan.prompt,
-  plan.argv.slice(0, -1).join(' '),
-);
-// The reviewer's skill canon arrives as a plugin directory for one session, without an
-// install: its own review procedure arrives as a module skill, and the rules require
-// from it the same skills as from the worker. The former channel (enabledPlugins in the
-// settings file) forced Claude Code to install the plugin at user scope — there is no
-// project install for a background session's directory.
-check(
-  'argv: standalone — there is no plugin directory',
-  plan.pluginDir == null && !plan.argv.includes('--plugin-dir'),
-  String(plan.pluginDir),
-);
-check(
-  `reviewer's settings: there are no plugin-install keys in the participant file`,
-  plan.settings.enabledPlugins === undefined && plan.settings.extraKnownMarketplaces === undefined,
-  JSON.stringify(plan.settings),
-);
-const standaloneDryRun = await capture(() =>
-  review(WS, {
-    target: REPO,
-    title: 'standalone plugin warning',
-    dryRun: true,
-  }),
-);
-check(
-  'PB-51: standalone review dry-run has no missing-plugin warning',
-  !standaloneDryRun.includes('plugin directory is missing') &&
-    /workspace skills: not attached — .*ships no workspace-skills plugin/.test(standaloneDryRun),
-  standaloneDryRun,
-);
-check(
-  `reviewer's settings: personal skill duplicates are suppressed by name`,
-  plan.settings.skillOverrides?.['unneeded-skill'] === 'off',
-  JSON.stringify(plan.settings),
-);
-// The reviewer's MCP set equals the worker's set (owner decision 2026-08-28).
-// Read-only is held by a deny list on editing the working copy, not by a poor toolset.
-const rsrv = plan.mcpConfig.mcpServers;
-check(
-  'mcp-config: the standalone reviewer receives only the bus server',
-  Object.keys(rsrv).join(',') === 'promptobus',
-  JSON.stringify(Object.keys(rsrv)),
-);
-const rallowed = plan.argv.slice(plan.argv.indexOf('--allowedTools') + 1, plan.argv.indexOf('--add-dir'));
-check(
-  'argv: every delivered server is pre-approved — the reviewer is raised without --permission-mode',
-  Object.keys(rsrv).every((n) => rallowed.includes(`mcp__${n}`)) && rallowed.length === Object.keys(rsrv).length,
-  rallowed.join(' '),
-);
-// The state of affairs on the module — a line next to the rules listing.
-check(
-  'module signal: standalone — the workspace module does not apply',
-  plan.module.level === 'info' && /workspace module does not apply — standalone host/.test(plan.module.text),
-  plan.module.text,
-);
-check('argv: the default model is opus', plan.argv[plan.argv.indexOf('--model') + 1] === 'opus');
-// The base rules sit outside the copy under review, and reading outside Claude Code's
-// working directory asks for permission: without --add-dir the reviewer would stall on
-// the very first rules read, and no one would wait for a report. This doesn't open up
-// writing — that's removed by the deny list.
-const reviewAddDir = plan.argv.indexOf('--add-dir');
-// : the diff sits in the task's artifacts — outside the reviewer's working directory
-// and outside the rule directories. Per the access model recorded in this same file,
-// reading from there requires permission that no one in a bg session can answer, and
-// the prompt's very first instruction is exactly "read it in full".
-check(
-  ': the diff directory is opened with --add-dir alongside the rule directories',
-  plan.argv.includes(path.dirname(plan.diffPath)) &&
-    plan.argv.indexOf(path.dirname(plan.diffPath)) > plan.argv.indexOf('--add-dir'),
-  plan.argv.slice(plan.argv.indexOf('--add-dir'), plan.argv.indexOf('--add-dir') + 6).join(' '),
-);
 
-check(
-  'argv: rule directories are opened with --add-dir — the reviewer will not stall reading the rules',
-  reviewAddDir > 0 && plan.ruleDirs.length > 0 && plan.ruleDirs.every((d, i) => plan.argv[reviewAddDir + 1 + i] === d),
-  plan.ruleDirs.join(', '),
-);
-check(
-  `mcp-config: the reviewer's identity is in env`,
-  plan.mcpConfig.mcpServers['promptobus'].env.PROMPTOBUS_ROLE === plan.address &&
-    plan.mcpConfig.mcpServers['promptobus'].env.PROMPTOBUS_TASK === plan.taskId,
-);
-
-// --- reviewer effort: mirrors the spawn contract ----------------
-
-check(
-  'command: without --effort the session is raised at the default effort — no flag in argv',
-  plan.effort === null && !plan.argv.includes('--effort'),
-);
-// The reviewer's permission mode: without the flag — the binary's mode, the flag goes
-// into argv for one raise.
-check(
-  ": without --permission-mode the reviewer goes on the binary's mode — no flag in argv",
-  plan.permissionMode === null && !plan.argv.includes('--permission-mode'),
-  plan.argv.join(' '),
-);
-const withMode = await quiet(() =>
-  review(WS, {
-    target: REPO,
-    title: 'orchestrator work in orders-api',
-    dryRun: true,
-    permissionMode: 'acceptEdits',
-  }),
-);
-check(
-  ": the reviewer's --permission-mode goes into the session's argv",
-  withMode.permissionMode === 'acceptEdits' &&
-    withMode.argv[withMode.argv.indexOf('--permission-mode') + 1] === 'acceptEdits',
-  withMode.argv.slice(-6).join(' '),
-);
-
-// The plan for `--effort high` is computed once for three checks: `review()` returns
-// the same plan as `planReview()` (`dryRun` is the input for the "repository path is
-// required" refusal, it doesn't affect the computed plan), and computing it again would
-// cost a dozen `git` processes . The same trick below pairs up "plan + its own
-// --dry-run".
-const { plan: withEffort, output: dryEffort } = await captureLaunch(() =>
-  review(WS, {
-    target: REPO,
-    title: 'orchestrator work in orders-api',
-    dryRun: true,
-    effort: 'high',
-  }),
-);
-check(
-  `command: the reviewer's --effort is passed to the session right after --model <value>`,
-  withEffort.effort === 'high' &&
-    withEffort.argv[withEffort.argv.indexOf('--effort') + 1] === 'high' &&
-    withEffort.argv.indexOf('--effort') === withEffort.argv.indexOf('--model') + 2 &&
-    withEffort.argv.at(-1) === withEffort.prompt,
-  withEffort.argv.slice(-6).join(' '),
-);
-
-for (const level of EFFORT_LEVELS) {
-  const p =
-    level === 'high'
-      ? withEffort
-      : planReview(WS, { target: REPO, title: 'orchestrator work in orders-api', effort: level });
-  check(`--effort: value "${level}" accepted`, p.effort === level);
+for (const harness of ['claude', 'cursor']) {
+  await test(`${harness} disallows edits and command starts even with a review skill`, () => {
+    const subject =
+      harness === 'claude'
+        ? plan
+        : planReview(classifiedHost, { target: REPO, title: 'classified Cursor tools', harness });
+    const reader = planReview(skillHost, { target: REPO, title: `${harness} reader`, harness });
+    assert.match(
+      subject.prompt,
+      /- File edits and command starts are disabled for you by the mechanism\. Edit nothing/,
+    );
+    assert.match(reader.prompt, /Skip steps that need a write, a command start, or an unavailable MCP server/);
+    assert.match(subject.prompt, /not run, because a reviewer runs nothing/);
+    if (harness === 'claude') return;
+    assert.equal(subject.settings.permissions.deny.includes('Mcp(catalog:create_entry)'), true);
+    assert.equal(subject.settings.permissions.deny.includes('Write(**)'), true);
+    assert.equal(subject.settings.permissions.deny.includes('Shell(**)'), true);
+    assert.equal(JSON.stringify(subject.settings).includes('mcp__catalog__create_entry'), false);
+    assert.ok(subject.refusal == null);
+  });
 }
+await test('Codex uses a read-only sandbox and excludes classified writes from MCP', () => {
+  const reader = planReview(skillHost, { target: REPO, title: 'codex reader', harness: 'codex' });
 
-const badEffort = expectThrow(() =>
-  planReview(WS, { target: REPO, title: 'orchestrator work in orders-api', effort: 'super-high' }),
-);
-check(
-  '--effort: unknown value → a clear refusal, not a silent default',
-  badEffort.threw &&
-    /--effort: unknown value/.test(badEffort.msg) &&
-    badEffort.msg.includes('super-high') &&
+  const codexClassifiedPlan = planReview(classifiedHost, {
+    target: REPO,
+    title: 'classified Codex tools',
+    harness: 'codex',
+  });
+  assert.equal(
+    codexClassifiedPlan.prompt.includes('Shell execution tools are disabled and the sandbox is read-only.'),
+    true,
+  );
+  assert.equal(
+    codexClassifiedPlan.prompt.includes('reviewer_files read_file, read_files, list_files and search_text MCP tools'),
+    true,
+  );
+  assert.match(codexClassifiedPlan.prompt, /Do not run builds, tests or analyzers/);
+  assert.equal(
+    reader.prompt.includes('Skip steps that need a write, a command that builds, tests or runs an analyzer'),
+    true,
+  );
+  assert.equal(
+    codexClassifiedPlan.prompt.includes('not run, because a reviewer runs no gates or mechanical checks'),
+    true,
+  );
+  assert.equal(
+    codexClassifiedPlan.prompt.includes('File edits and command starts are disabled for you by the mechanism.'),
+    false,
+  );
+  assert.equal(codexClassifiedPlan.settings.sandbox, 'read-only');
+  assert.equal(codexClassifiedPlan.settings.approvalPolicy, 'on-request');
+  assert.equal(JSON.stringify(codexClassifiedPlan.settings).includes('mcp__catalog__create_entry'), false);
+  assert.equal(codexClassifiedPlan.mcpConfig.mcpServers.catalog.disabled_tools?.join(','), 'create_entry');
+  assert.match(codexClassifiedPlan.prompt, /no MCP server but the ones the mechanism gave it/);
+  assert.match(codexClassifiedPlan.prompt, /isolated Codex home/);
+  assert.doesNotMatch(codexClassifiedPlan.prompt, /personal MCP set/);
+  assert.match(codexClassifiedPlan.prompt, /absent from the thread's tool inventory, measured/);
+  assert.doesNotMatch(codexClassifiedPlan.prompt, /was not observed/);
+  assert.match(codexClassifiedPlan.prompt, /[Ee]very external MCP write is forbidden by this prompt as well/);
+});
+
+await test('Codex requires complete classification for external servers', () => {
+  const incompleteCodexHost = {
+    ...classifiedHost,
+    commandName: 'incomplete-review-host',
+    participantDenyTools: () => ({
+      tools: [],
+      complete: false,
+    }),
+  };
+
+  const incompleteCodexPlan = planReview(incompleteCodexHost, {
+    target: REPO,
+    title: 'incomplete Codex classification',
+    harness: 'codex',
+  });
+  assert.equal(typeof incompleteCodexPlan.refusal, 'string');
+  assert.match(incompleteCodexPlan.refusal, /incomplete-review-host/);
+  assert.match(incompleteCodexPlan.refusal, /catalog/);
+
+  const completeCodexHost = {
+    ...incompleteCodexHost,
+    participantDenyTools: () => ({
+      tools: [{ server: 'catalog', tool: 'create_entry' }],
+      complete: true,
+    }),
+  };
+
+  const completeCodexPlan = planReview(completeCodexHost, {
+    target: REPO,
+    title: 'complete Codex classification',
+    harness: 'codex',
+  });
+  assert.ok(completeCodexPlan.refusal == null);
+  assert.equal(completeCodexPlan.mcpConfig.mcpServers.catalog.disabled_tools?.join(','), 'create_entry');
+});
+
+await test('Read-only launch refuses drivers without deny support', () => {
+  const denyLess = denyToolsRefusal({ id: 'bezrukiy', capabilities: { denyTools: false } });
+  assert.equal(typeof denyLess, 'string');
+  assert.equal(denyLess.includes('bezrukiy'), true);
+  assert.match(denyLess, /cannot strip/);
+  assert.match(denyLess, /would write/);
+  assert.equal(denyToolsRefusal(plan.driver), null);
+  assert.equal(
+    plan.mcpConfigPath,
+    store.participantMcpPath(store.promptobusHome(WS, hostOf(WS)), plan.taskId, plan.address),
+  );
+  assert.equal(
+    plan.settingsPath,
+    store.participantSettingsPath(store.promptobusHome(WS, hostOf(WS)), plan.taskId, plan.address),
+  );
+  assert.ok(path.basename(plan.mcpConfigPath).startsWith('reviewer-'));
+  assert.equal(plan.settings.enableAllProjectMcpServers, true);
+  assert.equal(plan.settings.viewMode, 'focus');
+  assert.equal(plan.argv.includes('--settings'), true);
+  assert.equal(plan.argv[plan.argv.indexOf('--settings') + 1], plan.settingsPath);
+  assert.equal(plan.argv[plan.argv.indexOf('--allowedTools') + 1], 'mcp__promptobus');
+  assert.equal(plan.argv[plan.argv.length - 1], plan.prompt);
+  assert.ok(plan.pluginDir == null);
+  assert.equal(plan.argv.includes('--plugin-dir'), false);
+  assert.equal(plan.settings.enabledPlugins, undefined);
+  assert.equal(plan.settings.extraKnownMarketplaces, undefined);
+});
+
+await test('Standalone preview lists allowed tools, rules and directories', async () => {
+  const standaloneDryRun = await capture(() =>
+    review(WS, {
+      target: REPO,
+      title: 'standalone plugin warning',
+      dryRun: true,
+    }),
+  );
+  assert.equal(standaloneDryRun.includes('plugin directory is missing'), false);
+  assert.match(standaloneDryRun, /workspace skills: not attached — .*ships no workspace-skills plugin/);
+  assert.equal(plan.settings.skillOverrides?.['unneeded-skill'], 'off');
+
+  const rsrv = plan.mcpConfig.mcpServers;
+  assert.equal(Object.keys(rsrv).join(','), 'promptobus');
+
+  const rallowed = plan.argv.slice(plan.argv.indexOf('--allowedTools') + 1, plan.argv.indexOf('--add-dir'));
+  assert.ok(
+    Object.keys(rsrv).every((n) => rallowed.includes(`mcp__${n}`)),
+    'argv: every delivered server is pre-approved — the reviewer is raised without --permission-mode',
+  );
+  assert.equal(rallowed.length, Object.keys(rsrv).length);
+  assert.equal(plan.module.level, 'info');
+  assert.match(plan.module.text, /workspace module does not apply — standalone host/);
+  assert.equal(plan.argv[plan.argv.indexOf('--model') + 1], 'opus');
+
+  const reviewAddDir = plan.argv.indexOf('--add-dir');
+  assert.equal(plan.argv.includes(path.dirname(plan.diffPath)), true);
+  assert.ok(plan.argv.indexOf(path.dirname(plan.diffPath)) > plan.argv.indexOf('--add-dir'));
+  assert.ok(reviewAddDir > 0);
+  assert.ok(plan.ruleDirs.length > 0);
+  assert.ok(
+    plan.ruleDirs.every((d, i) => plan.argv[reviewAddDir + 1 + i] === d),
+    'argv: rule directories are opened with --add-dir — the reviewer will not stall reading the rules',
+  );
+  assert.equal(plan.mcpConfig.mcpServers['promptobus'].env.PROMPTOBUS_ROLE, plan.address);
+  assert.equal(plan.mcpConfig.mcpServers['promptobus'].env.PROMPTOBUS_TASK, plan.taskId);
+});
+
+await test('Default arguments omit effort and permission mode unless overridden', async () => {
+  assert.equal(plan.effort, null);
+  assert.equal(plan.argv.includes('--effort'), false);
+  assert.equal(plan.permissionMode, null);
+  assert.equal(plan.argv.includes('--permission-mode'), false);
+
+  const withMode = await quiet(() =>
+    review(WS, {
+      target: REPO,
+      title: 'orchestrator work in orders-api',
+      dryRun: true,
+      permissionMode: 'acceptEdits',
+    }),
+  );
+  assert.equal(withMode.permissionMode, 'acceptEdits');
+  assert.equal(withMode.argv[withMode.argv.indexOf('--permission-mode') + 1], 'acceptEdits');
+});
+
+await test('Requested effort appears in the preview without an effective-value claim', async () => {
+  const { plan: withEffort, output: dryEffort } = await captureLaunch(() =>
+    review(WS, {
+      target: REPO,
+      title: 'orchestrator work in orders-api',
+      dryRun: true,
+      effort: 'high',
+    }),
+  );
+  assert.equal(withEffort.effort, 'high');
+  assert.equal(withEffort.argv[withEffort.argv.indexOf('--effort') + 1], 'high');
+  assert.equal(withEffort.argv.indexOf('--effort'), withEffort.argv.indexOf('--model') + 2);
+  assert.equal(withEffort.argv.at(-1), withEffort.prompt);
+  for (const level of EFFORT_LEVELS) {
+    const p =
+      level === 'high'
+        ? withEffort
+        : planReview(WS, { target: REPO, title: 'orchestrator work in orders-api', effort: level });
+    assert.equal(p.effort, level, `--effort: value "${level}" accepted`);
+  }
+  assert.match(dryEffort, /requested effort: high/);
+  assert.doesNotMatch(dryEffort, /effort: high \(not applied/);
+  assert.match(dryEffort, /model: opus/);
+  assert.doesNotMatch(dryEffort, /model: opus \(/);
+});
+
+await test('Unknown reviewer effort names every supported value', () => {
+  const badEffort = expectThrow(() =>
+    planReview(WS, { target: REPO, title: 'orchestrator work in orders-api', effort: 'super-high' }),
+  );
+  assert.ok(badEffort.threw);
+  assert.match(badEffort.msg, /--effort: unknown value/);
+  assert.match(badEffort.msg, /super-high/);
+  assert.ok(
     EFFORT_LEVELS.every((l) => badEffort.msg.includes(l)),
-  badEffort.msg,
-);
+    '--effort: unknown value → a clear refusal, not a silent default',
+  );
+});
 
-check(
-  'dry-run: the given effort is printed as requested',
-  /requested effort: high/.test(dryEffort) && !/effort: high \(not applied/.test(dryEffort),
-  dryEffort,
-);
-check(
-  `dry-run without a live reviewer: the model is also printed as being applied`,
-  /model: opus/.test(dryEffort) && !/model: opus \(/.test(dryEffort),
-  dryEffort,
-);
-
-// --- re-review: the same address, but only into a live session ----------------
-//
-// The scheduler checks the reviewer's liveness via `claude agents --json` — the binary
-// is replaced with a PATH fake: the test doesn't need a live claude, but it does need to
-// set the session's state.
 const { readBgSessions, resetBgSessionsCache } = await import('../lib/liftoff.js');
 const BIN = path.join(SB, 'bin');
 mkdirSync(BIN, { recursive: true });
 const PATH0 = process.env.PATH;
-// Spawn goes through the same fake and it records its own argv: the last argument
-// there is the prompt, and only from it can you see WHAT went to the raised reviewer —
-// the plan's static fields say nothing about the chosen branch.
-//
-// The fake's script is in JS, via the sandbox's shared helper (sandbox.mjs): a
-// `#!/bin/sh` without an extension isn't found at all on Windows, and the test would
-// fail red there even with correct code . `claudeSays` takes what the fake PRINTS; a
-// refusal is a separate call.
 const BG_ARGV = path.join(SB, 'bg-argv.txt');
-// Raising the reviewer is checked against the `claude agents` list: "backgrounded"
-// without the session in the list no longer counts as success. So the fake answers
-// `agents` differently before and after `--bg` — exactly like a live claude, where the
-// session appears in the list only once launched. The fake takes the raised session's
-// name from `--name`, i.e. from the same place claude takes it; the scenario
-// (`claudeSays`, `claudeFails`) resets the previous raise — otherwise it would carry
-// over into the next branch of the test.
 const BG_RAISED = path.join(SB, 'bg-raised.txt');
 const BG_NATIVE_ID = path.join(SB, 'bg-native-id.txt');
 const claudeStub = (body, succeeds = true) => {
@@ -1097,621 +735,487 @@ ${body}`,
 };
 const claudeSays = (out) => {
   claudeStub(`process.stdout.write(${JSON.stringify(out)});`);
-  // Explicit fixture observation before the preview. The planner uses the cached list.
+
   if (out.startsWith('[')) readBgSessions({ fresh: true });
 };
 const claudeFails = () => claudeStub('process.exit(1);', false);
 const bgArgv = () => (existsSync(BG_ARGV) ? readFileSync(BG_ARGV, 'utf8') : '');
-
 const home = path.join(WS, '.promptobus');
 const task = store.createTask(home, { id: 't20260824-100000', title: 'review of demo_team/orders-api' });
 const SESSION = 'a2a-t20260824-100000-reviewer-orders-api';
 store.upsertParticipant(
   home,
   task.id,
-  store.participantRecord('reviewer:orders-api', { repo: 'demo_team/orders-api', name: SESSION }),
+  store.participantRecord('reviewer:orders-api', { harness: 'claude', repo: 'demo_team/orders-api', name: SESSION }),
 );
 writeFileSync(path.join(store.filesDir(home, task.id), 'review-orders-api.diff'), 'an old diff\n');
-
 claudeSays(JSON.stringify([{ name: SESSION, status: 'running' }]));
-
-// Resolving the binary isn't the subject of the branches below: "exactly which claude
-// raised the reviewer" is checked by its own `tool`, while PATH search and version
-// parsing are tools.test.mjs's. Every resolve runs `claude --version`, i.e. one more
-// node start with the stand-in binary at a cost of about 71 ms; for the dozen runs that
-// reach it, that's 0.85s of CPU. There are more runs in the file, but a re-review
-// doesn't resolve the binary at all — the gate sits under `if (!plan.reuse)`, and the
-// reuse branch returns before the second call. We ask once and hand out the answer
-// through the `tool` seam declared for this by review() itself.
-//
-// `deadOut` below stays seamless — a run whose result feeds the "dead session: the new
-// reviewer got the full prompt" checks and the ones after it. Return the wrong resolve
-// (mutation probe 2026-08-31: a path to a nonexistent binary instead of the found one)
-// and the file fails right at this call — "the binary vanished between the check and
-// the launch". Three more runs go as separate processes (`liftoffRun` and the run with
-// `FAIL_TITLE`), and the seam isn't passed there at all: each resolves the binary itself.
 const TOOL = { ok: true, bin: path.join(BIN, 'claude') };
+const { boundSessionOf, openEngine } = await import('../dist/index.js');
+const { telemetryRecords, tallies } = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
 
-// Whether the live session gets a re-review specifically is decided by review() from
-// plan.reuse — the plan's field says nothing about it: `prompt` and `reReview` are both
-// always present in the plan. The plan is taken from this same call: there's no point
-// computing it a second time.
-const { plan: again, output: dryReuse } = await captureLaunch(() =>
-  review(WS, { target: REPO, task: task.id, dryRun: true }),
-);
-check(
-  `re-review: session is alive — the participant is found, there will be no second spawn`,
-  !!again.participant && again.sessionState === 'alive' && again.reuse === true,
-  again.sessionState,
-);
-check(
-  're-review: a live session gets a re-review — about the new diff, without re-onboarding',
-  dryReuse.includes(again.reReview) &&
-    !dryReuse.includes('## Communication protocol') &&
-    again.reReview.includes('Re-review') &&
-    again.reReview.includes(again.diffPath),
-  dryReuse,
-);
-check(
-  "re-review: the old diff isn't overwritten — the name gets a number",
-  again.diffPath.endsWith('review-orders-api-2.diff'),
-  again.diffPath,
-);
-
-// : the record itself claims the name, not a check before it. Previously a free name
-// was searched for by an `existsSync` loop, and the caller wrote it — between the check
-// and the write, a second review of the same slug could sneak in and overwrite the diff
-// the live reviewer might be reading right at that moment. The race can't be reproduced
-// from inside one command (nothing foreign happens between the plan and its write), so
-// the write itself is checked.
-const RACE = path.join(SB, 'race-artifacts');
-const firstDiff = writeDiff(RACE, 'gonka', 'the first diff\n');
-const secondDiff = writeDiff(RACE, 'gonka', 'the second diff\n');
-check(
-  ': the second diff of the same slug claimed its own name instead of overwriting the other one',
-  firstDiff.endsWith('review-gonka.diff') &&
-    secondDiff.endsWith('review-gonka-2.diff') &&
-    readFileSync(firstDiff, 'utf8') === 'the first diff\n' &&
-    readFileSync(secondDiff, 'utf8') === 'the second diff\n',
-  `${path.basename(firstDiff)} · ${path.basename(secondDiff)} · ${JSON.stringify(readFileSync(firstDiff, 'utf8'))}`,
-);
-check(
-  ': the third one takes the next number instead of landing on the second',
-  writeDiff(RACE, 'gonka', 'the third diff\n').endsWith('review-gonka-3.diff') &&
-    readFileSync(secondDiff, 'utf8') === 'the second diff\n',
-);
-
-const { plan: againEffort, output: dryReuseEffort } = await captureLaunch(() =>
-  review(WS, { target: REPO, task: task.id, dryRun: true, effort: 'max' }),
-);
-check(
-  're-review: --effort does not recreate the live session — the diff still goes to it',
-  againEffort.reuse === true && againEffort.sessionState === 'alive' && againEffort.effort === 'max',
-  `reuse=${againEffort.reuse} state=${againEffort.sessionState}`,
-);
-check(
-  'dry-run re-review alive: effort is marked not applied — the session is already alive',
-  /effort: max \(not applied — the session is already alive\)/.test(dryReuseEffort),
-  dryReuseEffort,
-);
-// A re-review does not change the model of a live session, exactly like effort: argv
-// is not executed, only the diff goes.
-const dryReuseModel = await capture(() => review(WS, { target: REPO, task: task.id, dryRun: true, model: 'sonnet' }));
-check(
-  'dry-run re-review alive: --model is marked not applied, not passed off as applied',
-  /model: sonnet \(not applied — the session is already alive\)/.test(dryReuseModel),
-  dryReuseModel,
-);
-
-const opencodeStopped = store.createTask(home, { id: 'opencode-stop-variant', title: 'OpenCode Stop receipt' });
-const openCodeAddress = 'reviewer:orders-api';
-const opencodeReview = (stop) =>
-  store.upsertParticipant(
-    home,
-    opencodeStopped.id,
-    store.participantRecord(openCodeAddress, {
-      harness: 'opencode',
-      repo: 'demo_team/orders-api',
-      sessionRef: 'old OpenCode variant fixture',
-      name: 'old OpenCode variant fixture',
-      sessionId: 'old-session',
-      reviewLaunchId: 'current-launch',
-      model: 'fixture-provider/old',
-      effort: 'xhigh',
-      openCodeReviewStop: stop,
-    }),
+await test('A live reviewer receives a new diff and keeps its model and effort', async () => {
+  const { plan: again, output: dryReuse } = await captureLaunch(() =>
+    review(WS, { target: REPO, task: task.id, dryRun: true }),
   );
-const variantReview = { target: REPO, task: opencodeStopped.id, harness: 'opencode', dryRun: true };
-opencodeReview({ launchId: 'old-launch', sessionId: 'old-session' });
-check(
-  'OpenCode re-review refuses a changed model if only an older generation was stopped',
-  expectThrow(() => planReview(multiHost, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' })).threw,
-);
-opencodeReview({ launchId: 'current-launch', sessionId: 'old-session' });
-const changedVariant = planReview(multiHost, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' });
-const retainedVariant = planReview(multiHost, variantReview);
-check(
-  'OpenCode re-review can select a new model after confirmed Stop of its exact generation',
-  changedVariant.sessionState === 'dead' && !changedVariant.reuse && changedVariant.model === 'fixture-provider/new',
-);
-check(
-  'OpenCode re-lift without new flags preserves the confirmed review model and effort',
-  retainedVariant.sessionState === 'dead' &&
-    !retainedVariant.reuse &&
-    retainedVariant.model === 'fixture-provider/old' &&
-    retainedVariant.effort === 'xhigh',
-);
+  assert.ok(again.participant);
+  assert.equal(again.sessionState, 'alive');
+  assert.equal(again.reuse, true);
+  assert.equal(dryReuse.includes(again.reReview), true);
+  assert.equal(dryReuse.includes('## Communication protocol'), false);
+  assert.match(again.reReview, /Re-review/);
+  assert.equal(again.reReview.includes(again.diffPath), true);
+  assert.ok(again.diffPath.endsWith('review-orders-api-2.diff'));
 
-const liveForeign = expectThrow(() => planReview(multiHost, { target: REPO, task: task.id, harness: 'codex' }));
-check(
-  'live reviewer: --harness of another tool is refused and names stop',
-  liveForeign.threw &&
-    /was started by harness claude/.test(liveForeign.msg) &&
-    liveForeign.msg.includes('the session is alive') &&
-    liveForeign.msg.includes(`stop reviewer:orders-api --task ${task.id}`) &&
-    /--harness codex/.test(liveForeign.msg) &&
-    !/open it its own task/.test(liveForeign.msg) &&
-    !/--title/.test(liveForeign.msg),
-  liveForeign.msg,
-);
+  const RACE = path.join(SB, 'race-artifacts');
+  const firstDiff = writeDiff(RACE, 'gonka', 'the first diff\n');
+  const secondDiff = writeDiff(RACE, 'gonka', 'the second diff\n');
+  assert.ok(firstDiff.endsWith('review-gonka.diff'));
+  assert.ok(secondDiff.endsWith('review-gonka-2.diff'));
+  assert.equal(readFileSync(firstDiff, 'utf8'), 'the first diff\n');
+  assert.equal(readFileSync(secondDiff, 'utf8'), 'the second diff\n');
+  assert.ok(writeDiff(RACE, 'gonka', 'the third diff\n').endsWith('review-gonka-3.diff'));
+  assert.equal(readFileSync(secondDiff, 'utf8'), 'the second diff\n');
 
-// A pending reviewer with unconfirmed liveness must not receive a re-review assignment.
+  const { plan: againEffort, output: dryReuseEffort } = await captureLaunch(() =>
+    review(WS, { target: REPO, task: task.id, dryRun: true, effort: 'max' }),
+  );
+  assert.equal(againEffort.reuse, true);
+  assert.equal(againEffort.sessionState, 'alive');
+  assert.equal(againEffort.effort, 'max');
+  assert.match(dryReuseEffort, /effort: max \(not applied — the session is already alive\)/);
+
+  const dryReuseModel = await capture(() => review(WS, { target: REPO, task: task.id, dryRun: true, model: 'sonnet' }));
+  assert.match(dryReuseModel, /model: sonnet \(not applied — the session is already alive\)/);
+});
+
+await test('OpenCode re-review respects the running variant', () => {
+  const opencodeStopped = store.createTask(home, { id: 'opencode-stop-variant', title: 'OpenCode Stop receipt' });
+  const openCodeAddress = 'reviewer:orders-api';
+  const opencodeReview = (stop) =>
+    store.upsertParticipant(
+      home,
+      opencodeStopped.id,
+      store.participantRecord(openCodeAddress, {
+        harness: 'opencode',
+        repo: 'demo_team/orders-api',
+        sessionRef: 'old OpenCode variant fixture',
+        name: 'old OpenCode variant fixture',
+        sessionId: 'old-session',
+        reviewLaunchId: 'current-launch',
+        model: 'fixture-provider/old',
+        effort: 'xhigh',
+        openCodeReviewStop: stop,
+      }),
+    );
+  const variantReview = { target: REPO, task: opencodeStopped.id, harness: 'opencode', dryRun: true };
+  opencodeReview({ launchId: 'old-launch', sessionId: 'old-session' });
+  assert.ok(
+    expectThrow(() => planReview(multiHost, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' }))
+      .threw,
+    'OpenCode re-review refuses a changed model if only an older generation was stopped',
+  );
+  opencodeReview({ launchId: 'current-launch', sessionId: 'old-session' });
+
+  const changedVariant = planReview(multiHost, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' });
+
+  const retainedVariant = planReview(multiHost, variantReview);
+  assert.equal(changedVariant.sessionState, 'dead');
+  assert.ok(!changedVariant.reuse);
+  assert.equal(changedVariant.model, 'fixture-provider/new');
+  assert.equal(retainedVariant.sessionState, 'dead');
+  assert.ok(!retainedVariant.reuse);
+  assert.equal(retainedVariant.model, 'fixture-provider/old');
+  assert.equal(retainedVariant.effort, 'xhigh');
+});
+
+await test('A live foreign harness cannot be replaced', () => {
+  const liveForeign = expectThrow(() => planReview(multiHost, { target: REPO, task: task.id, harness: 'codex' }));
+  assert.ok(liveForeign.threw);
+  assert.match(liveForeign.msg, /was started by harness claude/);
+  assert.match(liveForeign.msg, /the session is alive/);
+  assert.equal(liveForeign.msg.includes(`stop reviewer:orders-api --task ${task.id}`), true);
+  assert.match(liveForeign.msg, /--harness codex/);
+  assert.doesNotMatch(liveForeign.msg, /open it its own task/);
+  assert.doesNotMatch(liveForeign.msg, /--title/);
+});
+
 const pendingTask = store.createTask(home, { id: 't20260827-230000', title: 'a review with a failed launch' });
 store.upsertParticipant(
   home,
   pendingTask.id,
   store.participantRecord('reviewer:orders-api', {
+    harness: 'claude',
     repo: 'demo_team/orders-api',
     name: 'a2a-t20260827-230000-reviewer-orders-api',
     pending: true,
   }),
 );
-claudeStub('process.exit(1);');
-const pendingUnknown = planReview(WS, { target: REPO, task: pendingTask.id });
-check(
-  'record before launch: liveness not confirmed — no re-review is sent, a reviewer is raised',
-  pendingUnknown.sessionState === 'unknown' && pendingUnknown.unlaunched === true && pendingUnknown.reuse === false,
-  `state=${pendingUnknown.sessionState} unlaunched=${pendingUnknown.unlaunched} reuse=${pendingUnknown.reuse}`,
-);
 
-// The flip side of the same fix: a marked record whose session WAS FOUND alive is an
-// ordinary reviewer. Otherwise re-review would stop working every time the second
-// upsert didn't get around to clearing the mark.
-claudeSays(JSON.stringify([{ name: 'a2a-t20260827-230000-reviewer-orders-api', status: 'running' }]));
-const pendingAlive = planReview(WS, { target: REPO, task: pendingTask.id });
-check(
-  'record before launch: the session was found alive — this is an ordinary re-review, not a second reviewer',
-  pendingAlive.sessionState === 'alive' && pendingAlive.unlaunched === false && pendingAlive.reuse === true,
-  `state=${pendingAlive.sessionState} reuse=${pendingAlive.reuse}`,
-);
+await test('Pending reviewers require confirmed liveness before reuse', async () => {
+  claudeStub('process.exit(1);');
 
-// The printout must say the same thing the real run will do: on a record before launch
-// it will raise a new reviewer, while the old text promised "already on the bus — a new
-// diff will go".
-claudeStub('process.exit(1);');
-const dryPending = await capture(() => review(WS, { target: REPO, task: pendingTask.id, dryRun: true }));
-check(
-  'dry-run on a record before launch: says the reviewer was not raised, not "already on the bus"',
-  /record was made before start, the reviewer was not started/.test(dryPending) &&
-    !/already on the bus/.test(dryPending),
-  dryPending.slice(-600),
-);
+  const pendingUnknown = planReview(WS, { target: REPO, task: pendingTask.id });
+  assert.equal(pendingUnknown.sessionState, 'unknown');
+  assert.equal(pendingUnknown.unlaunched, true);
+  assert.equal(pendingUnknown.reuse, false);
+  claudeSays(JSON.stringify([{ name: 'a2a-t20260827-230000-reviewer-orders-api', status: 'running' }]));
 
-// The flip side of the mark, and it rests on something non-obvious: applyParticipant
-// replaces the record wholesale, so a second upsert without pending erases it too. If
-// someone changed it to a merge, the mark would stick, and every re-review would
-// silently raise a second reviewer onto the live session: a bug mirroring the one just
-// closed (second review-round note).
-claudeSays('[]');
-const relaunchedPlan = await quiet(() => review(WS, { tool: TOOL, target: REPO, task: pendingTask.id }));
-const relaunched = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api')?.metadata;
-check(
-  `: a successful launch clears pending — the record becomes an ordinary reviewer`,
-  !!relaunched && !('pending' in relaunched) && typeof relaunched.assignmentAfterId === 'string',
-  JSON.stringify(relaunched),
-);
+  const pendingAlive = planReview(WS, { target: REPO, task: pendingTask.id });
+  assert.equal(pendingAlive.sessionState, 'alive');
+  assert.equal(pendingAlive.unlaunched, false);
+  assert.equal(pendingAlive.reuse, true);
+  claudeStub('process.exit(1);');
 
-// : the reviewer needs the loop-warden hook for the same reason as the worker — it's
-// the same kind of participant with a mailbox, and the workspace hook doesn't reach a
-// session in someone else's directory. The FILE on disk is checked, and it's taken
-// after the REAL launch: `review` writes it, not the plan, and a plan check would pass
-// on an empty file. The command comes from the same function that places the hook in
-// the layout: a second copy of it would have diverged silently (review note).
-const reviewerSettings = JSON.parse(
-  readFileSync(store.participantSettingsPath(home, pendingTask.id, 'reviewer:orders-api'), 'utf8'),
-);
-const reviewerGuard = reviewerSettings.hooks?.[GUARD_HOOK_EVENT]?.[0]?.hooks?.[0];
-const reviewerIdentity = { address: 'reviewer:orders-api', taskId: pendingTask.id, home };
-check(
-  `: the reviewer's settings carry the loop-warden Stop hook — the current runtime command`,
-  reviewerGuard?.type === 'command' && reviewerGuard?.command === managedGuardHookCommand(hostOf(WS), reviewerIdentity),
-  JSON.stringify(reviewerSettings.hooks ?? null),
-);
-check(
-  `the reviewer's SessionStart carries its scoped guard and exact owned service credential`,
-  reviewerSettings.hooks?.SessionStart?.length === 1 &&
-    reviewerSettings.hooks.SessionStart[0].hooks?.length === 1 &&
-    reviewerSettings.hooks.SessionStart[0].hooks[0].type === 'command' &&
-    reviewerSettings.hooks.SessionStart[0].hooks[0].command ===
-      managedGuardHookCommand(hostOf(WS), reviewerIdentity) +
-        ' ' +
-        [
-          '--client-file',
-          relaunchedPlan.env.PROMPTOBUS_CLIENT_FILE,
-          '--service-home',
-          relaunchedPlan.env.PROMPTOBUS_SERVICE_HOME,
-        ]
-          .map(shellQuote)
-          .join(' '),
-  JSON.stringify(reviewerSettings.hooks ?? null),
-);
-// : the address in the hook command is the reviewer's, not the worker's. This is
-// exactly what used to drift while the identity came from the environment: two
-// sessions of one task resolved to the same address, and the second overwrote the
-// first's contact point.
-check(
-  `: the reviewer's hook command carries ITS OWN address, task, and home`,
-  reviewerGuard?.command?.includes(` --role reviewer:orders-api --task ${pendingTask.id} --home ${home}`) === true,
-  String(reviewerGuard?.command),
-);
-
-// --task and --title together: the help declares them mutually exclusive, and a name
-// silently vanishing used to give the person someone else's title in the session name
-// (review note).
-const { plan: bothFlags, output: dryBoth } = await captureLaunch(() =>
-  review(WS, { target: REPO, task: task.id, title: 'my name', dryRun: true }),
-);
-check(
-  '--task with --title: the name is not applied, and the plan says so',
-  bothFlags.titleIgnored === true && bothFlags.createNew === null,
-  String(bothFlags.titleIgnored),
-);
-check(
-  '--task with --title: dry-run names the task journal as the source of the name',
-  /--title is not applied — the name is taken from the journal/.test(dryBoth),
-  dryBoth.slice(-500),
-);
-
-// The reviewer's session is closed (`claude stop`): a re-review would go to its inbox
-// forever, and the caller would wait for a report that will never come.
-claudeSays('[]');
-const dead = planReview(WS, { target: REPO, task: task.id });
-check(
-  `dead session: re-review does not go into the inbox — the plan raises a new reviewer`,
-  dead.sessionState === 'dead' && dead.reuse === false,
-  dead.sessionState,
-);
-rmSync(BG_ARGV, { force: true });
-const deadOut = await capture(() => review(WS, { target: REPO, task: task.id }));
-check(
-  `dead session: the new reviewer got the full prompt, not "check your prior findings"`,
-  bgArgv().includes('## Communication protocol') && !bgArgv().includes('Re-review'),
-  bgArgv().slice(0, 200) || 'claude --bg was not called at all',
-);
-check(
-  "dead session: the warning names the session's death and the loss of prior findings",
-  /is dead/.test(deadOut) && /prior findings/.test(deadOut) && /started/.test(deadOut),
-  deadOut,
-);
-// The hint after spawn used to give the session name from `claude --bg`'s output, but
-// `--task` does not accept it: we print ready-made commands with the real task id.
-check(
-  'spawn: hints print commands with the task id, not the session name',
-  deadOut.includes(`task ${task.id}`) &&
-    deadOut.includes(`promptobus review "${realpathSync(REPO)}" --task ${task.id}`) &&
-    !/--task a2a-/.test(deadOut),
-  deadOut,
-);
-// : there's nothing to wait for a report with, and no need — the bus warden will wake you.
-check(
-  ': the hint leads to the warden and the mailbox, not to waiting',
-  /the bus warden will wake you/.test(deadOut) && !/promptobus wait/.test(deadOut),
-  deadOut,
-);
-check(
-  "dead session: nothing landed in the dead address's inbox",
-  store.countInbox(home, task.id, 'reviewer:orders-api') === 0,
-  String(store.countInbox(home, task.id, 'reviewer:orders-api')),
-);
-
-const promptSnapshot = (plan) =>
-  plan.prompt.replaceAll(plan.snapshot.at, '<snapshot>').replaceAll(plan.diffPath, '<diff>');
-claudeSays('[]');
-const withoutResult = planReview(WS, { target: REPO, task: pendingTask.id });
-store.sendMessage(home, pendingTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'status',
-  body: 'review in progress',
+  const dryPending = await capture(() => review(WS, { target: REPO, task: pendingTask.id, dryRun: true }));
+  assert.match(dryPending, /record was made before start, the reviewer was not started/);
+  assert.doesNotMatch(dryPending, /already on the bus/);
 });
-const statusOnly = planReview(WS, { target: REPO, task: pendingTask.id });
-check(
-  'dead session without a result: the full prompt is unchanged by other message types',
-  promptSnapshot(withoutResult) === promptSnapshot(statusOnly) &&
-    !statusOnly.prompt.includes('## Prior reviewer findings'),
-  statusOnly.prompt,
-);
 
-const checkpointParticipant = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
-check(
-  'initial lift publishes the exact landed snapshot for checkpoint lookup',
-  checkpointParticipant.metadata.diffPath === relaunchedPlan.diffPath,
-);
-const checkpointSubject = {
-  assignmentAfterId: checkpointParticipant.metadata.assignmentAfterId,
-  head: relaunchedPlan.snapshot.head,
-  base: relaunchedPlan.snapshot.base,
-  diffSha256: relaunchedPlan.snapshot.diffSha256,
-};
-const checkpointReports = ['😀'.repeat(250000), '\r\n\u0000second finding\n'.repeat(50000)];
-const checkpoints = checkpointReports.map((content) =>
+let relaunchedPlan;
+await test('Relaunch clears pending state and installs scoped guard hooks', async () => {
+  claudeSays('[]');
+  relaunchedPlan = await quiet(() => review(WS, { tool: TOOL, target: REPO, task: pendingTask.id }));
+  const relaunched = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api')?.metadata;
+  assert.ok(relaunched);
+  assert.ok(!('pending' in relaunched));
+  assert.equal(typeof relaunched.assignmentAfterId, 'string');
+
+  const reviewerSettings = JSON.parse(
+    readFileSync(store.participantSettingsPath(home, pendingTask.id, 'reviewer:orders-api'), 'utf8'),
+  );
+  const reviewerGuard = reviewerSettings.hooks?.[GUARD_HOOK_EVENT]?.[0]?.hooks?.[0];
+  const reviewerIdentity = { address: 'reviewer:orders-api', taskId: pendingTask.id, home };
+  assert.equal(reviewerGuard?.type, 'command');
+  assert.equal(reviewerGuard?.command, managedGuardHookCommand(hostOf(WS), reviewerIdentity));
+  assertSessionStart(reviewerSettings, reviewerGuard.command, [
+    '--client-file',
+    relaunchedPlan.env.PROMPTOBUS_CLIENT_FILE,
+    '--service-home',
+    relaunchedPlan.env.PROMPTOBUS_SERVICE_HOME,
+  ]);
+  assert.equal(
+    reviewerGuard?.command?.includes(` --role reviewer:orders-api --task ${pendingTask.id} --home ${home}`),
+    true,
+  );
+});
+
+await test('An explicit task takes its name from the journal even with --title', async () => {
+  const { plan: bothFlags, output: dryBoth } = await captureLaunch(() =>
+    review(WS, { target: REPO, task: task.id, title: 'my name', dryRun: true }),
+  );
+  assert.equal(bothFlags.titleIgnored, true);
+  assert.equal(bothFlags.createNew, null);
+  assert.match(dryBoth, /--title is not applied — the name is taken from the journal/);
+});
+
+await test('A dead reviewer launches with a new session and prompt', async () => {
+  claudeSays('[]');
+
+  const dead = planReview(WS, { target: REPO, task: task.id });
+  assert.equal(dead.sessionState, 'dead');
+  assert.equal(dead.reuse, false);
+  rmSync(BG_ARGV, { force: true });
+
+  const deadOut = await capture(() => review(WS, { target: REPO, task: task.id }));
+  assert.equal(bgArgv().includes('## Communication protocol'), true);
+  assert.equal(bgArgv().includes('Re-review'), false);
+  assert.match(deadOut, /is dead/);
+  assert.match(deadOut, /prior findings/);
+  assert.match(deadOut, /started/);
+  assert.equal(deadOut.includes(`task ${task.id}`), true);
+  assert.equal(deadOut.includes(`promptobus review "${realpathSync(REPO)}" --task ${task.id} --harness claude`), true);
+  assert.doesNotMatch(deadOut, /--task a2a-/);
+  assert.match(deadOut, /the bus warden will wake you/);
+  assert.doesNotMatch(deadOut, /promptobus wait/);
+  assert.equal(store.countInbox(home, task.id, 'reviewer:orders-api'), 0);
+});
+
+await test('Replacement prompts preserve checkpoint history and prior findings', async (t) => {
+  await t.test('Status messages do not become findings', () => {
+    const promptSnapshot = (plan) =>
+      plan.prompt.replaceAll(plan.snapshot.at, '<snapshot>').replaceAll(plan.diffPath, '<diff>');
+    claudeSays('[]');
+
+    const withoutResult = planReview(WS, { target: REPO, task: pendingTask.id });
+    store.sendMessage(home, pendingTask.id, {
+      from: 'reviewer:orders-api',
+      to: store.ORCHESTRATOR,
+      type: 'status',
+      body: 'review in progress',
+    });
+
+    const statusOnly = planReview(WS, { target: REPO, task: pendingTask.id });
+    assert.equal(promptSnapshot(withoutResult), promptSnapshot(statusOnly));
+    assert.doesNotMatch(statusOnly.prompt, /## Prior reviewer findings/);
+  });
+  const checkpointParticipant = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
+  assert.equal(checkpointParticipant.metadata.diffPath, relaunchedPlan.diffPath);
+
+  const checkpointSubject = {
+    assignmentAfterId: checkpointParticipant.metadata.assignmentAfterId,
+    head: relaunchedPlan.snapshot.head,
+    base: relaunchedPlan.snapshot.base,
+    diffSha256: relaunchedPlan.snapshot.diffSha256,
+  };
+  const checkpointReports = ['😀'.repeat(250000), '\r\n\u0000second finding\n'.repeat(50000)];
+  const checkpoints = checkpointReports.map((content) =>
+    store.sendMessage(home, pendingTask.id, {
+      from: 'reviewer:orders-api',
+      to: 'orchestrator',
+      type: 'artifact',
+      body: 'Finding checkpoint',
+      session: store.sessionIdOf(checkpointParticipant),
+      artifact: { content, subject: checkpointSubject },
+    }),
+  );
+
+  function recoveryPlan(harness) {
+    const recovery =
+      harness === 'claude'
+        ? planReview(WS, { target: REPO, task: pendingTask.id })
+        : planReview(multiHost, { target: REPO, task: pendingTask.id, harness });
+    assert.ok(!recovery.selectedContext, harness);
+    assert.equal(recovery.checkpointRefs.length, 2);
+    assert.ok(recovery.argv.includes(recovery.prompt));
+    assert.ok(Buffer.byteLength(recovery.argv.join(' ')) < 100000);
+    assert.ok(recovery.prompt.includes(`${recovery.diffPath}.checkpoints`));
+    return recovery;
+  }
+  assert.equal(Buffer.byteLength(checkpointReports[0]), 1000000);
+  for (const harness of ['claude', 'cursor']) {
+    await t.test(`${harness} references large checkpoints through the existing root`, () => {
+      const recovery = recoveryPlan(harness);
+      assert.equal(recovery.priorFindings, null);
+      assert.ok(recovery.addDirs.includes(path.dirname(recovery.diffPath)));
+      assert.ok(!recovery.addDirs.includes(`${recovery.diffPath}.checkpoints`));
+    });
+  }
+  await t.test('A missing checkpoint is refused', (t) => {
+    const beforeCorruption = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
+    t.after(() => store.upsertParticipant(home, pendingTask.id, beforeCorruption));
+    store.upsertParticipant(home, pendingTask.id, {
+      ...beforeCorruption,
+      metadata: {
+        ...beforeCorruption.metadata,
+        findingCheckpoints: beforeCorruption.metadata.findingCheckpoints.slice(1),
+      },
+    });
+    const missingCheckpoint = expectThrow(() => planReview(WS, { target: REPO, task: pendingTask.id }));
+    assert.ok(missingCheckpoint.threw);
+    assert.match(missingCheckpoint.msg, /checkpoint/);
+  });
+  const earlierFindings = 'Earlier finding: obsolete detail';
+  // english-authoring: input — preserve Unicode bytes
+  const priorFindings =
+    '\nmajor — Проверить закрытие α\n  keep  two spaces\n\n```text\nsecond finding → β\n```\n' +
+    checkpointReports[0] +
+    '\r\n\u0000end of terminal result\n';
+  // english-authoring: end
+  let findingsClock = Date.now();
+  const findingsEngine = openEngine({
+    home,
+    now: () => new Date(findingsClock),
+    recover: false,
+    policy: () => ({ allow: true }),
+  });
+  const findingsMessages = [];
+  for (const body of [earlierFindings, priorFindings]) {
+    findingsMessages.push(
+      findingsEngine.sendSync(pendingTask.id, {
+        from: store.addrDir('reviewer:orders-api'),
+        to: [store.addrDir(store.ORCHESTRATOR)],
+        type: 'result',
+        body,
+      }).message,
+    );
+    findingsClock -= 1_000;
+  }
+  assert.ok(findingsMessages[1].id > findingsMessages[0].id);
+  assert.ok(findingsMessages[1].ts < findingsMessages[0].ts);
+  store.upsertParticipant(home, pendingTask.id, store.participantRecord('reviewer:other', { repo: 'other' }));
+  store.sendMessage(home, pendingTask.id, {
+    from: 'reviewer:other',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'Another reviewer result',
+  });
   store.sendMessage(home, pendingTask.id, {
     from: 'reviewer:orders-api',
-    to: 'orchestrator',
-    type: 'artifact',
-    body: 'Finding checkpoint',
-    session: store.sessionIdOf(checkpointParticipant),
-    artifact: { content, subject: checkpointSubject },
-  }),
-);
-const checkpointPlan = planReview(WS, { target: REPO, task: pendingTask.id });
-for (const harness of ['claude', 'cursor']) {
-  const recovery =
-    harness === 'claude' ? checkpointPlan : planReview(multiHost, { target: REPO, task: pendingTask.id, harness });
-  check(
-    `${harness} replacement without selected context: aggregate report size stays out of argv`,
-    !recovery.selectedContext &&
-      recovery.checkpointRefs.length === 2 &&
-      recovery.priorFindings === null &&
-      Buffer.byteLength(checkpointReports[0]) === 1000000 &&
-      recovery.argv.includes(recovery.prompt) &&
-      Buffer.byteLength(recovery.argv.join(' ')) < 100000 &&
-      recovery.prompt.includes(`${recovery.diffPath}.checkpoints`) &&
-      recovery.addDirs.includes(path.dirname(recovery.diffPath)) &&
-      !recovery.addDirs.includes(`${recovery.diffPath}.checkpoints`),
-  );
-}
-const beforeCorruption = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
-store.upsertParticipant(home, pendingTask.id, {
-  ...beforeCorruption,
-  metadata: { ...beforeCorruption.metadata, findingCheckpoints: beforeCorruption.metadata.findingCheckpoints.slice(1) },
-});
-const missingCheckpoint = expectThrow(() => planReview(WS, { target: REPO, task: pendingTask.id }));
-check(
-  'preterminal checkpoints: an omitted committed checkpoint refuses replacement before model launch',
-  missingCheckpoint.threw && /checkpoint/.test(missingCheckpoint.msg),
-  missingCheckpoint.msg,
-);
-store.upsertParticipant(home, pendingTask.id, beforeCorruption);
+    to: store.ORCHESTRATOR,
+    type: 'status',
+    body: 'Later status, not findings',
+  });
 
-const earlierFindings = 'Earlier finding: obsolete detail';
-// english-authoring: input — preserve the complete Unicode findings body during replacement.
-const priorFindings =
-  '\nmajor — Проверить закрытие α\n  keep  two spaces\n\n```text\nsecond finding → β\n```\n' +
-  checkpointReports[0] +
-  '\r\n\u0000end of terminal result\n';
-// english-authoring: end
-let findingsClock = Date.now();
-const { boundSessionOf, openEngine } = await import('../dist/index.js');
-const findingsEngine = openEngine({
-  home,
-  now: () => new Date(findingsClock),
-  recover: false,
-  policy: () => ({ allow: true }),
-});
-const findingsMessages = [];
-for (const body of [earlierFindings, priorFindings]) {
-  findingsMessages.push(
-    findingsEngine.sendSync(pendingTask.id, {
-      from: store.addrDir('reviewer:orders-api'),
-      to: [store.addrDir(store.ORCHESTRATOR)],
-      type: 'result',
-      body,
-    }).message,
-  );
-  findingsClock -= 1_000;
-}
-check(
-  'dead session: the later findings commit sorts after the earlier one through clock rollback',
-  findingsMessages[1].id > findingsMessages[0].id && findingsMessages[1].ts < findingsMessages[0].ts,
-  JSON.stringify(findingsMessages.map(({ id, ts }) => ({ id, ts }))),
-);
-store.upsertParticipant(home, pendingTask.id, store.participantRecord('reviewer:other', { repo: 'other' }));
-store.sendMessage(home, pendingTask.id, {
-  from: 'reviewer:other',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'Another reviewer result',
-});
-store.sendMessage(home, pendingTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'status',
-  body: 'Later status, not findings',
-});
-const withResult = planReview(WS, { target: REPO, task: pendingTask.id });
-const findingsSection = '## Prior reviewer findings';
-for (const harness of ['claude', 'cursor']) {
-  const recovery =
-    harness === 'claude' ? withResult : planReview(multiHost, { target: REPO, task: pendingTask.id, harness });
-  check(
-    `${harness}: a large terminal result beside large checkpoints stays outside every process argument`,
-    !recovery.selectedContext &&
-      recovery.priorFindings === priorFindings &&
-      recovery.checkpointRefs.length === 2 &&
-      recovery.prompt.includes(`${recovery.diffPath}.result-1.jsonl`) &&
-      recovery.prompt.includes(`${recovery.diffPath}.checkpoints`) &&
-      recovery.argv.includes(recovery.prompt) &&
-      Buffer.byteLength(recovery.argv.join(' ')) < 100000 &&
-      !recovery.prompt.includes(priorFindings.slice(0, 64)) &&
-      !recovery.prompt.includes('end of terminal result'),
-  );
-}
-const replacement = await quiet(() => review(WS, { tool: TOOL, target: REPO, task: pendingTask.id }));
-const readReport = reviewerFiles([path.dirname(replacement.diffPath)]);
-function readPage(file) {
-  const lines = [];
-  for (let start = 1; ; start += 200) {
-    const part = readReport('read_file', { path: file, start_line: start, line_count: 200 });
-    lines.push(...part.lines.map((line) => line.text));
-    if (start + 200 > part.total_lines) break;
+  const findingsSection = '## Prior reviewer findings';
+  for (const harness of ['claude', 'cursor']) {
+    await t.test(`${harness} keeps the large terminal report outside argv beside checkpoints`, () => {
+      const recovery = recoveryPlan(harness);
+      assert.equal(recovery.priorFindings, priorFindings);
+      assert.ok(recovery.prompt.includes(`${recovery.diffPath}.result-1.jsonl`));
+      assert.ok(!recovery.prompt.includes(priorFindings.slice(0, 64)));
+      assert.ok(!recovery.prompt.includes('end of terminal result'));
+    });
   }
-  return {
-    header: JSON.parse(lines.shift()),
-    text: lines
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .join(''),
-  };
-}
-for (const [index, expected] of checkpointReports.entries()) {
-  const { header: ref, text } = readPage(path.join(`${replacement.diffPath}.checkpoints`, `${index + 1}.jsonl`));
-  check(
-    `replacement first turn can read complete checkpoint ${index + 1} through its existing root`,
-    bgArgv().includes(`${replacement.diffPath}.checkpoints`) &&
-      ref.messageId === checkpoints[index].message.id &&
-      ref.artifactId === checkpoints[index].artifact.id &&
-      text === expected,
-  );
-}
-let terminal = '',
-  page = 1;
-while (page !== null) {
-  const { header, text } = readPage(`${replacement.diffPath}.result-${page}.jsonl`);
-  if (header.type !== 'result' || (header.nextPage !== null && header.nextPage !== page + 1))
-    throw Error('invalid terminal result page');
-  terminal += text;
-  page = header.nextPage;
-}
-check(
-  'replacement restores only the latest terminal result byte for byte, separately from both checkpoints',
-  terminal === priorFindings &&
-    bgArgv().includes(`${replacement.diffPath}.result-1.jsonl`) &&
-    !bgArgv().includes('end of terminal result'),
-);
-const successor = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
-const inherited = store.retainedReviewerCheckpoints(home, pendingTask.id, successor);
-check(
-  'replacement retains each original message and report for subsequent recovery',
-  inherited.length === checkpoints.length &&
+
+  const replacement = await quiet(() => review(WS, { tool: TOOL, target: REPO, task: pendingTask.id }));
+  const readReport = reviewerFiles([path.dirname(replacement.diffPath)]);
+  function readPage(file) {
+    const lines = [];
+    for (let start = 1; ; start += 200) {
+      const part = readReport('read_file', { path: file, start_line: start, line_count: 200 });
+      lines.push(...part.lines.map((line) => line.text));
+      if (start + 200 > part.total_lines) break;
+    }
+    return {
+      header: JSON.parse(lines.shift()),
+      text: lines
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .join(''),
+    };
+  }
+  for (const [index, expected] of checkpointReports.entries()) {
+    await t.test(`Checkpoint ${index + 1} carries the exact content and message identity`, () => {
+      const { header: ref, text } = readPage(path.join(`${replacement.diffPath}.checkpoints`, `${index + 1}.jsonl`));
+      assert.equal(
+        bgArgv().includes(`${replacement.diffPath}.checkpoints`),
+        true,
+        `replacement first turn can read complete checkpoint ${index + 1} through its existing root`,
+      );
+      assert.equal(ref.messageId, checkpoints[index].message.id);
+      assert.equal(ref.artifactId, checkpoints[index].artifact.id);
+      assert.equal(text, expected);
+    });
+  }
+  await t.test('Review files reconstruct the exact terminal result page by page', () => {
+    let terminal = '',
+      page = 1;
+    while (page !== null) {
+      const { header, text } = readPage(`${replacement.diffPath}.result-${page}.jsonl`);
+      if (header.type !== 'result' || (header.nextPage !== null && header.nextPage !== page + 1))
+        throw Error('invalid terminal result page');
+      terminal += text;
+      page = header.nextPage;
+    }
+    assert.equal(terminal, priorFindings);
+    assert.equal(bgArgv().includes(`${replacement.diffPath}.result-1.jsonl`), true);
+    assert.equal(bgArgv().includes('end of terminal result'), false);
+  });
+  const successor = store.participantOf(store.readTask(home, pendingTask.id), 'reviewer:orders-api');
+  const inherited = store.retainedReviewerCheckpoints(home, pendingTask.id, successor);
+  assert.equal(inherited.length, checkpoints.length);
+  assert.ok(
     inherited.every((ref, i) => ref.messageId === checkpoints[i].message.id && ref.report === checkpointReports[i]),
-  inherited.map((ref) => ref.messageId).join(', '),
-);
-check(
-  'dead session: the launched replacement receives prior findings before its first turn',
-  replacement.prompt.includes(findingsSection) && bgArgv().includes(findingsSection),
-  bgArgv(),
-);
-check(
-  'dead session: prior findings need no asynchronous mailbox delivery after launch',
-  store.countInbox(home, pendingTask.id, 'reviewer:orders-api') === 0,
-  String(store.countInbox(home, pendingTask.id, 'reviewer:orders-api')),
-);
-const liveWithResult = planReview(WS, { target: REPO, task: pendingTask.id });
-check(
-  'live reviewer: prior findings stay in its session rather than being added to a new prompt',
-  liveWithResult.reuse && !liveWithResult.prompt.includes(findingsSection),
-  liveWithResult.prompt,
-);
-check(
-  'replacement reviewer guidance carries the prior-result closure contract',
-  ['../docs/reference/03-cli.md', '../skills/solo-review/SKILL.md', '../README.md', '../CHANGELOG.md']
-    .map((file) => readFileSync(new URL(file, import.meta.url), 'utf8'))
-    .every(
-      (text) =>
-        text.includes('terminal result') &&
-        text.includes('beside the new diff') &&
-        !text.includes('Nothing then confirms'),
-    ),
-);
+    'replacement retains each original message and report for subsequent recovery',
+  );
+  assert.equal(replacement.prompt.includes(findingsSection), true);
+  assert.equal(bgArgv().includes(findingsSection), true);
+  assert.equal(store.countInbox(home, pendingTask.id, 'reviewer:orders-api'), 0);
 
-const unknownTask = store.createTask(home, { id: 't20260925-154800', title: 'reviewer liveness unknown' });
-store.upsertParticipant(
-  home,
-  unknownTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    harness: 'claude',
-    repo: 'demo_team/orders-api',
-    repoAbs: REPO,
-    name: 'a2a-unknown-reviewer',
-    model: 'sonnet',
-    started: '2026-09-17T08:00:00.000Z',
-  }),
-);
-claudeFails();
-const unknownForeign = expectThrow(() =>
-  planReview(multiHost, {
-    target: REPO,
-    task: unknownTask.id,
-    harness: 'codex',
-  }),
-);
-check(
-  'unknown reviewer liveness: --harness is refused and says it saw unknown',
-  unknownForeign.threw &&
-    /liveness of the session is unknown/.test(unknownForeign.msg) &&
-    /This call saw unknown/.test(unknownForeign.msg) &&
-    /claude agents --json is unreadable/.test(unknownForeign.msg) &&
-    /Check claude agents/.test(unknownForeign.msg) &&
-    !/promptobus stop/.test(unknownForeign.msg) &&
-    !/open it its own task/.test(unknownForeign.msg) &&
-    !/--title/.test(unknownForeign.msg),
-  unknownForeign.msg,
-);
-claudeSays('[]');
+  const liveWithResult = planReview(WS, { target: REPO, task: pendingTask.id });
+  assert.ok(liveWithResult.reuse);
+  assert.equal(liveWithResult.prompt.includes(findingsSection), false);
+});
+for (const file of [
+  '../docs/reference/03-cli.md',
+  '../skills/solo-review/SKILL.md',
+  '../README.md',
+  '../CHANGELOG.md',
+]) {
+  await test(`${file} documents the replacement reviewer's prior result`, () => {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(text, /terminal result/);
+    assert.match(text, /beside the new diff/);
+    assert.doesNotMatch(text, /Nothing then confirms/);
+  });
+}
 
-const rebindTask = store.createTask(home, { id: 't20260925-154900', title: 'reviewer harness rebind' });
-const rebindFrom = '2026-09-17T08:00:00.000Z';
-store.upsertParticipant(
-  home,
-  rebindTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    harness: 'codex',
-    repo: 'demo_team/orders-api',
-    repoAbs: REPO,
-    name: 'a2a-rebind-reviewer-pb235',
-    sessionId: 'fixture-review-codex-session',
-    model: 'gpt-5.4',
-    started: rebindFrom,
-    reviewAssignedAt: rebindFrom,
-  }),
-);
-const rebindTokenLog = path.join(SB, 'rebind-token-rollout.jsonl');
-writeFileSync(
-  rebindTokenLog,
-  [
-    { timestamp: rebindFrom, type: 'session_meta', payload: { id: 'fixture-review-codex-session' } },
-    {
-      timestamp: '2026-09-17T08:01:00.000Z',
-      type: 'event_msg',
-      payload: {
-        type: 'token_count',
-        info: {
-          total_token_usage: {
-            input_tokens: 100,
-            cached_input_tokens: 60,
-            cache_write_input_tokens: 0,
-            output_tokens: 4,
+await test('Unknown liveness cannot authorize a harness change', () => {
+  const unknownTask = store.createTask(home, { id: 't20260925-154800', title: 'reviewer liveness unknown' });
+  store.upsertParticipant(
+    home,
+    unknownTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'claude',
+      repo: 'demo_team/orders-api',
+      repoAbs: REPO,
+      name: 'a2a-unknown-reviewer',
+      model: 'sonnet',
+      started: '2026-09-17T08:00:00.000Z',
+    }),
+  );
+  claudeFails();
+  const unknownForeign = expectThrow(() =>
+    planReview(multiHost, {
+      target: REPO,
+      task: unknownTask.id,
+      harness: 'codex',
+    }),
+  );
+  assert.ok(unknownForeign.threw);
+  assert.match(unknownForeign.msg, /liveness of the session is unknown/);
+  assert.match(unknownForeign.msg, /This call saw unknown/);
+  assert.match(unknownForeign.msg, /claude agents --json is unreadable/);
+  assert.match(unknownForeign.msg, /Check claude agents/);
+  assert.doesNotMatch(unknownForeign.msg, /promptobus stop/);
+  assert.doesNotMatch(unknownForeign.msg, /open it its own task/);
+  assert.doesNotMatch(unknownForeign.msg, /--title/);
+});
+
+await test('Rebinding after confirmed Stop preserves telemetry and fences stale results', async (t) => {
+  claudeSays('[]');
+
+  const rebindTask = store.createTask(home, { id: 't20260925-154900', title: 'reviewer harness rebind' });
+  const rebindFrom = '2026-09-17T08:00:00.000Z';
+  store.upsertParticipant(
+    home,
+    rebindTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'codex',
+      repo: 'demo_team/orders-api',
+      repoAbs: REPO,
+      name: 'a2a-rebind-reviewer-pb235',
+      sessionId: 'fixture-review-codex-session',
+      model: 'gpt-5.4',
+      started: rebindFrom,
+      reviewAssignedAt: rebindFrom,
+    }),
+  );
+  const rebindTokenLog = path.join(SB, 'rebind-token-rollout.jsonl');
+  writeFileSync(
+    rebindTokenLog,
+    [
+      { timestamp: rebindFrom, type: 'session_meta', payload: { id: 'fixture-review-codex-session' } },
+      {
+        timestamp: '2026-09-17T08:01:00.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: {
+              input_tokens: 100,
+              cached_input_tokens: 60,
+              cache_write_input_tokens: 0,
+              output_tokens: 4,
+            },
           },
         },
       },
-    },
-  ]
-    .map((row) => JSON.stringify(row))
-    .join('\n') + '\n',
-);
-store.markTranscript(home, rebindTask.id, 'reviewer:orders-api', rebindTokenLog, 'fixture-review-codex-session');
-store.sendMessage(home, rebindTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'round before rebind',
-});
-let reboundErr = null;
-stoppedCodexFixture(home, rebindTask.id);
-let reboundOut = '';
-try {
-  reboundOut = await capture(() =>
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  store.markTranscript(home, rebindTask.id, 'reviewer:orders-api', rebindTokenLog, 'fixture-review-codex-session');
+  store.sendMessage(home, rebindTask.id, {
+    from: 'reviewer:orders-api',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'round before rebind',
+  });
+  stoppedCodexFixture(home, rebindTask.id);
+
+  const reboundOut = await capture(() =>
     review(WS, {
       tool: TOOL,
       target: REPO,
@@ -1719,184 +1223,145 @@ try {
       harness: 'claude',
     }),
   );
-} catch (e) {
-  reboundErr = e;
-}
-const rebound = store.participantOf(store.readTask(home, rebindTask.id), 'reviewer:orders-api');
-const reboundHistory = rebound?.metadata?.harnessHistory ?? [];
-check(
-  're-bind: closed generation retains only its own recorded session log identity',
-  reboundHistory[0]?.sessionId === 'fixture-review-codex-session' &&
-    reboundHistory[0]?.tokenLog?.sessionId === 'fixture-review-codex-session' &&
-    reboundHistory[0]?.tokenLog?.path === rebindTokenLog,
-  JSON.stringify(reboundHistory),
-);
-check(
-  're-bind: a gone reviewer session lifts on the harness named by --harness',
-  !reboundErr &&
-    rebound?.harness === 'claude' &&
-    reboundHistory[0]?.harness === 'codex' &&
-    reboundHistory[0]?.from === rebindFrom &&
-    typeof reboundHistory[0]?.until === 'string' &&
-    /re-bound from harness codex to claude/.test(reboundOut) &&
-    bgArgv().includes('## Communication protocol'),
-  reboundErr?.message ?? `${rebound?.harness} ${JSON.stringify(reboundHistory)} ${reboundOut.slice(-400)}`,
-);
-store
-  .bus(home, { cli: PACKAGE_VERSION })
-  .assignParticipant(
-    rebindTask.id,
-    store.participantRecord('worker:orders-api', { harness: 'claude', worktree: REPO }),
-  );
-store.sendMessage(home, rebindTask.id, {
-  from: 'worker:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'owner done',
-});
-const rebindGate = () =>
-  requireStepResults(hostOf(WS), {
-    home,
-    taskId: rebindTask.id,
-    taskMeta: store.readTask(home, rebindTask.id),
-    stepName: 'approver',
-    slug: 'orders-api',
-    repoDir: REPO,
+  const rebound = store.participantOf(store.readTask(home, rebindTask.id), 'reviewer:orders-api');
+  await t.test('The prior Codex session retains its exact transcript binding', () => {
+    const reboundHistory = rebound?.metadata?.harnessHistory ?? [];
+    assert.equal(reboundHistory[0]?.sessionId, 'fixture-review-codex-session');
+    assert.equal(reboundHistory[0]?.tokenLog?.sessionId, 'fixture-review-codex-session');
+    assert.equal(reboundHistory[0]?.tokenLog?.path, rebindTokenLog);
+    assert.equal(rebound?.harness, 'claude');
+    assert.equal(reboundHistory[0]?.harness, 'codex');
+    assert.equal(reboundHistory[0]?.from, rebindFrom);
+    assert.equal(typeof reboundHistory[0]?.until, 'string');
+    assert.match(reboundOut, /re-bound from harness codex to claude/);
+    assert.equal(bgArgv().includes('## Communication protocol'), true);
   });
-const staleRebind = expectThrow(rebindGate);
-check(
-  're-bind: a result from before the re-bind does not unlock the approver',
-  !!rebound && staleRebind.threw && /reviewer:orders-api.*no result is recorded after/.test(staleRebind.msg),
-  staleRebind.msg,
-);
-store.sendMessage(home, rebindTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'round after rebind',
-});
-const freshRebind = expectThrow(rebindGate);
-check('re-bind: the re-bound reviewer result counts for the current generation', !freshRebind.threw, freshRebind.msg);
-const rebindStatus = await capture(() => status(WS, { task: rebindTask.id, sessions: {} }));
-check(
-  're-bind: status keeps the earlier rounds on the earlier harness',
-  /harness claude/.test(rebindStatus) &&
-    /prior harness codex until /.test(rebindStatus) &&
-    /results 1/.test(rebindStatus) &&
-    !/results 2/.test(rebindStatus),
-  rebindStatus,
-);
-const { telemetryRecords, tallies } = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
-const rebindRows = telemetryRecords(hostOf(WS), home, store.readTask(home, rebindTask.id)).filter(
-  (row) => row.role === 'reviewer',
-);
-const codexRow = rebindRows.find((row) => row.harness === 'codex');
-const claudeRow = rebindRows.find((row) => row.harness === 'claude');
-check(
-  're-bind: done telemetry reads the closed Codex log without borrowing the current Claude identity',
-  codexRow?.tokens?.input === 40 &&
-    codexRow?.tokens?.cacheRead === 60 &&
-    codexRow?.tokens?.output === 4 &&
-    claudeRow?.tokens?.input === null &&
-    claudeRow?.tokens?.reason === 'session_log_unavailable',
-  JSON.stringify(rebindRows),
-);
-check(
-  're-bind: telemetry attributes each generation to its own harness',
-  rebindRows.length === 2 &&
-    codexRow?.resultCount === 1 &&
-    claudeRow?.resultCount === 1 &&
-    codexRow?.model === 'gpt-5.4',
-  JSON.stringify(
-    rebindRows.map((row) => ({
-      harness: row.harness,
-      model: row.model,
-      resultCount: row.resultCount,
-    })),
-  ),
-);
+  store
+    .bus(home, { cli: PACKAGE_VERSION })
+    .assignParticipant(
+      rebindTask.id,
+      store.participantRecord('worker:orders-api', { harness: 'claude', worktree: REPO }),
+    );
+  store.sendMessage(home, rebindTask.id, {
+    from: 'worker:orders-api',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'owner done',
+  });
+  const rebindGate = () =>
+    requireStepResults(hostOf(WS), {
+      home,
+      taskId: rebindTask.id,
+      taskMeta: store.readTask(home, rebindTask.id),
+      stepName: 'approver',
+      slug: 'orders-api',
+      repoDir: REPO,
+    });
+  await t.test('An earlier result cannot authorize this generation', () => {
+    const staleRebind = expectThrow(rebindGate);
+    assert.ok(rebound);
+    assert.ok(staleRebind.threw);
+    assert.match(staleRebind.msg, /reviewer:orders-api.*no result is recorded after/);
+  });
+  store.sendMessage(home, rebindTask.id, {
+    from: 'reviewer:orders-api',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'round after rebind',
+  });
+  assert.doesNotThrow(rebindGate);
 
-claudeSays('[]');
-let reliftErr = null;
-try {
+  await t.test('Status attributes only current results to Claude', async () => {
+    const rebindStatus = await capture(() => status(WS, { task: rebindTask.id, sessions: {} }));
+    assert.match(rebindStatus, /harness claude/);
+    assert.match(rebindStatus, /prior harness codex until /);
+    assert.match(rebindStatus, /results 1/);
+    assert.doesNotMatch(rebindStatus, /results 2/);
+  });
+  await t.test('Telemetry keeps tokens and counts with the generation that earned them', () => {
+    const rebindRows = telemetryRecords(hostOf(WS), home, store.readTask(home, rebindTask.id)).filter(
+      (row) => row.role === 'reviewer',
+    );
+    const codexRow = rebindRows.find((row) => row.harness === 'codex');
+    const claudeRow = rebindRows.find((row) => row.harness === 'claude');
+    assert.equal(codexRow?.tokens?.input, 40);
+    assert.equal(codexRow?.tokens?.cacheRead, 60);
+    assert.equal(codexRow?.tokens?.output, 4);
+    assert.equal(claudeRow?.tokens?.input, null);
+    assert.equal(claudeRow?.tokens?.reason, 'session_log_unavailable');
+    assert.equal(rebindRows.length, 2);
+    assert.equal(codexRow?.resultCount, 1);
+    assert.equal(claudeRow?.resultCount, 1);
+    assert.equal(codexRow?.model, 'gpt-5.4');
+  });
+  claudeSays('[]');
+
   await capture(() => review(WS, { tool: TOOL, target: REPO, task: rebindTask.id }));
-} catch (e) {
-  reliftErr = e;
-}
-const relifted = store.participantOf(store.readTask(home, rebindTask.id), 'reviewer:orders-api');
-const reliftHistory = relifted?.metadata?.harnessHistory ?? [];
-const reliftStatus = await capture(() => status(WS, { task: rebindTask.id, sessions: {} }));
-check(
-  're-bind: a later lift of the same harness keeps the earlier harness in the history',
-  !reliftErr &&
-    relifted?.harness === 'claude' &&
-    reliftHistory.some((row) => row.harness === 'codex') &&
-    /prior harness codex until /.test(reliftStatus),
-  reliftErr?.message ?? `${relifted?.harness} ${JSON.stringify(reliftHistory)} ${reliftStatus}`,
-);
+  const relifted = store.participantOf(store.readTask(home, rebindTask.id), 'reviewer:orders-api');
+  const reliftHistory = relifted?.metadata?.harnessHistory ?? [];
 
-const tileTask = store.createTask(home, { id: 't20260925-155100', title: 'reviewer generation windows' });
-const tileStart = '2026-09-17T08:00:00.000Z';
-writeFileSync(
-  store.taskFile(home, tileTask.id),
-  JSON.stringify({ ...store.readTask(home, tileTask.id), created: tileStart }),
-);
-store.upsertParticipant(
-  home,
-  tileTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    harness: 'claude',
-    repo: 'demo_team/orders-api',
-    repoAbs: REPO,
-    name: 'a2a-tile-reviewer-pb235',
-    sessionId: 'fixture-tile-first',
-    model: 'sonnet',
-    started: tileStart,
-    reviewAssignedAt: tileStart,
-  }),
-);
-claudeSays('[]');
-store.sendMessage(home, tileTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'generation one',
+  const reliftStatus = await capture(() => status(WS, { task: rebindTask.id, sessions: {} }));
+  assert.equal(relifted?.harness, 'claude');
+  assert.ok(
+    reliftHistory.some((row) => row.harness === 'codex'),
+    're-bind: a later lift of the same harness keeps the earlier harness in the history',
+  );
+  assert.match(reliftStatus, /prior harness codex until /);
 });
-let tileSameErr = null;
-try {
+
+await test('Same-driver and cross-driver replacements partition telemetry', async () => {
+  const tileTask = store.createTask(home, { id: 't20260925-155100', title: 'reviewer generation windows' });
+  const tileStart = '2026-09-17T08:00:00.000Z';
+  writeFileSync(
+    store.taskFile(home, tileTask.id),
+    JSON.stringify({ ...store.readTask(home, tileTask.id), created: tileStart }),
+  );
+  store.upsertParticipant(
+    home,
+    tileTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'claude',
+      repo: 'demo_team/orders-api',
+      repoAbs: REPO,
+      name: 'a2a-tile-reviewer-pb235',
+      sessionId: 'fixture-tile-first',
+      model: 'sonnet',
+      started: tileStart,
+      reviewAssignedAt: tileStart,
+    }),
+  );
+  claudeSays('[]');
+  store.sendMessage(home, tileTask.id, {
+    from: 'reviewer:orders-api',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'generation one',
+  });
+
   await capture(() => review(WS, { tool: TOOL, target: REPO, task: tileTask.id }));
-} catch (e) {
-  tileSameErr = e;
-}
-const afterSame = store.participantOf(store.readTask(home, tileTask.id), 'reviewer:orders-api');
-check(
-  're-bind: a same-harness re-lift writes no history entry',
-  !tileSameErr &&
-    afterSame?.harness === 'claude' &&
-    !(afterSame?.metadata?.harnessHistory ?? []).length &&
-    afterSame?.metadata?.started !== tileStart,
-  tileSameErr?.message ?? JSON.stringify(afterSame?.metadata?.harnessHistory),
-);
-store.sendMessage(home, tileTask.id, {
-  from: 'reviewer:orders-api',
-  to: store.ORCHESTRATOR,
-  type: 'result',
-  body: 'generation two',
-});
-claudeSays('[]');
-const beforeRebind = store.participantOf(store.readTask(home, tileTask.id), 'reviewer:orders-api');
-store.upsertParticipant(home, tileTask.id, {
-  ...beforeRebind,
-  harness: 'codex',
-  metadata: {
-    ...beforeRebind.metadata,
-    model: 'gpt-5.4',
-    routing: { tupleId: 'codex-gpt', strategy: 'quality', strategySource: 'overlay:stand' },
-  },
-});
-let tileRebindErr = null;
-stoppedCodexFixture(home, tileTask.id);
-try {
+  const afterSame = store.participantOf(store.readTask(home, tileTask.id), 'reviewer:orders-api');
+  assert.equal(afterSame?.harness, 'claude');
+  assert.ok(!(afterSame?.metadata?.harnessHistory ?? []).length);
+  assert.notEqual(afterSame?.metadata?.started, tileStart);
+  store.sendMessage(home, tileTask.id, {
+    from: 'reviewer:orders-api',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'generation two',
+  });
+  claudeSays('[]');
+  const beforeRebind = store.participantOf(store.readTask(home, tileTask.id), 'reviewer:orders-api');
+  store.upsertParticipant(home, tileTask.id, {
+    ...beforeRebind,
+    harness: 'codex',
+    metadata: {
+      ...beforeRebind.metadata,
+      model: 'gpt-5.4',
+      routing: { tupleId: 'codex-gpt', strategy: 'quality', strategySource: 'overlay:stand' },
+    },
+  });
+  stoppedCodexFixture(home, tileTask.id);
+
   await capture(() =>
     review(WS, {
       tool: TOOL,
@@ -1905,656 +1370,502 @@ try {
       harness: 'claude',
     }),
   );
-} catch (e) {
-  tileRebindErr = e;
-}
-const tileRows = telemetryRecords(hostOf(WS), home, store.readTask(home, tileTask.id)).filter(
-  (row) => row.role === 'reviewer',
-);
-const tileCodex = tileRows.find((row) => row.harness === 'codex');
-const tileSum = tileRows.reduce((n, row) => n + row.resultCount, 0);
-const tileAll = tallies(home, tileTask.id).get(beforeRebind.id)?.resultCount;
-check(
-  're-bind: a same-harness re-lift then a rebind counts every earlier round',
-  !tileRebindErr &&
-    tileSum === tileAll &&
-    tileSum === 2 &&
-    tileCodex?.resultCount === 2 &&
-    tileCodex?.model === 'gpt-5.4' &&
-    tileCodex?.tuple === 'codex-gpt' &&
-    tileCodex?.strategy === 'quality' &&
-    tileCodex?.strategySource === 'overlay:stand',
-  tileRebindErr?.message ??
-    JSON.stringify(
-      tileRows.map((row) => ({
-        harness: row.harness,
-        model: row.model,
-        resultCount: row.resultCount,
-        tuple: row.tuple,
-      })),
-    ),
-);
-
-const producerTask = store.createTask(home, { id: 't20261019-100000', title: 'producer token generations' });
-store.upsertParticipant(
-  home,
-  producerTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    harness: 'claude',
-    repo: 'demo_team/orders-api',
-    repoAbs: REPO,
-    model: 'sonnet',
-    pending: true,
-  }),
-);
-const { REGISTRY: producerRegistry } = await import('../lib/drivers.js');
-const realDate = Date;
-let producerClock = Date.now();
-const producerStart = producerClock;
-let producerLive = false;
-let producerLifts = 0;
-const producerIds = [
-  'fixture-producer-first',
-  'fixture-producer-second',
-  'fixture-producer-codex',
-  'fixture-producer-first',
-];
-const producerFiles = new Map();
-const originalDrivers = ['claude', 'codex'].map((harness) => {
-  const driver = producerRegistry.drivers[harness];
-  return { driver, spawn: driver.spawn, inspect: driver.inspect, saidLiftoff: driver.saidLiftoff };
+  const tileRows = telemetryRecords(hostOf(WS), home, store.readTask(home, tileTask.id)).filter(
+    (row) => row.role === 'reviewer',
+  );
+  const tileCodex = tileRows.find((row) => row.harness === 'codex');
+  const tileSum = tileRows.reduce((n, row) => n + row.resultCount, 0);
+  const tileAll = tallies(home, tileTask.id).get(beforeRebind.id)?.resultCount;
+  assert.equal(tileSum, tileAll);
+  assert.equal(tileSum, 2);
+  assert.equal(tileCodex?.resultCount, 2);
+  assert.equal(tileCodex?.model, 'gpt-5.4');
+  assert.equal(tileCodex?.tuple, 'codex-gpt');
+  assert.equal(tileCodex?.strategy, 'quality');
+  assert.equal(tileCodex?.strategySource, 'overlay:stand');
 });
-try {
-  globalThis.Date = class extends realDate {
-    constructor(...args) {
-      super(...(args.length ? args : [producerClock]));
-    }
-    static now() {
-      return producerClock;
-    }
-  };
-  for (const { driver } of originalDrivers) {
-    driver.inspect = () => ({ state: producerLive ? 'alive' : 'gone', busy: false, id: 'fixture-producer' });
-    driver.saidLiftoff = () => {};
-    driver.spawn = async (_launch, ctx) => {
-      const index = producerLifts++;
-      const sessionId = producerIds[index];
-      ctx.persist('fixture-short', 'alive', sessionId);
-      const file = path.join(SB, `${sessionId}.jsonl`);
-      const rows = producerFiles.get(sessionId) ?? [];
-      const timestamp = new Date().toISOString();
-      rows.push(
-        ...(driver.id === 'codex'
-          ? [
-              { timestamp, type: 'session_meta', payload: { id: sessionId } },
-              {
-                timestamp,
-                type: 'event_msg',
-                payload: {
-                  type: 'token_count',
-                  info: {
-                    total_token_usage: {
-                      input_tokens: 90,
-                      cached_input_tokens: 50,
-                      cache_write_input_tokens: 4,
-                      output_tokens: 6,
+
+await test('Runtime producers keep distinct generations and session evidence', async () => {
+  const producerTask = store.createTask(home, { id: 't20261019-100000', title: 'producer token generations' });
+  store.upsertParticipant(
+    home,
+    producerTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'claude',
+      repo: 'demo_team/orders-api',
+      repoAbs: REPO,
+      model: 'sonnet',
+      pending: true,
+    }),
+  );
+  const { REGISTRY: producerRegistry } = await import('../lib/drivers.js');
+  const realDate = Date;
+  let producerClock = Date.now();
+  const producerStart = producerClock;
+  let producerLive = false;
+  let producerLifts = 0;
+  const producerIds = [
+    'fixture-producer-first',
+    'fixture-producer-second',
+    'fixture-producer-codex',
+    'fixture-producer-first',
+  ];
+  const producerFiles = new Map();
+  const originalDrivers = ['claude', 'codex'].map((harness) => {
+    const driver = producerRegistry.drivers[harness];
+    return { driver, spawn: driver.spawn, inspect: driver.inspect, saidLiftoff: driver.saidLiftoff };
+  });
+  try {
+    globalThis.Date = class extends realDate {
+      constructor(...args) {
+        super(...(args.length ? args : [producerClock]));
+      }
+      static now() {
+        return producerClock;
+      }
+    };
+    for (const { driver } of originalDrivers) {
+      driver.inspect = () => ({ state: producerLive ? 'alive' : 'gone', busy: false, id: 'fixture-producer' });
+      driver.saidLiftoff = () => {};
+      driver.spawn = async (_launch, ctx) => {
+        const index = producerLifts++;
+        const sessionId = producerIds[index];
+        ctx.persist('fixture-short', 'alive', sessionId);
+        const file = path.join(SB, `${sessionId}.jsonl`);
+        const rows = producerFiles.get(sessionId) ?? [];
+        const timestamp = new Date().toISOString();
+        rows.push(
+          ...(driver.id === 'codex'
+            ? [
+                { timestamp, type: 'session_meta', payload: { id: sessionId } },
+                {
+                  timestamp,
+                  type: 'event_msg',
+                  payload: {
+                    type: 'token_count',
+                    info: {
+                      total_token_usage: {
+                        input_tokens: 90,
+                        cached_input_tokens: 50,
+                        cache_write_input_tokens: 4,
+                        output_tokens: 6,
+                      },
                     },
                   },
                 },
-              },
-            ]
-          : [
-              {
-                type: 'assistant',
-                sessionId,
-                timestamp,
-                message: {
-                  id: `fixture-message-${index}`,
-                  role: 'assistant',
-                  usage: {
-                    input_tokens: index + 1,
-                    cache_read_input_tokens: index + 2,
-                    cache_creation_input_tokens: index + 3,
-                    output_tokens: index + 4,
+              ]
+            : [
+                {
+                  type: 'assistant',
+                  sessionId,
+                  timestamp,
+                  message: {
+                    id: `fixture-message-${index}`,
+                    role: 'assistant',
+                    usage: {
+                      input_tokens: index + 1,
+                      cache_read_input_tokens: index + 2,
+                      cache_creation_input_tokens: index + 3,
+                      output_tokens: index + 4,
+                    },
                   },
                 },
-              },
-            ]),
+              ]),
+        );
+        producerFiles.set(sessionId, rows);
+        writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+        store.markTranscript(home, producerTask.id, ctx.address, file, sessionId);
+        return { session: sessionId, output: '', seen: [] };
+      };
+    }
+    const liftProducer = async (harness) =>
+      capture(() =>
+        review(hostOf(WS, { config: { tools: ['claude', 'codex'] } }), {
+          tool: { ...TOOL, version: '0.162.1' },
+          target: REPO,
+          task: producerTask.id,
+          harness,
+          model: harness === 'codex' ? 'gpt-5.6-sol' : 'sonnet',
+        }),
       );
-      producerFiles.set(sessionId, rows);
-      writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
-      store.markTranscript(home, producerTask.id, ctx.address, file, sessionId);
-      return { session: sessionId, output: '', seen: [] };
-    };
-  }
-  const liftProducer = async (harness) =>
-    capture(() =>
-      review(hostOf(WS, { config: { tools: ['claude', 'codex'] } }), {
-        tool: { ...TOOL, version: '0.162.1' },
-        target: REPO,
-        task: producerTask.id,
-        harness,
-        model: harness === 'codex' ? 'gpt-5.6-sol' : 'sonnet',
-      }),
+    await liftProducer('claude');
+    producerClock += 1000;
+    await liftProducer('claude');
+    const producerSame = store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api');
+    const projectProducer = () =>
+      telemetryRecords(hostOf(WS), home, store.readTask(home, producerTask.id)).filter(
+        (row) => row.role === 'reviewer',
+      );
+    const tokenShape = (input, cacheRead, cacheWrite, output, reason = null) => ({
+      input,
+      cacheRead,
+      cacheWrite,
+      output,
+      reason,
+    });
+    assert.equal(producerSame.metadata.tokenLogHistory?.length, 1);
+    assert.equal(producerSame.metadata.tokenLogHistory[0].sessionId, producerIds[0]);
+    assert.deepEqual(projectProducer()[0]?.tokens, tokenShape(3, 5, 7, 9));
+    producerClock += 1000;
+    await liftProducer('codex');
+    const closedClaude = JSON.stringify(
+      store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api').metadata.harnessHistory[0],
     );
-  await liftProducer('claude');
-  producerClock += 1000;
-  await liftProducer('claude');
-  const producerSame = store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api');
-  const projectProducer = () =>
-    telemetryRecords(hostOf(WS), home, store.readTask(home, producerTask.id)).filter((row) => row.role === 'reviewer');
-  const tokenShape = (input, cacheRead, cacheWrite, output, reason = null) => ({
-    input,
-    cacheRead,
-    cacheWrite,
-    output,
-    reason,
-  });
-  check(
-    're-bind: same-harness replacement preserves the earlier session only in telemetry history',
-    producerSame.metadata.tokenLogHistory?.length === 1 &&
-      producerSame.metadata.tokenLogHistory[0].sessionId === producerIds[0],
-    JSON.stringify(producerSame),
-  );
-  check(
-    're-bind: two distinct Claude sessions in one harness generation both contribute once',
-    JSON.stringify(projectProducer()[0]?.tokens) === JSON.stringify(tokenShape(3, 5, 7, 9)),
-    JSON.stringify(projectProducer()),
-  );
-  producerClock += 1000;
-  await liftProducer('codex');
-  const closedClaude = JSON.stringify(
-    store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api').metadata.harnessHistory[0],
-  );
-  producerClock += 1000;
-  stoppedCodexFixture(home, producerTask.id);
-  await liftProducer('claude');
-  const producerFinal = store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api');
-  const expectedProducer = [tokenShape(3, 5, 7, 9), tokenShape(36, 50, 4, 6), tokenShape(4, 5, 6, 7)];
-  const producerRows = projectProducer();
-  check(
-    're-bind: telemetry session history is frozen on the closed generation and reset on the active one',
-    JSON.stringify(producerFinal.metadata.harnessHistory[0]) === closedClaude &&
-      producerFinal.metadata.harnessHistory[0].tokenLogHistory?.length === 2 &&
-      producerFinal.metadata.harnessHistory[1].tokenLogHistory?.[0]?.sessionId === producerIds[2] &&
-      producerFinal.metadata.tokenLogHistory?.length === 0,
-    JSON.stringify(producerFinal),
-  );
-  check(
-    're-bind: producer Claude relift then Codex then reused Claude accounts all counters within exact generation boundaries',
-    JSON.stringify(producerRows.map((row) => [row.generation, row.harness, row.tokens])) ===
-      JSON.stringify(expectedProducer.map((value, index) => [index, index === 1 ? 'codex' : 'claude', value])) &&
-      producerFinal.metadata.harnessHistory[0].until === new Date(producerStart + 2000).toISOString() &&
-      producerFinal.metadata.harnessHistory[1].until === new Date(producerStart + 3000).toISOString(),
-    JSON.stringify(producerRows),
-  );
-  producerLive = true;
-  producerClock += 1000;
-  await liftProducer('claude');
-  check(
-    're-bind: a live reuse starts no session and leaves closed and active token histories unchanged',
-    producerLifts === 4 &&
-      JSON.stringify(projectProducer().map((row) => row.tokens)) === JSON.stringify(expectedProducer),
-    JSON.stringify({ producerLifts, rows: projectProducer() }),
-  );
-  rmSync(path.join(SB, `${producerIds[1]}.jsonl`));
-  check(
-    're-bind: unavailable earlier producer evidence stays unknown only in its own closed generation',
-    JSON.stringify(projectProducer().map((row) => row.tokens)) ===
-      JSON.stringify([tokenShape(null, null, null, null, 'session_log_unavailable'), ...expectedProducer.slice(1)]),
-    JSON.stringify(projectProducer()),
-  );
-} finally {
-  globalThis.Date = realDate;
-  for (const saved of originalDrivers)
-    Object.assign(saved.driver, { spawn: saved.spawn, inspect: saved.inspect, saidLiftoff: saved.saidLiftoff });
-}
+    producerClock += 1000;
+    stoppedCodexFixture(home, producerTask.id);
+    await liftProducer('claude');
+    const producerFinal = store.participantOf(store.readTask(home, producerTask.id), 'reviewer:orders-api');
+    const expectedProducer = [tokenShape(3, 5, 7, 9), tokenShape(36, 50, 4, 6), tokenShape(4, 5, 6, 7)];
+    const producerRows = projectProducer();
+    assert.equal(JSON.stringify(producerFinal.metadata.harnessHistory[0]), closedClaude);
+    assert.equal(producerFinal.metadata.harnessHistory[0].tokenLogHistory?.length, 2);
+    assert.equal(producerFinal.metadata.harnessHistory[1].tokenLogHistory?.[0]?.sessionId, producerIds[2]);
+    assert.equal(producerFinal.metadata.tokenLogHistory?.length, 0);
+    assert.deepEqual(
+      producerRows.map((row) => [row.generation, row.harness, row.tokens]),
+      expectedProducer.map((value, index) => [index, index === 1 ? 'codex' : 'claude', value]),
+    );
+    assert.equal(producerFinal.metadata.harnessHistory[0].until, new Date(producerStart + 2000).toISOString());
+    assert.equal(producerFinal.metadata.harnessHistory[1].until, new Date(producerStart + 3000).toISOString());
+    producerLive = true;
+    producerClock += 1000;
+    await liftProducer('claude');
+    assert.equal(producerLifts, 4);
+    assert.deepEqual(
+      projectProducer().map((row) => row.tokens),
+      expectedProducer,
+    );
+    rmSync(path.join(SB, `${producerIds[1]}.jsonl`));
+    assert.deepEqual(
+      projectProducer().map((row) => row.tokens),
+      [tokenShape(null, null, null, null, 'session_log_unavailable'), ...expectedProducer.slice(1)],
+    );
+  } finally {
+    globalThis.Date = realDate;
+    for (const saved of originalDrivers)
+      Object.assign(saved.driver, { spawn: saved.spawn, inspect: saved.inspect, saidLiftoff: saved.saidLiftoff });
+  }
+});
 
-const unlabeledTask = store.createTask(home, { id: 't20260925-155200', title: 'closed generation without a model' });
-store.upsertParticipant(
-  home,
-  unlabeledTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    harness: 'claude',
-    repo: 'demo_team/orders-api',
-    repoAbs: REPO,
-    name: 'a2a-unlabeled-reviewer-pb235',
-    model: 'sonnet',
-    started: '2026-09-17T10:00:00.000Z',
-    harnessHistory: [
-      {
-        harness: 'codex',
-        from: '2026-09-17T08:00:00.000Z',
-        until: '2026-09-17T09:00:00.000Z',
-      },
-    ],
-  }),
-);
-const unlabeledRows = telemetryRecords(hostOf(WS), home, store.readTask(home, unlabeledTask.id)).filter(
-  (row) => row.role === 'reviewer',
-);
-check(
-  're-bind: a closed generation without its own model is not given the current one',
-  !unlabeledRows.some((row) => row.harness === 'codex') &&
+await test('Missing model labels do not invent telemetry', () => {
+  const unlabeledTask = store.createTask(home, { id: 't20260925-155200', title: 'closed generation without a model' });
+  store.upsertParticipant(
+    home,
+    unlabeledTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'claude',
+      repo: 'demo_team/orders-api',
+      repoAbs: REPO,
+      name: 'a2a-unlabeled-reviewer-pb235',
+      model: 'sonnet',
+      started: '2026-09-17T10:00:00.000Z',
+      harnessHistory: [
+        {
+          harness: 'codex',
+          from: '2026-09-17T08:00:00.000Z',
+          until: '2026-09-17T09:00:00.000Z',
+        },
+      ],
+    }),
+  );
+  const unlabeledRows = telemetryRecords(hostOf(WS), home, store.readTask(home, unlabeledTask.id)).filter(
+    (row) => row.role === 'reviewer',
+  );
+  assert.ok(
+    !unlabeledRows.some((row) => row.harness === 'codex'),
+    're-bind: a closed generation without its own model is not given the current one',
+  );
+  assert.ok(
     unlabeledRows.some((row) => row.harness === 'claude' && row.model === 'sonnet'),
-  JSON.stringify(unlabeledRows.map((row) => ({ harness: row.harness, model: row.model }))),
-);
-
-// --- : raising the reviewer is checked against the session registry -----------------------
-//
-// This block used to be a line-for-line copy of the worker's block, and it drifted from
-// it exactly on the check: after launch the worker waited for the session to appear in
-// `claude agents` (`awaitSession`), while the reviewer took the id from `claude --bg`'s
-// output as-is. A silent daemon failure — "backgrounded", code 0, no session — reported
-// success, and the orchestrator waited for a report that would never come. Checked in a
-// separate process: the refusal goes through `fail()`, and that carries the process
-// away past the verdict summary.
-const liftoffRun = (opts, env = {}) => {
-  const r = spawnSync(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `const m = await import(${JSON.stringify(reviewUrl)});\n` +
-        `await m.review(${JSON.stringify(WS)}, ${JSON.stringify(opts)});`,
-    ],
-    { encoding: 'utf8', cwd: SB, env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}`, ...env } },
+    're-bind: a closed generation without its own model is not given the current one',
   );
-  return { status: r.status, text: `${r.stdout}${r.stderr}` };
+});
+
+const liftoffRun = (options, env = {}) => {
+  const result = runRole(
+    'review',
+    WS,
+    options,
+    { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}`, ...env },
+    SB,
+  );
+  return { status: result.status, text: result.stdout + result.stderr };
 };
-
-claudeSays('[]');
-const silentTask = store.createTask(home, { id: 't20260829-100000', title: 'a review with a silent daemon failure' });
-const silent = liftoffRun(
-  { target: REPO, task: silentTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
-  { STUB_SILENT_FAIL: '1' },
-);
-check(
-  `: the reviewer's session isn't in claude agents — a refusal, not a report of success`,
-  silent.status === 1 &&
-    /there is no live session .* in claude agents — reviewer was NOT started/.test(silent.text) &&
-    !/reviewer reviewer:orders-api started/.test(silent.text),
-  `status=${silent.status} ${silent.text}`,
-);
-check(
-  `: the refusal for a session that didn't happen names the route to re-raise the reviewer`,
-  /Start the reviewer again: promptobus review/.test(silent.text) && silent.text.includes(`--task ${silentTask.id}`),
-  silent.text,
-);
-const silentReviewer = store.participantOf(store.readTask(home, silentTask.id), 'reviewer:orders-api');
-const silentPart = silentReviewer?.metadata;
-check(
-  `: the reviewer's record is in place even after the refusal — a repeat will raise it under the same address`,
-  !!silentPart,
-  JSON.stringify(store.readTask(home, silentTask.id).participants),
-);
-check(
-  `: the silent reviewer record has no sender binding after rollback`,
-  !!silentReviewer && boundSessionOf(silentReviewer) === null && !Object.hasOwn(silentPart, 'sessionId'),
-  JSON.stringify(silentPart),
-);
-// A failed raise keeps the pending mark after rolling back the session binding.
-check(
-  "review note: a refusal for a session that didn't happen does not clear the pending mark",
-  silentPart?.pending === true,
-  JSON.stringify(silentPart),
-);
-// What it's all for: on an unparsed `claude agents --json`, a repeat without the mark
-// would consider the reviewer alive and send `type=task` to a mailbox behind which
-// there's nobody.
-claudeStub('process.exit(1);');
-const afterSilent = planReview(WS, { target: REPO, task: silentTask.id });
-check(
-  `review note: a repeat after a refusal raises a reviewer instead of sending a re-review into an empty mailbox`,
-  afterSilent.unlaunched === true && afterSilent.reuse === false && afterSilent.sessionState === 'unknown',
-  `unlaunched=${afterSilent.unlaunched} reuse=${afterSilent.reuse} state=${afterSilent.sessionState}`,
-);
-// Scenario back to normal: the next check raises a reviewer, and it needs `--bg` to succeed.
-claudeSays('[]');
-
-// A matching name isn't enough: a past session's record doesn't disappear from the
-// list, and restarting the reviewer under the same address would report its id — the
-// same live-ghost bug.
-const ghostTask = store.createTask(home, { id: 't20260829-101500', title: 'a review on a ghost record' });
-const ghost = liftoffRun(
-  { target: REPO, task: ghostTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
-  { STUB_GHOST: '1' },
-);
-check(
-  ": a ghost under the same name doesn't count as a raise — the refusal names it",
-  ghost.status === 1 && /A record of a past session sits under this name \(ghost1\)/.test(ghost.text),
-  `status=${ghost.status} ${ghost.text}`,
-);
-
-// The flip side of the check: the list isn't parsed — that's not death. The reviewer is
-// raised, but the unconfirmed state is named out loud, same as for the worker.
-const unverifiedTask = store.createTask(home, { id: 't20260829-103000', title: 'a review without parsing the list' });
-// The launch succeeds, but the session list isn't obtained: `agents` answers with a
-// non-zero code, and the fake doesn't set the raise mark — otherwise the check would
-// see it instead of the unparsed list.
-claudeStub("if (args[0] === 'agents') process.exit(1);\nprocess.stdout.write('backgrounded · abc123');");
-process.env.STUB_HIDE_SESSION = '1';
-const unverified = await capture(() =>
-  review(WS, {
-    tool: TOOL,
-    target: REPO,
-    task: unverifiedTask.id,
-    awaitOptions: { tries: 2, delayMs: 1 },
-  }),
-);
-delete process.env.STUB_HIDE_SESSION;
-check(
-  ": the session list isn't parsed — not a refusal, but an unconfirmed state named out loud",
-  /reviewer reviewer:orders-api started/.test(unverified) && /lift of session .* is not confirmed/.test(unverified),
-  unverified,
-);
-
-// Neither the list nor the output names the session. The chosen prelaunch id still binds it.
-claudeStub("if (args[0] === 'agents') process.exit(1);\nprocess.stdout.write('backgrounded');");
-const unboundTask = store.createTask(home, { id: 't20260926-110000', title: 'a review without a session id' });
-const unboundLift = liftoffRun(
-  { target: REPO, task: unboundTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
-  { STUB_HIDE_SESSION: '1' },
-);
-const unboundPart = store.participantOf(store.readTask(home, unboundTask.id), 'reviewer:orders-api')?.metadata;
-const unboundSend = expectThrow(() =>
-  store.senderFor(home, unboundTask.id, {
-    session: 'the-live-session',
-    hint: 'reviewer:orders-api',
-    declaredTask: unboundTask.id,
-  }),
-);
-check(
-  ': a Claude lift uses its preselected id when neither agents nor bg output names the session',
-  unboundLift.status === 0 &&
-    /reviewer reviewer:orders-api started/.test(unboundLift.text) &&
-    !!unboundPart &&
-    /^[0-9a-f-]{36}$/.test(unboundPart.sessionId) &&
-    unboundPart.session === unboundPart.sessionId &&
-    unboundPart.pending !== true &&
-    unboundSend.threw &&
-    /held by session/.test(unboundSend.msg),
-  `status=${unboundLift.status} · ${JSON.stringify(unboundPart)} · ${unboundSend.msg} · ${unboundLift.text}`,
-);
-
-// The order of id sources is the same as the worker's (`spawnedSessionId`): a record
-// from `claude agents` is the harness's direct answer, parsing `claude --bg`'s output
-// remains the fallback.
-claudeSays('[]');
-const idTask = store.createTask(home, { id: 't20260829-104500', title: 'a review and a session id' });
-await capture(() => review(WS, { tool: TOOL, target: REPO, task: idTask.id }));
-const idPart = store.participantOf(store.readTask(home, idTask.id), 'reviewer:orders-api')?.metadata;
-check(
-  `: the reviewer's session id is taken from claude agents, not from parsing the output`,
-  idPart?.session === 'sess-live',
-  JSON.stringify(idPart),
-);
-
-// `claude agents --json`'s output isn't parsed: the state is unknown, not "dead" —
-// conservatively we send to the former address, but say liveness isn't confirmed.
-claudeFails();
-const unknown = planReview(WS, { target: REPO, task: task.id });
-check(
-  `session state unknown — former address, no second reviewer raised`,
-  unknown.sessionState === 'unknown' && unknown.reuse === true,
-  unknown.sessionState,
-);
-const dryUnknownEffort = await capture(() =>
-  review(WS, { target: REPO, task: task.id, dryRun: true, effort: 'high', model: 'sonnet' }),
-);
-check(
-  "dry-run unknown: effort and model are neutral, they don't claim the session is alive",
-  /effort: high \(not applied — the diff will go to the former address\)/.test(dryUnknownEffort) &&
-    /model: sonnet \(not applied — the diff will go to the former address\)/.test(dryUnknownEffort) &&
-    !/the session is already alive/.test(dryUnknownEffort) &&
-    /session liveness is not confirmed/.test(dryUnknownEffort),
-  dryUnknownEffort,
-);
-const unknownOut = await capture(() => review(WS, { target: REPO, task: task.id }));
-check(
-  'unknown state: the diff went to the former address with an honest warning',
-  /cannot be confirmed/.test(unknownOut) && store.countInbox(home, task.id, 'reviewer:orders-api') === 1,
-  unknownOut,
-);
-check(
-  're-review: the hint also names the task id',
-  unknownOut.includes(`task ${task.id}`) && !/promptobus wait/.test(unknownOut),
-  unknownOut,
-);
-
-// --- unread counter -----------------------------------------
-//
-// `promptobus review` is a move by the orchestrator, and the command's output remains
-// the last place to say something about what has piled up in its own mailbox. Zero
-// isn't named: a line that always prints stops being readable alongside a non-empty one.
-const quietReview = await capture(() => review(WS, { target: REPO, task: task.id }));
-check(
-  ": the orchestrator's empty mailbox is not named in `promptobus review`'s output",
-  !/your mailbox|unread \d+ at the orchestrator/.test(quietReview),
-  quietReview,
-);
-store.sendMessage(home, task.id, {
-  from: 'reviewer:orders-api',
-  to: 'orchestrator',
-  type: 'result',
-  body: `the reviewer's report sits unread`,
-});
-// This CLI process names no session (the suite drops the identity variables), so the
-// counter takes the owner-gate's no-identity route rather than the owner's "fetch it".
-const loudReview = await capture(() => review(WS, { target: REPO, task: task.id }));
-check(
-  `: unread mail in the orchestrator's mailbox is named in \`promptobus review\`'s output along with the route`,
-  /unread 1 at the orchestrator: task .* carries no session identity/.test(loudReview) &&
-    /hands a copy; the originals stay in the mailbox/.test(loudReview) &&
-    /from any session that names itself/.test(loudReview),
-  loudReview,
-);
-check(
-  ': the counter is a notification, not a reader — the message stays in the inbox',
-  store.countInbox(home, task.id, 'orchestrator') === 1,
-  String(store.countInbox(home, task.id, 'orchestrator')),
-);
-store.readInbox(home, task.id, 'orchestrator');
-
-claudeSays('backgrounded · cafe12 · a2a-reviewer');
 const effortTask = store.createTask(home, { id: 't20260825-140000', title: 'review effort' });
-await capture(() => review(WS, { tool: TOOL, target: REPO, task: effortTask.id, effort: 'high' }));
-const effortPart = store.participantOf(store.readTask(home, effortTask.id), 'reviewer:orders-api')?.metadata;
-check(
-  `spawn reviewer: effort is written to the participant, same as for the worker`,
-  effortPart?.effort === 'high',
-  JSON.stringify(effortPart),
-);
-
-// A task that this same call opens (`--task` not given) does not get a counter: its
-// mailbox is empty by construction, and whatever has piled up sits in the task it came
-// from — and which one that is isn't known here. There's no guessing by "the single
-// active task".
-store.sendMessage(home, task.id, {
-  from: 'reviewer:orders-api',
-  to: 'orchestrator',
-  type: 'result',
-  body: 'sits in a foreign task',
-});
 const FRESH = path.join(WS, 'repos', 'demo_team', 'fresh-api');
-copyCleanRepo(FRESH);
-writeFileSync(path.join(FRESH, 'a.txt'), 'v2\n');
-const { plan: freshPlan, output: freshTaskOut } = await captureLaunch(() =>
-  review(WS, { tool: TOOL, target: FRESH, title: 'orchestrator work in fresh-api' }),
-);
-check(
-  ": a review opening its own task does not name someone else's counter",
-  !/unread/.test(freshTaskOut),
-  freshTaskOut,
-);
-store.closeTask(home, freshPlan.taskId);
-store.readInbox(home, task.id, 'orchestrator');
-
 const plainTask = store.createTask(home, { id: 't20260825-150000', title: 'a review without effort' });
-await capture(() => review(WS, { tool: TOOL, target: REPO, task: plainTask.id }));
-const plainPart = store.participantOf(store.readTask(home, plainTask.id), 'reviewer:orders-api')?.metadata;
-check(
-  'spawn without --effort: there is no effort field on the participant',
-  plainPart && !('effort' in plainPart),
-  JSON.stringify(plainPart),
-);
-// A review joins the worker's task: the task slug is taken from its journal and goes
-// at the start of the reviewer's name, with the machine stamp left in the tail.
-const slugged = store.createTask(home, {
-  id: 'bl-076-imena-t20260825-160000',
-  title: ' readable names',
-  slug: 'bl-076-imena',
-  stamp: 't20260825-160000',
+
+await test('A silent lift rolls back its binding and keeps the pending marker', () => {
+  claudeSays('[]');
+
+  const silentTask = store.createTask(home, { id: 't20260829-100000', title: 'a review with a silent daemon failure' });
+  const silent = liftoffRun(
+    { target: REPO, task: silentTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
+    { STUB_SILENT_FAIL: '1' },
+  );
+  assert.equal(silent.status, 1, silent.text);
+  assert.match(silent.text, /there is no live session .* in claude agents — reviewer was NOT started/);
+  assert.doesNotMatch(silent.text, /reviewer reviewer:orders-api started/);
+  assert.match(silent.text, /Start the reviewer again: promptobus review/);
+  assert.equal(silent.text.includes(`--task ${silentTask.id} --harness claude`), true);
+
+  const silentReviewer = store.participantOf(store.readTask(home, silentTask.id), 'reviewer:orders-api');
+  const silentPart = silentReviewer?.metadata;
+  assert.ok(silentPart);
+  assert.ok(silentReviewer);
+  assert.equal(boundSessionOf(silentReviewer), null);
+  assert.ok(!Object.hasOwn(silentPart, 'sessionId'));
+  assert.equal(silentPart?.pending, true);
+  claudeStub('process.exit(1);');
+
+  const afterSilent = planReview(WS, { target: REPO, task: silentTask.id });
+  assert.equal(afterSilent.unlaunched, true);
+  assert.equal(afterSilent.reuse, false);
+  assert.equal(afterSilent.sessionState, 'unknown');
+  claudeSays('[]');
 });
-const namedPlan = planReview(WS, { target: REPO, task: slugged.id });
-check(
-  `reviewer's session name: task title in words, stamp in parentheses`,
-  namedPlan.name === 'Review: readable names (0825-1600)',
-  namedPlan.name,
-);
-store.closeTask(home, slugged.id);
 
-// A review without --task opens its own task even when a foreign active one is hanging
-// nearby: a review sneaking into that one would put two unrelated subjects into one
-// journal, and that task's warden would wake its orchestrator over someone else's
-// messages.
-const foreign = store.createTask(home, {
-  id: 'chuzhaya-t20260825-170000',
-  title: 'Brief: a foreign task',
-  slug: 'chuzhaya',
-  stamp: 't20260825-170000',
+await test('A stale matching name cannot confirm a new launch', () => {
+  const ghostTask = store.createTask(home, { id: 't20260829-101500', title: 'a review on a ghost record' });
+  const ghost = liftoffRun(
+    { target: REPO, task: ghostTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
+    { STUB_GHOST: '1' },
+  );
+  assert.equal(ghost.status, 1, ghost.text);
+  assert.match(ghost.text, /A record of a past session sits under this name \(ghost1\)/);
 });
-const { plan: own, output: secondOut } = await captureLaunch(() =>
-  review(WS, { target: FRESH, title: 'orchestrator work in fresh-api', dryRun: true }),
-);
-check(
-  'without --task: a review opens its own task instead of sneaking into a foreign active one',
-  own.taskId !== foreign.id && own.createNew?.title === 'orchestrator work in fresh-api',
-  `${own.taskId} vs ${foreign.id}`,
-);
-const joined = planReview(WS, { target: REPO, task: foreign.id });
-check(
-  '--task: joining an existing task happens only with an explicit flag',
-  joined.taskId === foreign.id && joined.createNew === null,
-  joined.taskId,
-);
-// There are now several active tasks, and the "single active task" resolve stops
-// working: the command warns about this right away, not with a refusal on the next call.
-check(
-  'the plan knows about neighboring active tasks',
-  own.otherActive.includes(foreign.id) && joined.otherActive.length === 0,
-  own.otherActive.join(','),
-);
-check(
-  'a warning about a second active task with a ready-made close command',
-  /another task is also active|other tasks are also active/.test(secondOut) &&
-    secondOut.includes(foreign.id) &&
-    /--task/.test(secondOut) &&
-    /promptobus done --task/.test(secondOut),
-  secondOut,
-);
-store.closeTask(home, foreign.id);
 
-store.closeTask(home, effortTask.id);
-store.closeTask(home, plainTask.id);
+await test('Unparseable agent output leaves the session unconfirmed', async (t) => {
+  const unverifiedTask = store.createTask(home, { id: 't20260829-103000', title: 'a review without parsing the list' });
+  claudeStub("if (args[0] === 'agents') process.exit(1);\nprocess.stdout.write('backgrounded · abc123');");
+  process.env.STUB_HIDE_SESSION = '1';
+  t.after(() => {
+    delete process.env.STUB_HIDE_SESSION;
+  });
 
-// --- clone worktree: a legitimate target --------------------------------------------
+  const unverified = await capture(() =>
+    review(WS, {
+      tool: TOOL,
+      target: REPO,
+      task: unverifiedTask.id,
+      awaitOptions: { tries: 2, delayMs: 1 },
+    }),
+  );
 
-const WT = path.join(REPO, '.claude', 'worktrees', 'a2a-worker');
-g(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a', WT);
-const wt = planReview(WS, { target: WT, task: task.id });
-// nsPath includes planted `repos/` — standalone `cloneOf` walks from WS, see fixture note above.
-check(
-  "a clone's worktree is a legitimate target, the repository is taken from the path",
-  wt.nsPath === 'repos/demo_team/orders-api' && wt.repoDir === realpathSync(WT),
-  `${wt.nsPath} · ${wt.repoDir}`,
-);
+  assert.match(unverified, /reviewer reviewer:orders-api started/);
+  assert.match(unverified, /lift of session .* is not confirmed/);
+});
 
-// --- a clone in a subgroup and its worktree ---------------------------------
-//
-// The namespace can be deeper than two segments, and a worktree has its own git
-// toplevel — it points inside the clone, not at its root. The second path segment used
-// to be taken as the repository, and a review of a live orchestration got an address by
-// the intermediate subgroup: `reviewer:tools` instead of `reviewer:demo-skills`.
-const SUB = path.join(WS, 'repos', 'demo-group', 'tools', 'demo-skills');
-copyCleanRepo(SUB);
-writeFileSync(path.join(SUB, 'a.txt'), 'v2\n');
-const sub = planReview(WS, { target: SUB, task: task.id });
-check(
-  'a clone in a subgroup: the repository is the clone itself, not the intermediate subgroup',
-  sub.nsPath === 'repos/demo-group/tools/demo-skills' && sub.address === 'reviewer:demo-skills',
-  `${sub.nsPath} · ${sub.address}`,
-);
+await test('The reserved session id survives missing output and registry entries', () => {
+  claudeStub("if (args[0] === 'agents') process.exit(1);\nprocess.stdout.write('backgrounded');");
 
-const SUBWT = path.join(SUB, '.claude', 'worktrees', 'a2a-demo-skills-0826-0215');
-g(SUB, 'worktree', 'add', '-q', '-b', 'worktree-a2a-demo', SUBWT);
-writeFileSync(path.join(SUBWT, 'a.txt'), 'v3\n');
-const subWt = planReview(WS, { target: SUBWT, task: task.id });
-check(
-  'worktree of a clone in a subgroup: address by repository, diff by worktree',
-  subWt.nsPath === 'repos/demo-group/tools/demo-skills' &&
-    subWt.address === 'reviewer:demo-skills' &&
-    subWt.repoDir === realpathSync(SUBWT),
-  `${subWt.nsPath} · ${subWt.address} · ${subWt.repoDir}`,
-);
+  const unboundTask = store.createTask(home, { id: 't20260926-110000', title: 'a review without a session id' });
+  const unboundLift = liftoffRun(
+    { target: REPO, task: unboundTask.id, awaitOptions: { tries: 2, delayMs: 1 } },
+    { STUB_HIDE_SESSION: '1' },
+  );
+  const unboundPart = store.participantOf(store.readTask(home, unboundTask.id), 'reviewer:orders-api')?.metadata;
+  const unboundSend = expectThrow(() =>
+    store.senderFor(home, unboundTask.id, {
+      session: 'the-live-session',
+      hint: 'reviewer:orders-api',
+      declaredTask: unboundTask.id,
+    }),
+  );
+  assert.equal(unboundLift.status, 0, unboundLift.text);
+  assert.match(unboundLift.text, /reviewer reviewer:orders-api started/);
+  assert.ok(unboundPart);
+  assert.match(unboundPart.sessionId, /^[0-9a-f-]{36}$/);
+  assert.equal(unboundPart.session, unboundPart.sessionId);
+  assert.notEqual(unboundPart.pending, true);
+  assert.ok(unboundSend.threw);
+  assert.match(unboundSend.msg, /held by session/);
+});
 
-// --- subject of the review: a worker's worktree --------------------------
-//
-// A live scenario from 2026-08-26. The orchestrator committed work locally without
-// pushing, and the worker branched off the local default branch: `origin/main` doesn't
-// contain that work, and it went entirely into the reviewer's diff — twelve files and
-// 205 lines instead of three and 26. The fixture puts `origin/main` deliberately behind
-// the local `main` — exactly that picture. A second worker of the same repository is
-// right here too: before , the reviewer's slug was taken from the clone's root, and the
-// second one's review went to the first one's live reviewer as a re-review.
-const gOut = (cwd, ...args) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).stdout.trim();
+await test('Registry session identity wins over launch output', async () => {
+  claudeSays('[]');
+
+  const idTask = store.createTask(home, { id: 't20260829-104500', title: 'a review and a session id' });
+  await capture(() => review(WS, { tool: TOOL, target: REPO, task: idTask.id }));
+  const idPart = store.participantOf(store.readTask(home, idTask.id), 'reviewer:orders-api')?.metadata;
+  assert.equal(idPart?.session, 'sess-live');
+});
+
+await test('Unknown liveness retains a reviewer without relaunching', async () => {
+  claudeFails();
+
+  const unknown = planReview(WS, { target: REPO, task: task.id });
+  assert.equal(unknown.sessionState, 'unknown');
+  assert.equal(unknown.reuse, true);
+
+  const dryUnknownEffort = await capture(() =>
+    review(WS, { target: REPO, task: task.id, dryRun: true, effort: 'high', model: 'sonnet' }),
+  );
+  assert.match(dryUnknownEffort, /effort: high \(not applied — the diff will go to the former address\)/);
+  assert.match(dryUnknownEffort, /model: sonnet \(not applied — the diff will go to the former address\)/);
+  assert.doesNotMatch(dryUnknownEffort, /the session is already alive/);
+  assert.match(dryUnknownEffort, /session liveness is not confirmed/);
+
+  const unknownOut = await capture(() => review(WS, { target: REPO, task: task.id }));
+  assert.match(unknownOut, /cannot be confirmed/);
+  assert.equal(store.countInbox(home, task.id, 'reviewer:orders-api'), 1);
+  assert.equal(unknownOut.includes(`task ${task.id}`), true);
+  assert.doesNotMatch(unknownOut, /promptobus wait/);
+});
+
+await test('Existing tasks report unread messages until they are read', async () => {
+  const quietReview = await capture(() => review(WS, { target: REPO, task: task.id }));
+  assert.doesNotMatch(quietReview, /your mailbox|unread \d+ at the orchestrator/);
+  store.sendMessage(home, task.id, {
+    from: 'reviewer:orders-api',
+    to: 'orchestrator',
+    type: 'result',
+    body: `the reviewer's report sits unread`,
+  });
+
+  const loudReview = await capture(() => review(WS, { target: REPO, task: task.id }));
+  assert.match(loudReview, /unread 1 at the orchestrator: task .* carries no session identity/);
+  assert.match(loudReview, /hands a copy; the originals stay in the mailbox/);
+  assert.match(loudReview, /from any session that names itself/);
+  assert.equal(store.countInbox(home, task.id, 'orchestrator'), 1);
+  store.readInbox(home, task.id, 'orchestrator');
+});
+
+await test('Effort is recorded only when requested', async () => {
+  claudeSays('backgrounded · cafe12 · a2a-reviewer');
+  await capture(() => review(WS, { tool: TOOL, target: REPO, task: effortTask.id, effort: 'high' }));
+  const effortPart = store.participantOf(store.readTask(home, effortTask.id), 'reviewer:orders-api')?.metadata;
+  assert.equal(effortPart?.effort, 'high');
+});
+
+await test('Opening a task starts without an unread counter', async () => {
+  store.sendMessage(home, task.id, {
+    from: 'reviewer:orders-api',
+    to: 'orchestrator',
+    type: 'result',
+    body: 'sits in a foreign task',
+  });
+  copyCleanRepo(FRESH);
+  writeFileSync(path.join(FRESH, 'a.txt'), 'v2\n');
+  const { plan: freshPlan, output: freshTaskOut } = await captureLaunch(() =>
+    review(WS, { tool: TOOL, target: FRESH, title: 'orchestrator work in fresh-api' }),
+  );
+  assert.doesNotMatch(freshTaskOut, /unread/);
+  store.closeTask(home, freshPlan.taskId);
+  store.readInbox(home, task.id, 'orchestrator');
+});
+
+await test('A plain launch keeps the default effort unset', async () => {
+  await capture(() => review(WS, { tool: TOOL, target: REPO, task: plainTask.id }));
+  const plainPart = store.participantOf(store.readTask(home, plainTask.id), 'reviewer:orders-api')?.metadata;
+  assert.ok(plainPart, 'spawn without --effort: there is no effort field on the participant');
+  assert.ok(!('effort' in plainPart));
+});
+
+await test('Explicit review takes the task slug from the journal', () => {
+  const slugged = store.createTask(home, {
+    id: 'bl-076-imena-t20260825-160000',
+    title: ' readable names',
+    slug: 'bl-076-imena',
+    stamp: 't20260825-160000',
+  });
+
+  const namedPlan = planReview(WS, { target: REPO, task: slugged.id });
+  assert.equal(namedPlan.name, 'Review: readable names (0825-1600)');
+  store.closeTask(home, slugged.id);
+});
+
+await test('Unrelated active tasks cannot capture a new review', async () => {
+  const foreign = store.createTask(home, {
+    id: 'chuzhaya-t20260825-170000',
+    title: 'Brief: a foreign task',
+    slug: 'chuzhaya',
+    stamp: 't20260825-170000',
+  });
+  const { plan: own, output: secondOut } = await captureLaunch(() =>
+    review(WS, { target: FRESH, title: 'orchestrator work in fresh-api', dryRun: true }),
+  );
+  assert.notEqual(own.taskId, foreign.id);
+  assert.equal(own.createNew?.title, 'orchestrator work in fresh-api');
+
+  const joined = planReview(WS, { target: REPO, task: foreign.id });
+  assert.equal(joined.taskId, foreign.id);
+  assert.equal(joined.createNew, null);
+  assert.equal(own.otherActive.includes(foreign.id), true);
+  assert.equal(joined.otherActive.length, 0);
+  assert.match(secondOut, /another task is also active|other tasks are also active/);
+  assert.equal(secondOut.includes(foreign.id), true);
+  assert.match(secondOut, /--task/);
+  assert.match(secondOut, /promptobus done --task/);
+  store.closeTask(home, foreign.id);
+  store.closeTask(home, effortTask.id);
+  store.closeTask(home, plainTask.id);
+});
+
+await test('A linked worktree is a valid review target', () => {
+  const WT = path.join(REPO, '.claude', 'worktrees', 'a2a-worker');
+  git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a', WT);
+
+  const wt = planReview(WS, { target: WT, task: task.id });
+  assert.equal(wt.nsPath, 'repos/demo_team/orders-api');
+  assert.equal(wt.repoDir, realpathSync(WT));
+});
+
+await test('Nested namespaces resolve clones and linked worktrees', () => {
+  const SUB = path.join(WS, 'repos', 'demo-group', 'tools', 'demo-skills');
+  copyCleanRepo(SUB);
+  writeFileSync(path.join(SUB, 'a.txt'), 'v2\n');
+
+  const sub = planReview(WS, { target: SUB, task: task.id });
+  assert.equal(sub.nsPath, 'repos/demo-group/tools/demo-skills');
+  assert.equal(sub.address, 'reviewer:demo-skills');
+
+  const SUBWT = path.join(SUB, '.claude', 'worktrees', 'a2a-demo-skills-0826-0215');
+  git(SUB, 'worktree', 'add', '-q', '-b', 'worktree-a2a-demo', SUBWT);
+  writeFileSync(path.join(SUBWT, 'a.txt'), 'v3\n');
+
+  const subWt = planReview(WS, { target: SUBWT, task: task.id });
+  assert.equal(subWt.nsPath, 'repos/demo-group/tools/demo-skills');
+  assert.equal(subWt.address, 'reviewer:demo-skills');
+  assert.equal(subWt.repoDir, realpathSync(SUBWT));
+});
+
 const OWN = path.join(WS, 'repos', 'demo_team', 'base-api');
 mkdirSync(OWN, { recursive: true });
-g(OWN, 'init', '-b', 'main');
+git(OWN, 'init', '-b', 'main');
 writeFileSync(path.join(OWN, 'AGENTS.md'), 'Repository rules.\n');
 writeFileSync(path.join(OWN, 'obshee.txt'), 'shared code\n');
-g(OWN, 'add', '.');
-g(OWN, 'commit', '-m', 'init', '-q');
-const PUSHED = gOut(OWN, 'rev-parse', 'HEAD');
-g(OWN, 'update-ref', 'refs/remotes/origin/main', PUSHED);
-// `origin/HEAD` — for the same reason as orders-api above: default-branch detection
-// stops at the first ref. It doesn't touch the  picture — `origin/main` stays behind
-// the local `main` exactly as it was.
-g(OWN, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+git(OWN, 'add', '.');
+git(OWN, 'commit', '-m', 'init', '-q');
+const PUSHED = git(OWN, 'rev-parse', 'HEAD');
+git(OWN, 'update-ref', 'refs/remotes/origin/main', PUSHED);
+git(OWN, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
 writeFileSync(path.join(OWN, 'orkestrator.txt'), 'unpushed orchestrator work\n');
-g(OWN, 'add', '.');
-g(OWN, 'commit', '-m', 'orchestrator work past origin', '-q');
-const FORK = gOut(OWN, 'rev-parse', 'HEAD');
-
+git(OWN, 'add', '.');
+git(OWN, 'commit', '-m', 'orchestrator work past origin', '-q');
+const FORK = git(OWN, 'rev-parse', 'HEAD');
 const W1 = path.join(OWN, '.claude', 'worktrees', 'a2a-pervyy');
-g(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-pervyy', W1, 'main');
+git(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-pervyy', W1, 'main');
 writeFileSync(path.join(W1, 'pervyy.txt'), `the first worker's work\n`);
 writeFileSync(path.join(W1, 'probe.txt'), 'part of a commit, temporarily taken off by a mutation probe\n');
-g(W1, 'add', '.');
-g(W1, 'commit', '-m', 'the first one’s work', '-q');
+git(W1, 'add', '.');
+git(W1, 'commit', '-m', 'the first one’s work', '-q');
 const W2 = path.join(OWN, '.claude', 'worktrees', 'a2a-vtoroy');
-g(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-vtoroy', W2, 'main');
+git(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-vtoroy', W2, 'main');
 writeFileSync(path.join(W2, 'vtoroy.txt'), `the second worker's work\n`);
-g(W2, 'add', '.');
-g(W2, 'commit', '-m', 'the second one’s work', '-q');
-// The third worker hasn't done anything yet: its diff is empty.
+git(W2, 'add', '.');
+git(W2, 'commit', '-m', 'the second one’s work', '-q');
 const W3 = path.join(OWN, '.claude', 'worktrees', 'a2a-tretiy');
-g(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-tretiy', W3, 'main');
-
+git(OWN, 'worktree', 'add', '-q', '-b', 'worktree-a2a-tretiy', W3, 'main');
 const owned = store.createTask(home, {
   id: 'bl-118-baza-t20260826-120000',
   title: ' diff base',
   slug: 'bl-118-baza',
   stamp: 't20260826-120000',
 });
-// `title` is the title of the worker's piece of work: its session name is assembled
-// from it, and its reviewer's session is named by it too. Without it — a record from
-// the previous CLI: it has no such field, and the title is taken from the task, as before.
-// The participant record assembles the mechanism's door: the address and the
-// mechanism's fields go into `metadata`, v1's own fields are the role, harness, mode,
-// session reference, and a capabilities snapshot.
 const worker = (address, worktree, wtName, title = null, extra = {}) =>
   store.participantRecord(address, {
+    harness: 'claude',
     repo: 'demo_team/base-api',
     repoAbs: OWN,
     worktree,
@@ -2575,1070 +1886,657 @@ store.upsertParticipant(
   worker('worker:vtoroy', W2, 'a2a-vtoroy', 'Reviewer of the review subject', { baseSha: FORK }),
 );
 
-// PB-157: the branch commit contains two files, but a mutation probe has reverted one
-// addition in the working tree. The review diff must keep comparing the base with the
-// working tree, so `probe.txt` is deliberately absent from the patch. The tree-state
-// record has to expose that omission from the SAME diff pass.
-rmSync(path.join(W1, 'probe.txt'));
-check(
-  'PB-157 fixture: a committed path is reverted in the working tree and absent from the review diff',
-  /^D probe\.txt$/.test(gOut(W1, 'status', '--short')) &&
-    !gOut(W1, 'diff', FORK).includes('probe.txt') &&
-    gOut(W1, 'diff', FORK, 'HEAD').includes('probe.txt'),
-  gOut(W1, 'status', '--short'),
-);
+let first;
+await test('Review the working tree with a committed file temporarily removed', async (t) => {
+  const probe = path.join(W1, 'probe.txt');
+  const original = readFileSync(probe);
+  t.after(() => writeFileSync(probe, original));
+  rmSync(probe);
 
-// The fixture must reproduce the bug, otherwise the checks below pass green for any
-// reason: from the old base, the worker's diff really does drag in someone else's work.
-check(
-  `fixture: the orchestrator's work lands in the first worker's diff from origin/main`,
-  gOut(W1, 'diff', gOut(W1, 'merge-base', 'origin/main', 'HEAD'), '--stat').includes('orkestrator.txt'),
-  gOut(W1, 'diff', gOut(W1, 'merge-base', 'origin/main', 'HEAD'), '--stat'),
-);
+  await t.test('A reverted committed path disappears from the working diff', () => {
+    assert.match(String(git(W1, 'status', '--short')), /^D probe\.txt$/);
+    assert.equal(git(W1, 'diff', FORK).includes('probe.txt'), false);
+    assert.equal(git(W1, 'diff', FORK, 'HEAD').includes('probe.txt'), true);
+    assert.equal(
+      git(W1, 'diff', git(W1, 'merge-base', 'origin/main', 'HEAD'), '--stat').includes('orkestrator.txt'),
+      true,
+    );
+  });
 
-const first = planReview(WS, { target: W1, task: owned.id });
-check(
-  `: the reviewer's address follows the worker whose worktree it is, not the clone name`,
-  first.address === 'reviewer:pervyy' && store.addressOf(first.owner) === 'worker:pervyy',
-  first.address,
-);
-check(
-  ': the diff base is the branch point from the journal, not origin/<default>',
-  first.baseRef === FORK,
-  `${first.baseRef} vs ${FORK}`,
-);
-check(
-  `: the orchestrator's work bypassing origin does not land in the worker's diff`,
-  first.diff.includes('pervyy.txt') && !first.diff.includes('orkestrator.txt'),
-  first.stat,
-);
-check(
-  'PB-157 stat: the summary came through with the patch from the snapshot pass',
-  first.stat.includes('pervyy.txt') && !first.stat.includes('orkestrator.txt'),
-  first.stat,
-);
-check(
-  'PB-157 prompt: a dirty snapshot names the committed path omitted by the working tree in both review messages',
-  first.snapshot.clean === false &&
-    JSON.stringify(first.snapshot.modifiedTracked) === JSON.stringify(['probe.txt']) &&
-    first.prompt.includes('modified tracked paths: probe.txt') &&
-    first.prompt.includes('content committed at HEAD can be absent from the snapshot') &&
-    first.prompt.includes('uncommitted content can be present') &&
-    first.prompt.includes('whether the tracked-tree state below is clean or dirty') &&
-    first.prompt.includes('do not run Git and do not file a finding') &&
-    first.prompt.includes('report the discrepancy as unresolved') &&
-    first.prompt.includes('git show <sha> -- <path>') &&
-    first.reReview.includes('modified tracked paths: probe.txt'),
-  JSON.stringify(first.snapshot),
-);
-check(
-  `: the base is named out loud — in the plan, in the reviewer's prompt, and in the re-review message`,
-  String(first.baseLine).includes(FORK) &&
-    String(first.baseLine).includes('worker:pervyy') &&
-    first.prompt.includes(String(first.baseLine)) &&
-    first.reReview.includes(String(first.baseLine)),
-  String(first.baseLine),
-);
+  first = planReview(WS, { target: W1, task: owned.id });
 
-// PB-35: the diff file is written once, at the call, and the worker goes on committing —
-// two reviewers of the 2026-09-06 run read an older state and reported findings the
-// author had already closed. Nothing locks the worker's tree, so the file is not made to
-// follow it: its age is named instead. Here — in the brief, and in the re-review message
-// by the same sentence, because both are built from `subject()` and a snapshot named in
-// one of them only would be exactly as wrong as naming it in neither.
-check(
-  'PB-35 prompt: the diff file is named a snapshot — its moment, the worktree HEAD, and the working copy as the current state',
-  first.prompt.includes(`The file is a SNAPSHOT taken at ${first.snapshot.at}`) &&
-    first.prompt.includes(`from worktree HEAD ${gOut(W1, 'rev-parse', 'HEAD')}`) &&
-    first.prompt.includes(`The current state is the working copy ${W1} itself`) &&
-    first.reReview.includes(`The file is a SNAPSHOT taken at ${first.snapshot.at}`),
-  first.snapshot.line,
-);
+  await t.test('Dirty tracked changes reach both the diff and the snapshot', async () => {
+    assert.equal(first.address, 'reviewer:pervyy');
+    assert.equal(store.addressOf(first.owner), 'worker:pervyy');
+    assert.equal(first.baseRef, FORK);
+    assert.match(first.diff, /pervyy\.txt/);
+    assert.doesNotMatch(first.diff, /orkestrator\.txt/);
+    assert.match(first.stat, /pervyy\.txt/);
+    assert.doesNotMatch(first.stat, /orkestrator\.txt/);
+    assert.equal(first.snapshot.clean, false);
+    assert.deepEqual(first.snapshot.modifiedTracked, ['probe.txt']);
+    assert.match(first.prompt, /modified tracked paths: probe\.txt/);
+    assert.match(first.prompt, /content committed at HEAD can be absent from the snapshot/);
+    assert.match(first.prompt, /uncommitted content can be present/);
+    assert.match(first.prompt, /whether the tracked-tree state below is clean or dirty/);
+    assert.match(first.prompt, /do not run Git and do not file a finding/);
+    assert.match(first.prompt, /report the discrepancy as unresolved/);
+    assert.match(first.prompt, /git show <sha> -- <path>/);
+    assert.match(first.reReview, /modified tracked paths: probe\.txt/);
+    assert.equal(String(first.baseLine).includes(FORK), true);
+    assert.equal(String(first.baseLine).includes('worker:pervyy'), true);
+    assert.equal(first.prompt.includes(String(first.baseLine)), true);
+    assert.equal(first.reReview.includes(String(first.baseLine)), true);
+    assert.equal(first.prompt.includes(`The file is a SNAPSHOT taken at ${first.snapshot.at}`), true);
+    assert.equal(first.prompt.includes(`from worktree HEAD ${git(W1, 'rev-parse', 'HEAD')}`), true);
+    assert.equal(first.prompt.includes(`The current state is the working copy ${W1} itself`), true);
+    assert.equal(first.reReview.includes(`The file is a SNAPSHOT taken at ${first.snapshot.at}`), true);
 
-const dirtySnapshotOut = await capture(() => review(WS, { target: W1, task: owned.id, dryRun: true }));
-check(
-  'PB-157 output: a dirty snapshot warns the person beside the diff base and names the tracked path',
-  /diff base:[^\n]*diff snapshot:[^\n]*tracked tree dirty/.test(dirtySnapshotOut) &&
-    dirtySnapshotOut.includes('probe.txt') &&
-    dirtySnapshotOut.includes('snapshot can omit committed content or include uncommitted content'),
-  dirtySnapshotOut,
-);
-writeFileSync(path.join(W1, 'probe.txt'), 'part of a commit, temporarily taken off by a mutation probe\n');
-
-const rulesHost = hostOf(WS, { config: { rules: ['AGENTS.md'] } });
-const rulesOptions = { target: W2, task: owned.id, harness: 'claude' };
-const second = planReview(rulesHost, rulesOptions);
-await checkRole(check, 'reviewer:vtoroy', rulesOptions.harness, second, true);
-check(
-  'PB-157 prompt: a clean snapshot says so explicitly and carries no modified tracked paths',
-  second.snapshot.clean === true &&
-    second.snapshot.modifiedTracked.length === 0 &&
-    second.prompt.includes('At snapshot time the tracked tree was clean.') &&
-    second.prompt.includes('whether the tracked-tree state below is clean or dirty') &&
-    second.prompt.includes('git show <sha> -- <path>') &&
-    second.reReview.includes('At snapshot time the tracked tree was clean.'),
-  JSON.stringify(second.snapshot),
-);
-
-const secondFile = path.join(W2, 'vtoroy.txt');
-const secondContents = readFileSync(secondFile, 'utf8');
-const touchedAt = new Date(Date.now() + 2000);
-utimesSync(secondFile, touchedAt, touchedAt);
-const touchedSnapshot = planReview(WS, { target: W2, task: owned.id });
-check(
-  'PB-157.1 snapshot: touching a tracked file without changing content stays clean',
-  touchedSnapshot.snapshot.clean === true && touchedSnapshot.snapshot.modifiedTracked.length === 0,
-  JSON.stringify(touchedSnapshot.snapshot),
-);
-writeFileSync(secondFile, secondContents);
-const identicalSnapshot = planReview(WS, { target: W2, task: owned.id });
-check(
-  'PB-157.1 snapshot: rewriting identical content stays clean',
-  identicalSnapshot.snapshot.clean === true && identicalSnapshot.snapshot.modifiedTracked.length === 0,
-  JSON.stringify(identicalSnapshot.snapshot),
-);
-writeFileSync(secondFile, 'changed contents\n');
-const changedSnapshot = planReview(WS, { target: W2, task: owned.id });
-check(
-  'PB-157.1 snapshot: rewriting different content lists the tracked path',
-  changedSnapshot.snapshot.clean === false &&
-    JSON.stringify(changedSnapshot.snapshot.modifiedTracked) === JSON.stringify(['vtoroy.txt']),
-  JSON.stringify(changedSnapshot.snapshot),
-);
-writeFileSync(secondFile, secondContents);
-g(W2, 'update-index', '-q', '--refresh');
-check(
-  ": a second worker of the same repository gets its own reviewer, not the first one's reviewer",
-  second.address === 'reviewer:vtoroy' && second.address !== first.address,
-  second.address,
-);
-check(
-  ": the second one's reviewer sees its own diff",
-  second.diff.includes('vtoroy.txt') && !second.diff.includes('pervyy.txt'),
-  second.stat,
-);
-// The reviewer's name names the same piece as its worker's name: there are now several
-// reviewers per task, and it must be visible from a line in `claude agents` whose work
-// each one is looking at.
-check(
-  `: the reviewer's name names its worker's piece, not the task as a whole`,
-  first.name === `Review: The worker's branch point (0826-1200)` &&
-    second.name === 'Review: Reviewer of the review subject (0826-1200)' &&
-    !first.name.includes(owned.title),
-  `${first.name} · ${second.name}`,
-);
-check(
-  `: the second one's diff does not overwrite the first one's diff — names follow the workers' slugs`,
-  first.diffPath.endsWith('review-pervyy.diff') && second.diffPath.endsWith('review-vtoroy.diff'),
-  `${first.diffPath} · ${second.diffPath}`,
-);
-
-// `--base` remains a manual override and outweighs a recorded one.
-const forced = planReview(WS, { target: W1, task: owned.id, base: PUSHED });
-check(
-  '--base outweighs the recorded branch point, and the output says the base was given by a flag',
-  forced.baseRef === PUSHED && /--base/.test(String(forced.baseLine)),
-  String(forced.baseLine),
-);
-
-// A real run, not just `--dry-run`: the base and the address must be named there too —
-// silence there was the other half of the  bug.
-claudeSays('backgrounded · cafe34 · reviewer');
-const liveOut = await capture(() => review(rulesHost, { ...rulesOptions, tool: TOOL }));
-check(
-  `: a real run names the base, the worker, and the reviewer's address`,
-  liveOut.includes(FORK) &&
-    /by the worker worker:vtoroy/.test(liveOut) &&
-    liveOut.includes('reviewer:vtoroy') &&
-    /diff base/.test(liveOut),
-  liveOut,
-);
-// PB-35: and the age of the file it just wrote, on the same line as the base — the pair
-// a person reads without opening the diff.
-const SNAPSHOT_LINE = /diff base:[^\n]*diff snapshot: \d{4}-\d{2}-\d{2}T[^\n]*, worktree HEAD [0-9a-f]{7,}/;
-check(
-  'PB-35 output: the snapshot moment and the worktree HEAD stand beside the diff base',
-  SNAPSHOT_LINE.test(liveOut) && liveOut.includes(gOut(W2, 'rev-parse', 'HEAD')),
-  liveOut,
-);
-// The same shape on `--dry-run` (review note): the reference promises the pair beside the
-// base without qualifying which mode, and a dry run whose plan the person reads to decide
-// whether to lift is exactly where the age of the diff is a fact worth having.
-const drySnapOut = await capture(() => review(rulesHost, { ...rulesOptions, dryRun: true }));
-check(
-  'PB-35 output: --dry-run prints the same pair beside the base',
-  SNAPSHOT_LINE.test(drySnapOut) && drySnapOut.includes(gOut(W2, 'rev-parse', 'HEAD')),
-  drySnapOut,
-);
-const expectedReviewerRules = [path.join(W2, 'AGENTS.md'), path.join(WS, 'AGENTS.md')];
-const reviewerDiff = rulesDifference('reviewer', expectedReviewerRules, second, drySnapOut, liveOut);
-check(': dry-run and real review print the same reviewer rules block', reviewerDiff === null, reviewerDiff);
-
-// A re-review of the same subject must stay the same: the same directory and the same
-// --task go to the same reviewer, not raise a second one.
-const revPart = store.participantOf(store.readTask(home, owned.id), 'reviewer:vtoroy')?.metadata;
-check(
-  `: the reviewer is recorded in the task journal under the worker's address, not the clone's name`,
-  !!revPart,
-  (store.readTask(home, owned.id).participants ?? []).map((p) => store.addressOf(p)).join(', '),
-);
-claudeSays(JSON.stringify([{ name: revPart?.name ?? 'no session', pid: 4242 }]));
-const reReviewed = planReview(WS, { target: W2, task: owned.id });
-check(
-  're-review of the same subject — the same address and the same live session',
-  reReviewed.address === 'reviewer:vtoroy' && reReviewed.reuse === true && reReviewed.sessionState === 'alive',
-  `${reReviewed.address} · ${reReviewed.sessionState}`,
-);
-
-// The snapshot facts on the reviewer's record are what `promptobus status` and
-// `promptobus_task` read to answer how far behind the file is and whether it matched
-// HEAD. Shape first: an ISO moment, the worktree HEAD and a clean tracked-tree state.
-const liftHead = gOut(W2, 'rev-parse', 'HEAD');
-check(
-  'PB-157 record: the lift writes the snapshot moment, head and clean tracked-tree state',
-  /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(revPart?.diffAt)) &&
-    revPart?.diffHead === liftHead &&
-    revPart?.diffClean === true &&
-    JSON.stringify(revPart?.diffModifiedTracked) === '[]',
-  JSON.stringify({
-    diffAt: revPart?.diffAt,
-    diffHead: revPart?.diffHead,
-    diffClean: revPart?.diffClean,
-    diffModifiedTracked: revPart?.diffModifiedTracked,
-    head: liftHead,
-  }),
-);
-
-// And it MOVES on a re-review. The re-review branch does not rewrite the record — a live
-// reviewer only gets a message — so without its own patch the record would keep naming
-// the first snapshot for the whole review, which is the lag this answers. The worktree
-// gains a commit first: with the same HEAD on both sides the check would pass on a
-// record nobody touched.
-writeFileSync(path.join(W2, 'vtoroy-2.txt'), 'a second batch of work\n');
-g(W2, 'add', '.');
-g(W2, 'commit', '-m', 'a second batch', '-q');
-const afterHead = gOut(W2, 'rev-parse', 'HEAD');
-writeFileSync(path.join(W2, 'vtoroy.txt'), 'an uncommitted edit after the commit\n');
-claudeSays(JSON.stringify([{ name: revPart?.name ?? 'no session', pid: 4242 }]));
-await capture(() => review(WS, { tool: TOOL, target: W2, task: owned.id }));
-const reStamped = store.participantOf(store.readTask(home, owned.id), 'reviewer:vtoroy')?.metadata;
-check(
-  'PB-157 record: a re-review moves the snapshot and replaces its tracked-tree state',
-  reStamped?.diffHead === afterHead &&
-    afterHead !== liftHead &&
-    existsSync(reStamped.diffPath) &&
-    reStamped.diffPath !== revPart.diffPath &&
-    reStamped?.diffAt !== revPart?.diffAt &&
-    reStamped?.diffClean === false &&
-    JSON.stringify(reStamped?.diffModifiedTracked) === JSON.stringify(['vtoroy.txt']) &&
-    // The re-review patches the snapshot fields and nothing else: the session the record was lifted
-    // with must survive it.
-    reStamped?.name === revPart?.name &&
-    reStamped?.session === revPart?.session,
-  JSON.stringify({
-    diffAt: reStamped?.diffAt,
-    diffHead: reStamped?.diffHead,
-    diffClean: reStamped?.diffClean,
-    diffModifiedTracked: reStamped?.diffModifiedTracked,
-    was: revPart?.diffHead,
-  }),
-);
-const snapshotStatus = await capture(() => status(WS, { task: owned.id, sessions: {} }));
-check(
-  'PB-157 status: the reviewer line exposes the dirty snapshot and its tracked path',
-  /reviewer:vtoroy[^\n]*tracked tree dirty \(modified tracked paths: vtoroy\.txt\)/.test(snapshotStatus),
-  snapshotStatus,
-);
-
-// The main clone belongs to nobody in the worktree journal — a review of the
-// orchestrator's own work stays on the prior behavior for both tasks.
-const cloneWide = planReview(WS, { target: OWN, task: owned.id });
-check(
-  'main clone: address by clone name, base by the default branch — prior behavior',
-  cloneWide.owner === null && cloneWide.address === 'reviewer:base-api' && cloneWide.baseRef === 'origin/main',
-  `${cloneWide.address} · ${cloneWide.baseRef}`,
-);
-check(
-  `main clone: the reviewer's name is the task title, this directory has no participant`,
-  cloneWide.name === 'Review: diff base (0826-1200)',
-  cloneWide.name,
-);
-
-// A participant record made by the previous CLI has no branch point — and that no
-// longer means the base falls back to the default branch. The point is computed as the
-// merge-base with the local default branch, so the orchestrator's work bypassing origin
-// doesn't land in the diff here either. The address follows the worker —  doesn't
-// depend on the recorded point.
-store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy'));
-const legacyBase = planReview(WS, { target: W1, task: owned.id });
-check(
-  'a previous-CLI record without a branch point: the base is the merge-base, no foreign work in the diff',
-  legacyBase.baseRef === FORK &&
-    !legacyBase.diff.includes('orkestrator.txt') &&
-    legacyBase.diff.includes('pervyy.txt') &&
-    legacyBase.address === 'reviewer:pervyy',
-  `${legacyBase.baseRef} · ${legacyBase.address}`,
-);
-check(
-  "a previous-CLI record: there is no warning about a guessed base — the base isn't a guess",
-  (legacyBase.warnings ?? []).every((w) => !/the target is a worktree/.test(w)),
-  (legacyBase.warnings ?? []).join(' | '),
-);
-// Such a record has no title of its own either — the reviewer's name stays the former
-// one, the task title, and that isn't a refusal.
-check(
-  `a previous-CLI record without a piece title: the reviewer's name is the task title`,
-  legacyBase.name === 'Review: diff base (0826-1200)',
-  legacyBase.name,
-);
-
-// The recorded point is not taken on faith (review note). The branch might have been
-// rebased, and the commit might not even be in the clone at all: `merge-base <no such
-// sha> HEAD` refuses, and the command used to crash on it with git's raw text. The
-// `--is-ancestor` check falls back to the default branch and says so — the base line
-// can't promise more than the code actually verified.
-const GONE = '0123456789abcdef0123456789abcdef01234567';
-store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: GONE }));
-const stale = planReview(WS, { target: W1, task: owned.id });
-check(
-  "a branch point not in HEAD's history: falls back to the computed base instead of crashing on git",
-  stale.baseRef === FORK && !String(stale.baseLine).includes(GONE) && !stale.diff.includes('orkestrator.txt'),
-  `${stale.baseRef} · ${(stale.warnings ?? []).join(' | ')}`,
-);
-// The second worker's branch is a real commit, but not an ancestor of the first one's
-// HEAD: the same fork, only "rebased" instead of "the commit is gone".
-const OTHER_TIP = gOut(W2, 'rev-parse', 'HEAD');
-store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: OTHER_TIP }));
-const rebased = planReview(WS, { target: W1, task: owned.id });
-check(
-  "a branch point from someone else's history is also rejected, not taken blindly",
-  rebased.baseRef === FORK && !String(rebased.baseLine).includes(OTHER_TIP) && !rebased.diff.includes('vtoroy.txt'),
-  `${rebased.baseRef} · ${(rebased.warnings ?? []).join(' | ')}`,
-);
-store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: FORK }));
-
-// A directory not listed in the named task still gets an accurate base: it's computed
-// as the merge-base, not read from the journal. There's nothing to warn about — no
-// foreign work in the diff. The guessed-base gate is checked below, on a clone with no
-// local default branch.
-const { plan: forcedPlan, output: orphan } = await captureLaunch(() =>
-  review(WS, { target: W1, task: task.id, dryRun: true }),
-);
-check(
-  "a worktree outside the named task's journal: the base is computed, no loud warning",
-  !/the target is a worktree/.test(orphan) && orphan.includes(FORK),
-  orphan,
-);
-// : a forgotten `--task` on one's own worker's worktree is no longer a bug. The command
-// picks up on its own the active task in whose journal this directory is listed — and
-// along with the task it takes the directory's owner, its address, and its branch
-// point. It used to open its own second active task and warn about a drifted base.
-const { plan: noTaskPlan, output: noTask } = await captureLaunch(() => review(WS, { target: W1, dryRun: true }));
-check(
-  `: a worker's own worktree without --task picks up its active task`,
-  !/the target is a worktree/.test(noTask) &&
-    noTask.includes(owned.id) &&
-    !/will be created/.test(noTask) &&
-    /reviewer:pervyy/.test(noTask) &&
-    noTask.includes(FORK),
-  noTask,
-);
-check(
-  ": the picked-up task is the same one --task would have named, and it doesn't open a second active one",
-  noTaskPlan.taskId === owned.id &&
-    noTaskPlan.createNew === null &&
-    store.addressOf(noTaskPlan.owner) === 'worker:pervyy' &&
-    noTaskPlan.baseRef === FORK,
-  `${noTaskPlan.taskId} · ${noTaskPlan.baseRef}`,
-);
-// An explicit --task outweighs the pickup — it always outweighed everything before too.
-// The plan is the same as `orphan`'s above (same target and --task, the journal hasn't
-// changed between them), and is taken from there.
-check(': an explicit --task outweighs the pickup', forcedPlan.taskId === task.id, forcedPlan.taskId);
-
-// A reviewer's own main directory can be the only claim: its participant record names
-// the literal directory in `repoAbs`, while no worker worktree record points at it.
-// Directory pickup must still find the active review task instead of planning a second.
-const reviewerOnly = store.createTask(home, {
-  id: 'reviewer-only-t20260827-091000',
-  title: 'a review of a directory without a worker',
+    const dirtySnapshotOut = await capture(() => review(WS, { target: W1, task: owned.id, dryRun: true }));
+    assert.match(dirtySnapshotOut, /diff base:[^\n]*diff snapshot:[^\n]*tracked tree dirty/);
+    assert.match(dirtySnapshotOut, /probe\.txt/);
+    assert.match(dirtySnapshotOut, /snapshot can omit committed content or include uncommitted content/);
+  });
 });
-store.upsertParticipant(
-  home,
-  reviewerOnly.id,
-  store.participantRecord('reviewer:base-api', {
-    repo: 'demo_team/base-api',
-    repoAbs: W3,
-    name: 'a2a-reviewer-only-t20260827-091000',
-  }),
-);
-const reviewerPickup = planReview(WS, { target: W3 });
-check(
-  `: a reviewer's own directory without --task picks up its active task`,
-  reviewerPickup.taskId === reviewerOnly.id &&
-    reviewerPickup.createNew === null &&
-    reviewerPickup.owner === null &&
-    reviewerPickup.address === 'reviewer:base-api',
-  `${reviewerPickup.taskId} · ${reviewerPickup.address}`,
-);
-store.closeTask(home, reviewerOnly.id);
 
-// A worker worktree and a separate reviewer record may claim the same directory. The
-// existing several-claims gate must see both records rather than choosing either one.
-const reviewerClaim = store.createTask(home, {
-  id: 'reviewer-claim-t20260827-091500',
-  title: 'a second review of the directory',
+await test('Touching a tracked file or rewriting identical bytes leaves the tracked snapshot clean', (t) => {
+  const secondFile = path.join(W2, 'vtoroy.txt');
+  const secondContents = readFileSync(secondFile, 'utf8');
+  t.after(() => {
+    writeFileSync(secondFile, secondContents);
+    git(W2, 'update-index', '-q', '--refresh');
+  });
+  const touchedAt = new Date(Date.now() + 2000);
+  utimesSync(secondFile, touchedAt, touchedAt);
+
+  const touchedSnapshot = planReview(WS, { target: W2, task: owned.id });
+  assert.equal(touchedSnapshot.snapshot.clean, true);
+  assert.equal(touchedSnapshot.snapshot.modifiedTracked.length, 0);
+  writeFileSync(secondFile, secondContents);
+
+  const identicalSnapshot = planReview(WS, { target: W2, task: owned.id });
+  assert.equal(identicalSnapshot.snapshot.clean, true);
+  assert.equal(identicalSnapshot.snapshot.modifiedTracked.length, 0);
+  writeFileSync(secondFile, 'changed contents\n');
+
+  const changedSnapshot = planReview(WS, { target: W2, task: owned.id });
+  assert.equal(changedSnapshot.snapshot.clean, false);
+  assert.deepEqual(changedSnapshot.snapshot.modifiedTracked, ['vtoroy.txt']);
 });
-store.upsertParticipant(
-  home,
-  reviewerClaim.id,
-  store.participantRecord('reviewer:pervyy', {
-    repo: 'demo_team/a2a-pervyy',
-    repoAbs: W1,
-    name: 'a2a-reviewer-claim-t20260827-091500',
-  }),
-);
-let reviewerAmbiguous = '';
-try {
-  planReview(WS, { target: W1 });
-} catch (e) {
-  reviewerAmbiguous = e.message;
-}
-check(
-  ': a worker and reviewer claim on one directory — a refusal names both tasks',
-  /several active tasks at once/.test(reviewerAmbiguous) &&
-    reviewerAmbiguous.includes(owned.id) &&
-    reviewerAmbiguous.includes(reviewerClaim.id) &&
-    /--task/.test(reviewerAmbiguous),
-  reviewerAmbiguous,
-);
-store.closeTask(home, reviewerClaim.id);
 
-// A foreign directory does not get a pickup: a review outside the current task is a
-// legitimate move, which is what  was resolved for. There, the prior behavior applies —
-// its own task and a warning that there will be several active ones.
-const outsideTask = await capture(() =>
-  review(WS, { target: OWN, title: 'orchestrator work in base-api', dryRun: true }),
-);
-check(
-  ": a target outside active tasks' journals opens its own — and says so",
-  /will be created/.test(outsideTask) &&
-    !outsideTask.includes(`task: ${owned.id}`) &&
+await test('Explicit base overrides the recorded worker fork', () => {
+  const forced = planReview(WS, { target: W1, task: owned.id, base: PUSHED });
+  assert.equal(forced.baseRef, PUSHED);
+  assert.match(forced.baseLine, /--base/);
+});
+
+await test('Reviewer plan, preview and launch agree on rules and tracked state', async (t) => {
+  const rulesHost = hostOf(WS, { config: { rules: ['AGENTS.md'] } });
+  const rulesOptions = { target: W2, task: owned.id, harness: 'claude' };
+
+  const second = planReview(rulesHost, rulesOptions);
+  await t.test('Reviewer eligibility and the clean snapshot', async () => {
+    await assertRole('reviewer:vtoroy', rulesOptions.harness, second);
+    assert.equal(second.snapshot.clean, true);
+    assert.equal(second.snapshot.modifiedTracked.length, 0);
+    assert.match(second.prompt, /At snapshot time the tracked tree was clean\./);
+    assert.match(second.prompt, /whether the tracked-tree state below is clean or dirty/);
+    assert.match(second.prompt, /git show <sha> -- <path>/);
+    assert.match(second.reReview, /At snapshot time the tracked tree was clean\./);
+  });
+  await t.test('Distinct worker addresses have separate reviewers, names and diff files', () => {
+    assert.equal(second.address, 'reviewer:vtoroy');
+    assert.notEqual(second.address, first.address);
+    assert.match(second.diff, /vtoroy\.txt/);
+    assert.doesNotMatch(second.diff, /pervyy\.txt/);
+    assert.equal(first.name, `Review: The worker's branch point (0826-1200)`);
+    assert.equal(second.name, 'Review: Reviewer of the review subject (0826-1200)');
+    assert.equal(first.name.includes(owned.title), false);
+    assert.ok(first.diffPath.endsWith('review-pervyy.diff'));
+    assert.ok(second.diffPath.endsWith('review-vtoroy.diff'));
+  });
+  claudeSays('backgrounded · cafe34 · reviewer');
+
+  const liveOut = await capture(() => review(rulesHost, { ...rulesOptions, tool: TOOL }));
+  assert.equal(liveOut.includes(FORK), true);
+  assert.match(liveOut, /by the worker worker:vtoroy/);
+  assert.match(liveOut, /reviewer:vtoroy/);
+  assert.match(liveOut, /diff base/);
+
+  const SNAPSHOT_LINE = /diff base:[^\n]*diff snapshot: \d{4}-\d{2}-\d{2}T[^\n]*, worktree HEAD [0-9a-f]{7,}/;
+  const expectedHead = git(W2, 'rev-parse', 'HEAD');
+
+  const drySnapOut = await capture(() => review(rulesHost, { ...rulesOptions, dryRun: true }));
+  for (const output of [liveOut, drySnapOut]) {
+    assert.match(output, SNAPSHOT_LINE);
+    assert.ok(output.includes(expectedHead), output);
+  }
+  const expectedReviewerRules = [path.join(W2, 'AGENTS.md'), path.join(WS, 'AGENTS.md')];
+  assertRules('reviewer', expectedReviewerRules, second, drySnapOut, liveOut);
+});
+
+await test('Re-review refreshes the same seat with the new worktree snapshot', async () => {
+  const revPart = store.participantOf(store.readTask(home, owned.id), 'reviewer:vtoroy')?.metadata;
+  assert.ok(revPart);
+  claudeSays(JSON.stringify([{ name: revPart?.name ?? 'no session', pid: 4242 }]));
+
+  const reReviewed = planReview(WS, { target: W2, task: owned.id });
+  assert.equal(reReviewed.address, 'reviewer:vtoroy');
+  assert.equal(reReviewed.reuse, true);
+  assert.equal(reReviewed.sessionState, 'alive');
+
+  const liftHead = git(W2, 'rev-parse', 'HEAD');
+  assert.match(String(revPart?.diffAt), /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
+  assert.equal(revPart?.diffHead, liftHead);
+  assert.equal(revPart?.diffClean, true);
+  assert.deepEqual(revPart.diffModifiedTracked, []);
+  writeFileSync(path.join(W2, 'vtoroy-2.txt'), 'a second batch of work\n');
+  git(W2, 'add', '.');
+  git(W2, 'commit', '-m', 'a second batch', '-q');
+  const afterHead = git(W2, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(W2, 'vtoroy.txt'), 'an uncommitted edit after the commit\n');
+  claudeSays(JSON.stringify([{ name: revPart?.name ?? 'no session', pid: 4242 }]));
+  await capture(() => review(WS, { tool: TOOL, target: W2, task: owned.id }));
+  const reStamped = store.participantOf(store.readTask(home, owned.id), 'reviewer:vtoroy')?.metadata;
+  assert.equal(reStamped?.diffHead, afterHead);
+  assert.notEqual(afterHead, liftHead);
+  assert.equal(existsSync(reStamped.diffPath), true);
+  assert.notEqual(reStamped.diffPath, revPart.diffPath);
+  assert.notEqual(reStamped?.diffAt, revPart?.diffAt);
+  assert.equal(reStamped?.diffClean, false);
+  assert.deepEqual(reStamped?.diffModifiedTracked, ['vtoroy.txt']);
+  assert.equal(reStamped?.name, revPart?.name);
+  assert.equal(reStamped?.session, revPart?.session);
+
+  const snapshotStatus = await capture(() => status(WS, { task: owned.id, sessions: {} }));
+  assert.match(snapshotStatus, /reviewer:vtoroy[^\n]*tracked tree dirty \(modified tracked paths: vtoroy\.txt\)/);
+});
+
+await test('A clone review uses the repository base', () => {
+  const cloneWide = planReview(WS, { target: OWN, task: owned.id });
+  assert.equal(cloneWide.owner, null);
+  assert.equal(cloneWide.address, 'reviewer:base-api');
+  assert.equal(cloneWide.baseRef, 'origin/main');
+  assert.equal(cloneWide.name, 'Review: diff base (0826-1200)');
+});
+
+await test('Legacy, missing and unrelated fork points fall back to ancestry', () => {
+  store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy'));
+
+  const legacyBase = planReview(WS, { target: W1, task: owned.id });
+  assert.equal(legacyBase.baseRef, FORK);
+  assert.doesNotMatch(legacyBase.diff, /orkestrator\.txt/);
+  assert.match(legacyBase.diff, /pervyy\.txt/);
+  assert.equal(legacyBase.address, 'reviewer:pervyy');
+  assert.ok(
+    (legacyBase.warnings ?? []).every((w) => !/the target is a worktree/.test(w)),
+    "a previous-CLI record: there is no warning about a guessed base — the base isn't a guess",
+  );
+  assert.equal(legacyBase.name, 'Review: diff base (0826-1200)');
+
+  const GONE = '0123456789abcdef0123456789abcdef01234567';
+  store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: GONE }));
+
+  const stale = planReview(WS, { target: W1, task: owned.id });
+  assert.equal(stale.baseRef, FORK);
+  assert.equal(String(stale.baseLine).includes(GONE), false);
+  assert.doesNotMatch(stale.diff, /orkestrator\.txt/);
+
+  const OTHER_TIP = git(W2, 'rev-parse', 'HEAD');
+  store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: OTHER_TIP }));
+
+  const rebased = planReview(WS, { target: W1, task: owned.id });
+  assert.equal(rebased.baseRef, FORK);
+  assert.equal(String(rebased.baseLine).includes(OTHER_TIP), false);
+  assert.doesNotMatch(rebased.diff, /vtoroy\.txt/);
+  store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: FORK }));
+});
+
+await test('Explicit task selection overrides directory pickup', async () => {
+  const { plan: forcedPlan, output: orphan } = await captureLaunch(() =>
+    review(WS, { target: W1, task: task.id, dryRun: true }),
+  );
+  assert.doesNotMatch(orphan, /the target is a worktree/);
+  assert.equal(orphan.includes(FORK), true);
+
+  const { plan: noTaskPlan, output: noTask } = await captureLaunch(() => review(WS, { target: W1, dryRun: true }));
+  assert.doesNotMatch(noTask, /the target is a worktree/);
+  assert.equal(noTask.includes(owned.id), true);
+  assert.doesNotMatch(noTask, /will be created/);
+  assert.match(noTask, /reviewer:pervyy/);
+  assert.equal(noTask.includes(FORK), true);
+  assert.equal(noTaskPlan.taskId, owned.id);
+  assert.equal(noTaskPlan.createNew, null);
+  assert.equal(store.addressOf(noTaskPlan.owner), 'worker:pervyy');
+  assert.equal(noTaskPlan.baseRef, FORK);
+  assert.equal(forcedPlan.taskId, task.id);
+});
+
+await test('Reviewer-only ownership participates in pickup', (t) => {
+  const reviewerOnly = store.createTask(home, {
+    id: 'reviewer-only-t20260827-091000',
+    title: 'a review of a directory without a worker',
+  });
+  t.after(() => store.closeTask(home, reviewerOnly.id));
+  store.upsertParticipant(
+    home,
+    reviewerOnly.id,
+    store.participantRecord('reviewer:base-api', {
+      harness: 'claude',
+      repo: 'demo_team/base-api',
+      repoAbs: W3,
+      name: 'a2a-reviewer-only-t20260827-091000',
+    }),
+  );
+
+  const reviewerPickup = planReview(WS, { target: W3 });
+  assert.equal(reviewerPickup.taskId, reviewerOnly.id);
+  assert.equal(reviewerPickup.createNew, null);
+  assert.equal(reviewerPickup.owner, null);
+  assert.equal(reviewerPickup.address, 'reviewer:base-api');
+});
+
+await test('Competing reviewer claims require an explicit task', (t) => {
+  const reviewerClaim = store.createTask(home, {
+    id: 'reviewer-claim-t20260827-091500',
+    title: 'a second review of the directory',
+  });
+  t.after(() => store.closeTask(home, reviewerClaim.id));
+  store.upsertParticipant(
+    home,
+    reviewerClaim.id,
+    store.participantRecord('reviewer:pervyy', {
+      harness: 'claude',
+      repo: 'demo_team/a2a-pervyy',
+      repoAbs: W1,
+      name: 'a2a-reviewer-claim-t20260827-091500',
+    }),
+  );
+  const reviewerAmbiguous = expectThrow(() => planReview(WS, { target: W1 })).msg;
+  assert.match(reviewerAmbiguous, /several active tasks at once/);
+  assert.equal(reviewerAmbiguous.includes(owned.id), true);
+  assert.equal(reviewerAmbiguous.includes(reviewerClaim.id), true);
+  assert.match(reviewerAmbiguous, /--task/);
+});
+
+await test('Outside targets and tied worker claims cannot hijack pickup', async (t) => {
+  const outsideTask = await capture(() =>
+    review(WS, { target: OWN, title: 'orchestrator work in base-api', dryRun: true }),
+  );
+  assert.match(outsideTask, /will be created/);
+  assert.equal(outsideTask.includes(`task: ${owned.id}`), false);
+  assert.ok(
     new RegExp(`(?:another task is also active|other tasks are also active)[^\\n]*${owned.id}`).test(outsideTask),
-  outsideTask,
-);
-// The command will not choose a task for the person no matter how the journal is
-// arranged: the journal can also be edited by hand, and two live journals for one
-// directory is no longer a pickup, it's a guess.
-const twin = store.createTask(home, {
-  id: 'twin-t20260827-090000',
-  title: 'twin',
-  slug: 'twin',
-  stamp: 't20260827-090000',
-});
-store.upsertParticipant(home, twin.id, worker('worker:pervyy', W1, 'a2a-pervyy-twin'));
-let ambiguous = '';
-try {
-  planReview(WS, { target: W1 });
-} catch (e) {
-  ambiguous = e.message;
-}
-check(
-  ': a directory in two active journals — a refusal with a list, not a random pick',
-  /several active tasks at once/.test(ambiguous) &&
-    ambiguous.includes(twin.id) &&
-    ambiguous.includes(owned.id) &&
-    /--task/.test(ambiguous),
-  ambiguous,
-);
-store.closeTask(home, twin.id);
+    "a target outside active tasks' journals opens its own — and says so",
+  );
 
-// --- : the owner gate ON TOP OF the directory pickup -----------------------
-//
-// The tension with  is resolved by ordering, not by removal: a directory pickup
-// remains a sign of "one's own", and its legitimate case — one's own worker, one's own
-// task — isn't touched by the gate, because the mailbox owner there is this same
-// session. What's caught is the reverse: the directory is listed in a task whose
-// mailbox is claimed by ANOTHER session. Such a sneak-in used to go silently before,
-// and the raised reviewer reported to a foreign task's orchestrator.
-//
-// We substitute the session identity: `sessionIdentity` reads
-// `CLAUDE_CODE_SESSION_ID`, and without the substitution the check would behave
-// differently in a Claude Code session versus in CI.
-const withSession = (id, fn) => {
-  const was = process.env.CLAUDE_CODE_SESSION_ID;
+  const twin = store.createTask(home, {
+    id: 'twin-t20260827-090000',
+    title: 'twin',
+    slug: 'twin',
+    stamp: 't20260827-090000',
+  });
+  t.after(() => store.closeTask(home, twin.id));
+  store.upsertParticipant(home, twin.id, worker('worker:pervyy', W1, 'a2a-pervyy-twin'));
+  const ambiguous = expectThrow(() => planReview(WS, { target: W1 })).msg;
+  assert.match(ambiguous, /several active tasks at once/);
+  assert.equal(ambiguous.includes(twin.id), true);
+  assert.equal(ambiguous.includes(owned.id), true);
+  assert.match(ambiguous, /--task/);
+});
+
+async function withSession(id, run) {
+  const previous = process.env.CLAUDE_CODE_SESSION_ID;
   if (id === null) delete process.env.CLAUDE_CODE_SESSION_ID;
   else process.env.CLAUDE_CODE_SESSION_ID = id;
   try {
-    return fn();
+    return await run();
   } finally {
-    if (was === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-    else process.env.CLAUDE_CODE_SESSION_ID = was;
+    if (previous === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = previous;
   }
-};
+}
 const REVIEW_OWNER = 'sess-hozyain-zahoda';
 const ownerWas = store.taskOwner(home, owned.id);
 store.claimOwnership(home, owned.id, REVIEW_OWNER);
-const gatedReview = withSession('sess-gost', () => {
-  try {
-    planReview(WS, { target: W1 });
-    return '';
-  } catch (e) {
-    return e.message;
-  }
-});
-check(
-  ': a directory pickup into a foreign task — a refusal with the owner and both routes',
-  gatedReview.includes(REVIEW_OWNER) &&
-    gatedReview.includes('sess-gost') &&
-    gatedReview.includes(`--task ${owned.id}`) &&
-    gatedReview.includes('mailbox {claim: true}') &&
-    gatedReview.includes(W1),
-  gatedReview,
-);
-// : the same refusal with the real command. `fail()` isn't available to the scheduler —
-// it's also called as a pure function — so the mark of an expected  refusal is carried
-// by the `GateError` class, and the top-level `agents.js` catch doesn't print a stack.
-// Checked in a separate process with a real binary: in the shared process there's no
-// top-level catch at all, and there's nothing there to see the output's shape with.
-const gateCli = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), 'review', W1], {
-  encoding: 'utf8',
-  cwd: WS,
-  env: { ...process.env, CLAUDE_CODE_SESSION_ID: 'sess-gost', PATH: `${BIN}${path.delimiter}${PATH0}` },
-});
-const gateCliText = `${gateCli.stdout}${gateCli.stderr}`;
-check(
-  ": the owner gate's refusal arrives without a stack — this is a legitimate outcome, not a breakage",
-  gateCli.status === 1 &&
-    gateCliText.includes(REVIEW_OWNER) &&
-    gateCliText.includes('mailbox {claim: true}') &&
-    !/\n\s+at /.test(gateCliText) &&
-    !/^Error:/m.test(gateCliText),
-  `status=${gateCli.status} ${gateCliText}`,
-);
 
-// --- : an explicit --task with no journal — with the real command, without a stack ----------
-//
-// `planReview` checks `taskExists` itself and used to throw a bare `Error`. The
-// stack-free shape is visible only in a separate CLI process — the same seam as  / .
-const reviewCli = (args) => {
-  const r = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), 'review', ...args], {
+await test('Foreign ownership blocks directory pickup and suggests an invitation', async () => {
+  const gatedReview = await withSession('sess-gost', () => expectThrow(() => planReview(WS, { target: W1 })).msg);
+  assert.equal(gatedReview.includes(REVIEW_OWNER), true);
+  assert.equal(gatedReview.includes('sess-gost'), true);
+  assert.equal(gatedReview.includes(`--task ${owned.id}`), true);
+  assert.equal(gatedReview.includes('mailbox {claim: true}'), true);
+  assert.equal(gatedReview.includes(W1), true);
+
+  const gateCli = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), 'review', W1], {
     encoding: 'utf8',
     cwd: WS,
-    env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` },
+    env: { ...process.env, CLAUDE_CODE_SESSION_ID: 'sess-gost', PATH: `${BIN}${path.delimiter}${PATH0}` },
   });
-  return { status: r.status, text: `${r.stdout}${r.stderr}` };
-};
-const noStack = (run) => run.status === 1 && !/\n\s+at /.test(run.text) && !/^Error:/m.test(run.text);
-const missingReviewPath = reviewCli([]);
-check(
-  ': review without a path is a plain refusal without a stack',
-  noStack(missingReviewPath) && /repository path is required/.test(missingReviewPath.text),
-  `status=${missingReviewPath.status} ${missingReviewPath.text}`,
-);
-const missingReviewTask = reviewCli([REPO, '--task', 'net-takoy-bl394', '--dry-run']);
-check(
-  ': review --task on a nonexistent task is printed without a stack',
-  noStack(missingReviewTask) && /there is no task net-takoy-bl394/.test(missingReviewTask.text),
-  `status=${missingReviewTask.status} ${missingReviewTask.text}`,
-);
-
-// --- : an explicit --task on a closed journal — the same shape as spawn -------
-//
-// `planReview` only looked at `taskExists`: a closed file sits there until prune, and
-// review went on. The stack-free shape is visible only in a separate CLI process.
-const DONE_REVIEW = 'bl-395-zakryta-t20260831-120000';
-store.createTask(home, {
-  id: DONE_REVIEW,
-  title: 'closed task ',
-  slug: 'bl-395-zakryta',
-  stamp: 't20260831-120000',
+  const gateCliText = `${gateCli.stdout}${gateCli.stderr}`;
+  assert.equal(gateCli.status, 1, gateCliText);
+  assert.equal(gateCliText.includes(REVIEW_OWNER), true);
+  assert.match(gateCliText, /mailbox \{claim: true\}/);
+  assert.doesNotMatch(gateCliText, /\n\s+at /);
+  assert.doesNotMatch(gateCliText, /^Error:/m);
 });
-store.closeTask(home, DONE_REVIEW);
-const closedReviewThrow = expectThrow(() => planReview(WS, { target: REPO, task: DONE_REVIEW, dryRun: true }));
-check(
-  ': planReview on a closed task throws GateError',
-  closedReviewThrow.threw &&
-    closedReviewThrow.name === 'GateError' &&
-    /task bl-395-zakryta-t20260831-120000 is closed/.test(closedReviewThrow.msg) &&
-    /worktree/.test(closedReviewThrow.msg),
-  `${closedReviewThrow.name}: ${closedReviewThrow.msg}`,
-);
-check(
-  ': the refusal names --title, not "without --task it will open one itself"',
-  /--title/.test(closedReviewThrow.msg) &&
-    /just not this id/.test(closedReviewThrow.msg) &&
-    !/will open a task itself/.test(closedReviewThrow.msg),
-  closedReviewThrow.msg,
-);
-const closedReviewTask = reviewCli([REPO, '--task', DONE_REVIEW, '--dry-run']);
-check(
-  ': review --task on a closed task is printed without a stack',
-  noStack(closedReviewTask) && /task bl-395-zakryta-t20260831-120000 is closed/.test(closedReviewTask.text),
-  `status=${closedReviewTask.status} ${closedReviewTask.text}`,
-);
 
-// An explicit `--task` is entry by agreement, and the gate doesn't know about it: the
-// same order as in spawn.
-const invitedReview = withSession('sess-gost', () => planReview(WS, { target: W1, task: owned.id }));
-check(
-  ': an explicit --task passes through — the gate only applies to an implicit pickup',
-  invitedReview.taskId === owned.id && store.addressOf(invitedReview.owner) === 'worker:pervyy',
-  invitedReview.taskId,
-);
-// The legitimate  scenario is unaffected by the gate: one's own worker, one's own task,
-// the owner is this session.
-const ownReview = withSession(REVIEW_OWNER, () => planReview(WS, { target: W1 }));
-check(
-  ": one's own worktree of one's own task is picked up without --task, as before",
-  ownReview.taskId === owned.id && ownReview.createNew === null,
-  ownReview.taskId,
-);
-// There's no identity at all — nothing to compare against, the gate stays silent: the
-// same promise as .
-const anonReview = withSession(null, () => planReview(WS, { target: W1 }));
-check(
-  ": a session that hasn't declared an identity — prior behavior, not a refusal",
-  anonReview.taskId === owned.id,
-  anonReview.taskId,
-);
-store.claimOwnership(home, owned.id, ownerWas);
+const reviewCli = (args) =>
+  runCli(WS, ['review', ...args], { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` });
+await test('Missing paths and task journals are CLI refusals', () => {
+  const missingReviewPath = reviewCli([]);
+  assertCliRefusal(missingReviewPath);
+  assert.match(missingReviewPath.text, /repository path is required/);
 
-// --- : which task becomes current for a session ----------------------
-//
-// The binding is written by `review()`, not by the plan, so the check runs against a
-// REAL run. `withSession` above is synchronous: it would restore the environment
-// before the promise finishes.
-const withSessionAsync = async (id, fn) => {
-  const was = process.env.CLAUDE_CODE_SESSION_ID;
-  process.env.CLAUDE_CODE_SESSION_ID = id;
-  try {
-    return await fn();
-  } finally {
-    if (was === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-    else process.env.CLAUDE_CODE_SESSION_ID = was;
-  }
-};
-const BIND_SESS = 'sess-vedyot-zahod';
-const ownerWasBind = store.taskOwner(home, owned.id);
-store.claimOwnership(home, owned.id, BIND_SESS);
-check(
-  ': fixture — the session runs its own run, the binding sits on its task',
-  store.boundTaskId(home, BIND_SESS) === owned.id,
-  String(store.boundTaskId(home, BIND_SESS)),
-);
+  const missingReviewTask = reviewCli([REPO, '--task', 'net-takoy-bl394', '--dry-run']);
+  assertCliRefusal(missingReviewTask);
+  assert.match(missingReviewTask.text, /there is no task net-takoy-bl394/);
+});
 
-// A task opened by a review does not steal the binding. Had it bound, `mailbox` with no
-// argument would go read the review task's box while the main run's worker messages
-// pile up unnoticed, and the next `promptobus spawn` would seat a worker there too. It
-// used to get a loud "several active tasks" refusal; the resolve silently steering
-// there is the same bug without a word, and  comes back with it.
-const strayReview = await withSessionAsync(BIND_SESS, () =>
-  capture(() => review(WS, { tool: TOOL, target: OWN, title: 'a review of an unrelated directory' })),
-);
-check(
-  ': a review of a foreign directory does not steal the session binding',
-  store.boundTaskId(home, BIND_SESS) === owned.id,
-  `${store.boundTaskId(home, BIND_SESS)} · ${strayReview.split('\n')[0]}`,
-);
+await test('A closed journal cannot accept review', () => {
+  const DONE_REVIEW = 'bl-395-zakryta-t20260831-120000';
+  store.createTask(home, {
+    id: DONE_REVIEW,
+    title: 'closed task ',
+    slug: 'bl-395-zakryta',
+    stamp: 't20260831-120000',
+  });
+  store.closeTask(home, DONE_REVIEW);
+  const closedReviewThrow = expectThrow(() => planReview(WS, { target: REPO, task: DONE_REVIEW, dryRun: true }));
+  assert.ok(closedReviewThrow.threw);
+  assert.equal(closedReviewThrow.name, 'GateError');
+  assert.match(closedReviewThrow.msg, /task bl-395-zakryta-t20260831-120000 is closed/);
+  assert.match(closedReviewThrow.msg, /worktree/);
+  assert.match(closedReviewThrow.msg, /--title/);
+  assert.match(closedReviewThrow.msg, /just not this id/);
+  assert.doesNotMatch(closedReviewThrow.msg, /will open a task itself/);
 
-// Picking up one's own task writes the binding: it's usually already its own there, but
-// a neighboring `promptobus done`'s cleanup removes the file, and the pickup restores it.
-rmSync(store.sessionFile(home, BIND_SESS), { force: true });
-await withSessionAsync(BIND_SESS, () => capture(() => review(WS, { tool: TOOL, target: W1 })));
-check(
-  `: picking up one's own worker's task writes the binding`,
-  store.boundTaskId(home, BIND_SESS) === owned.id,
-  String(store.boundTaskId(home, BIND_SESS)),
-);
-store.claimOwnership(home, owned.id, ownerWasBind);
+  const closedReviewTask = reviewCli([REPO, '--task', DONE_REVIEW, '--dry-run']);
+  assertCliRefusal(closedReviewTask);
+  assert.match(closedReviewTask.text, /task bl-395-zakryta-t20260831-120000 is closed/);
+});
 
-// There's no owner in any live journal — and that's also not a reason to warn while the
-// base is computed from the local default branch.
-const orphanNoTask = await capture(() =>
-  review(WS, { target: W3, title: 'a review of a worktree without an owner', dryRun: true }),
-);
-check(
-  'a worktree with no owner in the live journals: the base is computed, no warning',
-  !/the target is a worktree/.test(orphanNoTask),
-  orphanNoTask,
-);
-// Legitimate targets get no warning: the main clone and a worktree with its own owner.
-const quietClone = await capture(() => review(WS, { target: OWN, task: owned.id, dryRun: true }));
-const quietOwned = await capture(() => review(WS, { target: W1, task: owned.id, dryRun: true }));
-check(
-  'the main clone and a worktree with its own owner get no warning',
-  !/the target is a worktree/.test(quietClone) && !/the target is a worktree/.test(quietOwned),
-  `${/the target is a worktree/.test(quietClone)} · ${/the target is a worktree/.test(quietOwned)}`,
-);
+await test('Invited and anonymous sessions respect the owner gate', async (t) => {
+  t.after(() => store.claimOwnership(home, owned.id, ownerWas));
 
-// An empty diff is exactly the case where the base is the first thing under suspicion
-// ("why empty?"), and the exit comes before any printing of the base.
-store.upsertParticipant(home, owned.id, worker('worker:tretiy', W3, 'a2a-tretiy', null, { baseSha: FORK }));
-const emptyOut = await capture(() => review(WS, { target: W3, task: owned.id }));
-check(
-  'empty diff: the "no changes — nothing to review" message names the base',
-  /nothing to review/.test(emptyOut) && emptyOut.includes(FORK),
-  emptyOut,
-);
+  const invitedReview = await withSession('sess-gost', () => planReview(WS, { target: W1, task: owned.id }));
+  assert.equal(invitedReview.taskId, owned.id);
+  assert.equal(store.addressOf(invitedReview.owner), 'worker:pervyy');
 
-// --- refusals -------------------------------------------------------------------
+  const ownReview = await withSession(REVIEW_OWNER, () => planReview(WS, { target: W1 }));
+  assert.equal(ownReview.taskId, owned.id);
+  assert.equal(ownReview.createNew, null);
 
-const OUT = path.join(SB, 'outside');
-mkdirSync(OUT, { recursive: true });
-g(OUT, 'init', '-b', 'main');
-const outside = expectThrow(() => planReview(WS, { target: OUT, title: 'an unrelated directory' }));
-check(
-  'outside the workspace — a refusal, not a review without rules',
-  outside.threw && /outside the workspace/.test(outside.msg),
-  outside.msg,
-);
+  const anonReview = await withSession(null, () => planReview(WS, { target: W1 }));
+  assert.equal(anonReview.taskId, owned.id);
+});
 
-// A group folder: a path inside the workspace, but with no .git of its own — the
-// toplevel goes up to the workspace root. The refusal must name the specific clone,
-// not lie about being "outside the workspace".
-const GROUP = path.join(WS, 'repos', 'demo_team');
-const group = expectThrow(() => planReview(WS, { target: GROUP, title: 'a group folder' }));
-check(
-  'a group folder — a refusal about the clone, not "outside the workspace"',
-  group.threw && /clone not found/.test(group.msg) && !/outside the workspace/.test(group.msg),
-  group.msg,
-);
+await test('Review binds the session only to the selected task', async (t) => {
+  const BIND_SESS = 'sess-vedyot-zahod';
+  const ownerWasBind = store.taskOwner(home, owned.id);
+  store.claimOwnership(home, owned.id, BIND_SESS);
+  t.after(() => store.claimOwnership(home, owned.id, ownerWasBind));
+  assert.equal(store.boundTaskId(home, BIND_SESS), owned.id);
+  await withSession(BIND_SESS, () =>
+    capture(() => review(WS, { tool: TOOL, target: OWN, title: 'a review of an unrelated directory' })),
+  );
+  assert.equal(store.boundTaskId(home, BIND_SESS), owned.id);
+  rmSync(store.sessionFile(home, BIND_SESS), { force: true });
+  await withSession(BIND_SESS, () => capture(() => review(WS, { tool: TOOL, target: W1 })));
+  assert.equal(store.boundTaskId(home, BIND_SESS), owned.id);
+});
 
-check(
-  'standalone: the module review skill does not resolve — built-in finding format',
-  plan.skill === null && plan.prompt.includes('[critical|major|minor]'),
-);
+await test('Unowned and empty targets report the correct task', async () => {
+  const orphanNoTask = await capture(() =>
+    review(WS, { target: W3, title: 'a review of a worktree without an owner', dryRun: true }),
+  );
+  assert.doesNotMatch(orphanNoTask, /the target is a worktree/);
 
-// --- base at review time: the worker merged in the default branch ------------------
-//
-// A second piece of work on the same branch requires merging in the default branch,
-// otherwise it sits on top of stale code. The recorded branch point then stays behind
-// everything that arrived with the merge — and it doesn't stop being an ancestor of
-// HEAD, so the `--is-ancestor` check doesn't see the swap. A live case: 63 files of
-// someone else's already-accepted work instead of 7 of one's own.
-writeFileSync(path.join(OWN, 'chuzhaya.txt'), 'foreign accepted work\n');
-g(OWN, 'add', '.');
-g(OWN, 'commit', '-m', 'foreign work, already accepted into main', '-q');
-const MERGED = gOut(OWN, 'rev-parse', 'HEAD');
-g(W1, 'merge', '--no-edit', '-q', 'main');
-store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: FORK }));
+  const quietClone = await capture(() => review(WS, { target: OWN, task: owned.id, dryRun: true }));
 
-check(
-  `fixture: someone else's already-accepted work lands in the worker's diff from the recorded point`,
-  gOut(W1, 'diff', FORK, '--stat').includes('chuzhaya.txt'),
-  gOut(W1, 'diff', FORK, '--stat'),
-);
+  const quietOwned = await capture(() => review(WS, { target: W1, task: owned.id, dryRun: true }));
+  assert.doesNotMatch(quietClone, /the target is a worktree/);
+  assert.doesNotMatch(quietOwned, /the target is a worktree/);
+  store.upsertParticipant(home, owned.id, worker('worker:tretiy', W3, 'a2a-tretiy', null, { baseSha: FORK }));
 
-const merged = planReview(WS, { target: W1, task: owned.id });
-check(
-  ': the base is computed at review time, not taken from the record',
-  merged.baseRef === MERGED,
-  `${merged.baseRef} vs ${MERGED} (recorded ${FORK})`,
-);
-check(
-  ": someone else's already-accepted work does not land in the diff, one's own remains",
-  !merged.diff.includes('chuzhaya.txt') && merged.diff.includes('pervyy.txt'),
-  merged.stat,
-);
-check(
-  ': the divergence between the recorded and the computed base is named out loud',
-  String(merged.baseLine).includes(MERGED) &&
-    String(merged.baseLine).includes(FORK) &&
-    /was left behind/.test(String(merged.baseLine)),
-  String(merged.baseLine),
-);
+  const emptyOut = await capture(() => review(WS, { target: W3, task: owned.id }));
+  assert.match(emptyOut, /nothing to review/);
+  assert.equal(emptyOut.includes(FORK), true);
+});
 
-// --- guessed-base gate: looks at the source, not at the record's fields ----
-//
-// A record with a worktree but without baseSha used to fall through both former
-// conditions: the owner is found, so the first is false; baseSha is empty, so the
-// second is false too. The base was silently taken from the default branch. Here the
-// clone has no local default branch at all — there's nowhere to compute the point
-// from, and this is the only arrangement where the base remains a guess.
-const NOLOCAL = path.join(WS, 'repos', 'demo_team', 'no-local-default');
-mkdirSync(NOLOCAL, { recursive: true });
-g(NOLOCAL, 'init', '-b', 'work');
-writeFileSync(path.join(NOLOCAL, 'AGENTS.md'), 'Repository rules.\n');
-g(NOLOCAL, 'add', '.');
-g(NOLOCAL, 'commit', '-m', 'init', '-q');
-g(NOLOCAL, 'update-ref', 'refs/remotes/origin/main', gOut(NOLOCAL, 'rev-parse', 'HEAD'));
-const NLWT = path.join(NOLOCAL, '.claude', 'worktrees', 'a2a-bez-bazy');
-g(NOLOCAL, 'worktree', 'add', '-q', '-b', 'worktree-a2a-bez-bazy', NLWT, 'work');
-writeFileSync(path.join(NLWT, 'rabota.txt'), `worker's work\n`);
-g(NLWT, 'add', '.');
-g(NLWT, 'commit', '-m', 'work', '-q');
-store.upsertParticipant(
-  home,
-  owned.id,
-  store.participantRecord('worker:bezbazy', {
-    repo: 'demo_team/no-local-default',
-    repoAbs: NOLOCAL,
-    worktree: NLWT,
-    worktreeName: 'a2a-bez-bazy',
-    branch: 'worktree-a2a-bez-bazy',
-    name: 'Worker: no base (0826-1200, bezbazy)',
-  }),
-);
+await test('Paths outside a repository fail before review', () => {
+  const OUT = path.join(SB, 'outside');
+  mkdirSync(OUT, { recursive: true });
+  git(OUT, 'init', '-b', 'main');
+  const outside = expectThrow(() => planReview(WS, { target: OUT, title: 'an unrelated directory' }));
+  assert.ok(outside.threw);
+  assert.match(outside.msg, /outside the workspace/);
 
-const noBase = planReview(WS, { target: NLWT, task: owned.id });
-check(
-  ': a record with a worktree and no baseSha gives a warning, not a calm line',
-  (noBase.warnings ?? []).some(
-    (w) => /the target is a worktree/.test(w) && /has no branch point/.test(w) && /--base/.test(w),
-  ),
-  (noBase.warnings ?? []).join(' | '),
-);
-check(
-  ': the base is honestly named a guess by the default branch in this case',
-  noBase.baseRef === 'origin/main' && /repository default branch/.test(String(noBase.baseLine)),
-  String(noBase.baseLine),
-);
+  const GROUP = path.join(WS, 'repos', 'demo_team');
+  const group = expectThrow(() => planReview(WS, { target: GROUP, title: 'a group folder' }));
+  assert.ok(group.threw);
+  assert.match(group.msg, /clone not found/);
+  assert.doesNotMatch(group.msg, /outside the workspace/);
+  assert.equal(plan.skill, null);
+  assert.match(plan.prompt, /\[critical\|major\|minor\]/);
+});
 
-// --- : one default-branch detector shared by spawn and review ------------------------
-//
-// There used to be two detectors, and they answered differently: spawn's own
-// (now folded into the shared ladder in [standalone.ts](../src/standalone.ts))
-// went `origin/HEAD` → `origin/master` → `origin/main`, review.js went
-// `origin/HEAD` → local `main` → `master`. In a clone where
-// `origin/HEAD` isn't set but both local `main` and `master` exist, the worker branched
-// off `master`, while the reviewer computed the diff from `main` — and the
-// orchestrator's work sitting on `master` went into the worker's diff, i.e. the  bug
-// via a diverged guess.
-const DUAL = path.join(WS, 'repos', 'demo_team', 'dual-default');
-mkdirSync(DUAL, { recursive: true });
-g(DUAL, 'init', '-b', 'master');
-writeFileSync(path.join(DUAL, 'AGENTS.md'), 'Repository rules.\n');
-g(DUAL, 'add', '.');
-g(DUAL, 'commit', '-m', 'init', '-q');
-const D0 = gOut(DUAL, 'rev-parse', 'HEAD');
-// Both local branches are in place, origin/HEAD isn't set, and only master exists from
-// origin: exactly the clone on which the detectors diverged.
-g(DUAL, 'branch', 'main');
-g(DUAL, 'update-ref', 'refs/remotes/origin/master', D0);
-writeFileSync(path.join(DUAL, 'ork.txt'), 'orchestrator work on master\n');
-g(DUAL, 'add', '.');
-g(DUAL, 'commit', '-m', 'orchestrator work', '-q');
-const D1 = gOut(DUAL, 'rev-parse', 'HEAD');
-const DW = path.join(DUAL, '.claude', 'worktrees', 'a2a-dual');
-g(DUAL, 'worktree', 'add', '-q', '-b', 'worktree-a2a-dual', DW, 'master');
-writeFileSync(path.join(DW, 'rabota.txt'), `worker's work\n`);
-g(DW, 'add', '.');
-g(DW, 'commit', '-m', 'work', '-q');
-// A record without baseSha (made by the previous CLI) is the only arrangement in which
-// the base is computed from the default branch instead of taken from the record: it's
-// this one that exposes the detector.
-store.upsertParticipant(
-  home,
-  owned.id,
-  store.participantRecord('worker:dual', {
-    repo: 'demo_team/dual-default',
-    repoAbs: DUAL,
-    worktree: DW,
-    worktreeName: 'a2a-dual',
-    branch: 'worktree-a2a-dual',
-    name: 'Worker: two default branches (0826-1200, dual)',
-  }),
-);
-check(
-  "fixture: spawn would have branched off master — that's how the shared detector chooses it",
-  gOut(DUAL, 'rev-parse', 'master') === D1 && gOut(DUAL, 'rev-parse', 'main') === D0,
-  `master=${gOut(DUAL, 'rev-parse', 'master')} main=${gOut(DUAL, 'rev-parse', 'main')}`,
-);
+await test('Merged default branch advances the comparison base', () => {
+  writeFileSync(path.join(OWN, 'chuzhaya.txt'), 'foreign accepted work\n');
+  git(OWN, 'add', '.');
+  git(OWN, 'commit', '-m', 'foreign work, already accepted into main', '-q');
+  const MERGED = git(OWN, 'rev-parse', 'HEAD');
+  git(W1, 'merge', '--no-edit', '-q', 'main');
+  store.upsertParticipant(home, owned.id, worker('worker:pervyy', W1, 'a2a-pervyy', null, { baseSha: FORK }));
+  assert.equal(git(W1, 'diff', FORK, '--stat').includes('chuzhaya.txt'), true);
 
-// An untracked file with Cyrillic in its name — right here: git returns such a path
-// octal-escaped by default, and the reviewer got a name in its prompt that doesn't
-// exist on disk.
-// english-authoring: input — non-ASCII file names prove that git paths reach the reviewer unescaped
-const UNTRACKED_NOTE = 'новая заметка.txt';
-const TRACKED_NOTE = 'закоммиченная заметка.txt';
-// english-authoring: end
-writeFileSync(path.join(DW, UNTRACKED_NOTE), 'a note\n');
-// And a tracked one too — with the same name the bug reaches the diff body and the
-// --stat summary, and the setting was only applied to one call out of three (review note).
-writeFileSync(path.join(DW, TRACKED_NOTE), 'staged\n');
-g(DW, 'add', TRACKED_NOTE);
-g(DW, 'commit', '-m', 'a staged note', '-q');
+  const merged = planReview(WS, { target: W1, task: owned.id });
+  assert.equal(merged.baseRef, MERGED);
+  assert.doesNotMatch(merged.diff, /chuzhaya\.txt/);
+  assert.match(merged.diff, /pervyy\.txt/);
+  assert.equal(String(merged.baseLine).includes(MERGED), true);
+  assert.equal(String(merged.baseLine).includes(FORK), true);
+  assert.match(merged.baseLine, /was left behind/);
+});
 
-const dual = planReview(WS, { target: DW, task: owned.id });
-check(
-  ': the reviewer computes the base from the same branch spawn branches off',
-  dual.baseRef === D1 && /merge-base with master/.test(String(dual.baseLine)),
-  String(dual.baseLine),
-);
-check(
-  `: the orchestrator's work on master does not land in the worker's diff`,
-  !dual.diff.includes('ork.txt') && dual.diff.includes('rabota.txt'),
-  dual.stat,
-);
-check(
-  `: untracked files go to the reviewer under their own names, not octal-escaped`,
-  dual.untracked.includes(UNTRACKED_NOTE) && !dual.untracked.some((f) => /\\3\d\d/.test(f)),
-  JSON.stringify(dual.untracked),
-);
-check(
-  `: the same name also appears in the reviewer's prompt — it's what it will read`,
-  dual.prompt.includes(UNTRACKED_NOTE),
-  dual.prompt
-    .split('\n')
-    .filter((l) => l.includes(UNTRACKED_NOTE) || /\\3/.test(l))
-    .join(' | '),
-);
-check(
-  "review note: a tracked file's name is not escaped in the diff body or in the summary",
-  dual.diff.includes(TRACKED_NOTE) &&
-    dual.stat.includes(TRACKED_NOTE) &&
-    !/\\3\d\d/.test(dual.diff) &&
-    !/\\3\d\d/.test(dual.stat),
-  `${dual.stat} | ${dual.diff
-    .split('\n')
-    .filter((l) => /^\+\+\+|^---/.test(l))
-    .join(' ')}`,
-);
+const rulesTemplate = path.join(SB, 'rules-template');
+mkdirSync(rulesTemplate);
+git(rulesTemplate, 'init', '-b', 'main');
+writeFileSync(path.join(rulesTemplate, 'AGENTS.md'), 'Repository rules.\n');
+git(rulesTemplate, 'add', 'AGENTS.md');
+git(rulesTemplate, 'commit', '-m', 'init', '-q');
+function rulesRepository(name, branch = 'main') {
+  const repo = path.join(WS, 'repos', 'demo_team', name);
+  cpSync(rulesTemplate, repo, { recursive: true, errorOnExist: true, force: false });
+  if (branch !== 'main') git(repo, 'branch', '-m', branch);
+  return repo;
+}
 
-// --- a computed base isn't always better than a recorded one (review note) -------------
-//
-// Freshness alone doesn't mean accuracy. Two branches where the merge-base is worse
-// than the recorded point: a rewritten local default branch (during the development
-// phase a commit goes straight into main, and amending while workers are live is
-// legitimate) and a worker's branch that's already been merged.
-const REB = path.join(WS, 'repos', 'demo_team', 'rebase-api');
-mkdirSync(REB, { recursive: true });
-g(REB, 'init', '-b', 'main');
-writeFileSync(path.join(REB, 'AGENTS.md'), 'Repository rules.\n');
-g(REB, 'add', '.');
-g(REB, 'commit', '-m', 'init', '-q');
-writeFileSync(path.join(REB, 'ork.txt'), 'orchestrator work\n');
-g(REB, 'add', '.');
-g(REB, 'commit', '-m', 'orchestrator work', '-q');
-const R_FORK = gOut(REB, 'rev-parse', 'HEAD');
-const RW = path.join(REB, '.claude', 'worktrees', 'a2a-reb');
-g(REB, 'worktree', 'add', '-q', '-b', 'worktree-a2a-reb', RW, 'main');
-writeFileSync(path.join(RW, 'rabota.txt'), `worker's work\n`);
-g(RW, 'add', '.');
-g(RW, 'commit', '-m', `worker's work`, '-q');
-store.upsertParticipant(
-  home,
-  owned.id,
-  store.participantRecord('worker:reb', {
-    repo: 'demo_team/rebase-api',
-    repoAbs: REB,
-    worktree: RW,
-    worktreeName: 'a2a-reb',
-    branch: 'worktree-a2a-reb',
-    baseSha: R_FORK,
-    name: 'Worker: a rewritten base (0826-1200, reb)',
-  }),
-);
-g(REB, 'commit', '--amend', '-q', '-m', 'orchestrator work, rewritten');
+await test('A worktree without a fork warns when using origin/main', () => {
+  const NOLOCAL = rulesRepository('no-local-default', 'work');
 
-check(
-  'fixture: the merge-base with the rewritten default branch moved back from the recorded point',
-  gOut(RW, 'merge-base', 'main', 'HEAD') !== R_FORK,
-  `${gOut(RW, 'merge-base', 'main', 'HEAD')} vs ${R_FORK}`,
-);
-const rewound = planReview(WS, { target: RW, task: owned.id });
-check(
-  'review note: the computed base is behind the recorded one — the recorded one is taken',
-  rewound.baseRef === R_FORK,
-  `${rewound.baseRef} vs ${R_FORK}`,
-);
-check(
-  "review note: the orchestrator's work does not come back into the diff",
-  !rewound.diff.includes('ork.txt') && rewound.diff.includes('rabota.txt'),
-  rewound.stat,
-);
-check(
-  'review note: dest names the rewind as already-merged, not rewritten',
-  /work already merged/.test(String(rewound.baseLine)),
-  String(rewound.baseLine),
-);
+  git(NOLOCAL, 'update-ref', 'refs/remotes/origin/main', git(NOLOCAL, 'rev-parse', 'HEAD'));
+  const NLWT = path.join(NOLOCAL, '.claude', 'worktrees', 'a2a-bez-bazy');
+  git(NOLOCAL, 'worktree', 'add', '-q', '-b', 'worktree-a2a-bez-bazy', NLWT, 'work');
+  writeFileSync(path.join(NLWT, 'rabota.txt'), `worker's work\n`);
+  git(NLWT, 'add', '.');
+  git(NLWT, 'commit', '-m', 'work', '-q');
+  store.upsertParticipant(
+    home,
+    owned.id,
+    store.participantRecord('worker:bezbazy', {
+      harness: 'claude',
+      repo: 'demo_team/no-local-default',
+      repoAbs: NOLOCAL,
+      worktree: NLWT,
+      worktreeName: 'a2a-bez-bazy',
+      branch: 'worktree-a2a-bez-bazy',
+      name: 'Worker: no base (0826-1200, bezbazy)',
+    }),
+  );
 
-// The worker's branch was merged into the default branch — the normal end of a run.
-// The merge-base becomes equal to HEAD, and the diff would be empty: re-review after a
-// merge would stop working.
-const MRG = path.join(WS, 'repos', 'demo_team', 'merged-api');
-mkdirSync(MRG, { recursive: true });
-g(MRG, 'init', '-b', 'main');
-writeFileSync(path.join(MRG, 'AGENTS.md'), 'Repository rules.\n');
-g(MRG, 'add', '.');
-g(MRG, 'commit', '-m', 'init', '-q');
-const M_FORK = gOut(MRG, 'rev-parse', 'HEAD');
-const MW = path.join(MRG, '.claude', 'worktrees', 'a2a-mrg');
-g(MRG, 'worktree', 'add', '-q', '-b', 'worktree-a2a-mrg', MW, 'main');
-writeFileSync(path.join(MW, 'sdelano.txt'), `worker's work\n`);
-g(MW, 'add', '.');
-g(MW, 'commit', '-m', `worker's work`, '-q');
-g(MRG, 'merge', '--ff-only', '-q', 'worktree-a2a-mrg');
-store.upsertParticipant(
-  home,
-  owned.id,
-  store.participantRecord('worker:mrg', {
-    repo: 'demo_team/merged-api',
-    repoAbs: MRG,
-    worktree: MW,
-    worktreeName: 'a2a-mrg',
-    branch: 'worktree-a2a-mrg',
-    baseSha: M_FORK,
-    name: 'Worker: a merged branch (0826-1200, mrg)',
-  }),
-);
+  const noBase = planReview(WS, { target: NLWT, task: owned.id });
+  assert.ok(
+    (noBase.warnings ?? []).some(
+      (w) => /the target is a worktree/.test(w) && /has no branch point/.test(w) && /--base/.test(w),
+    ),
+    'a record with a worktree and no baseSha gives a warning, not a calm line',
+  );
+  assert.equal(noBase.baseRef, 'origin/main');
+  assert.match(noBase.baseLine, /repository default branch/);
+});
 
-check(
-  `fixture: after the merge, the merge-base with the default branch equals the worker's HEAD`,
-  gOut(MW, 'merge-base', 'main', 'HEAD') === gOut(MW, 'rev-parse', 'HEAD'),
-);
-const mergedBack = planReview(WS, { target: MW, task: owned.id });
-check(
-  'review note: a merged branch is reviewed from the recorded point instead of yielding an empty diff',
-  mergedBack.baseRef === M_FORK && mergedBack.diff.includes('sdelano.txt'),
-  `${mergedBack.baseRef} · ${mergedBack.stat}`,
-);
-check(
-  'review note: the base line says the work is already merged',
-  /work already merged/.test(String(mergedBack.baseLine)),
-  String(mergedBack.baseLine),
-);
+await test('Remote HEAD wins over competing default branches', () => {
+  const DUAL = rulesRepository('dual-default', 'master');
 
-// The same merged branch, but there's no branch point in the journal: the diff is
-// honestly empty, and the command says why — "no changes — nothing to review" without
-// an explanation would be a lie.
-store.upsertParticipant(
-  home,
-  owned.id,
-  store.participantRecord('worker:mrg', {
-    repo: 'demo_team/merged-api',
-    repoAbs: MRG,
-    worktree: MW,
-    worktreeName: 'a2a-mrg',
-    branch: 'worktree-a2a-mrg',
-    name: 'Worker: a merged branch (0826-1200, mrg)',
-  }),
-);
-const mergedNoBase = planReview(WS, { target: MW, task: owned.id });
-check(
-  'review note: an empty diff on a merged branch is explained, not passed off as no work at all',
-  (mergedNoBase.warnings ?? []).some((w) => /matches/.test(w) && /--base/.test(w)) ||
-    /matches/.test(String(mergedNoBase.baseLine)),
-  `${(mergedNoBase.warnings ?? []).join(' | ')} · ${mergedNoBase.baseLine}`,
-);
+  const D0 = git(DUAL, 'rev-parse', 'HEAD');
+  git(DUAL, 'branch', 'main');
+  git(DUAL, 'update-ref', 'refs/remotes/origin/master', D0);
+  writeFileSync(path.join(DUAL, 'ork.txt'), 'orchestrator work on master\n');
+  git(DUAL, 'add', '.');
+  git(DUAL, 'commit', '-m', 'orchestrator work', '-q');
+  const D1 = git(DUAL, 'rev-parse', 'HEAD');
+  const DW = path.join(DUAL, '.claude', 'worktrees', 'a2a-dual');
+  git(DUAL, 'worktree', 'add', '-q', '-b', 'worktree-a2a-dual', DW, 'master');
+  writeFileSync(path.join(DW, 'rabota.txt'), `worker's work\n`);
+  git(DW, 'add', '.');
+  git(DW, 'commit', '-m', 'work', '-q');
+  store.upsertParticipant(
+    home,
+    owned.id,
+    store.participantRecord('worker:dual', {
+      harness: 'claude',
+      repo: 'demo_team/dual-default',
+      repoAbs: DUAL,
+      worktree: DW,
+      worktreeName: 'a2a-dual',
+      branch: 'worktree-a2a-dual',
+      name: 'Worker: two default branches (0826-1200, dual)',
+    }),
+  );
+  assert.equal(git(DUAL, 'rev-parse', 'master'), D1);
+  assert.equal(git(DUAL, 'rev-parse', 'main'), D0);
+  // english-authoring: input — preserve Unicode bytes
+  const UNTRACKED_NOTE = 'новая заметка.txt';
+  const TRACKED_NOTE = 'закоммиченная заметка.txt';
+  // english-authoring: end
+  writeFileSync(path.join(DW, UNTRACKED_NOTE), 'a note\n');
+  writeFileSync(path.join(DW, TRACKED_NOTE), 'staged\n');
+  git(DW, 'add', TRACKED_NOTE);
+  git(DW, 'commit', '-m', 'a staged note', '-q');
 
-// A fresh worktree where the worker hasn't committed anything yet: HEAD equals the
-// default branch's tip and the recorded point at the same time. "work already merged"
-// would be a lie here — nothing went into the default branch (review note).
-const untouched = planReview(WS, { target: W3, task: owned.id });
-check(
-  `review note: for a worker with not a single commit, the base line does not promise merged work`,
-  untouched.baseRef === FORK &&
-    !/already merged/.test(String(untouched.baseLine)) &&
-    /worktree branch point of worker:tretiy/.test(String(untouched.baseLine)),
-  String(untouched.baseLine),
-);
-// PB-225 contract 1: the subject lists every file the REVIEWED address attached — name,
-// type and time — not only the two schema-shaped records. Both reviewers of the 2026-09-16
-// run reported "no mutation probe on record" while the probe transcript sat in this folder
-// as an `evidence.md` the subject never named. The list is taken from the journal, which
-// binds sender to artifact, so a file cannot be attached and stay invisible here.
+  const dual = planReview(WS, { target: DW, task: owned.id });
+  assert.equal(dual.baseRef, D1);
+  assert.match(dual.baseLine, /merge-base with master/);
+  assert.doesNotMatch(dual.diff, /ork\.txt/);
+  assert.match(dual.diff, /rabota\.txt/);
+  assert.equal(dual.untracked.includes(UNTRACKED_NOTE), true);
+  assert.ok(
+    !dual.untracked.some((f) => /\\3\d\d/.test(f)),
+    `untracked files go to the reviewer under their own names, not octal-escaped`,
+  );
+  assert.equal(dual.prompt.includes(UNTRACKED_NOTE), true);
+  assert.equal(dual.diff.includes(TRACKED_NOTE), true);
+  assert.equal(dual.stat.includes(TRACKED_NOTE), true);
+  assert.doesNotMatch(dual.diff, /\\3\d\d/);
+  assert.doesNotMatch(dual.stat, /\\3\d\d/);
+});
+
+await test('A rewound default cannot hide worker changes', () => {
+  const REB = rulesRepository('rebase-api');
+
+  writeFileSync(path.join(REB, 'ork.txt'), 'orchestrator work\n');
+  git(REB, 'add', '.');
+  git(REB, 'commit', '-m', 'orchestrator work', '-q');
+  const R_FORK = git(REB, 'rev-parse', 'HEAD');
+  const RW = path.join(REB, '.claude', 'worktrees', 'a2a-reb');
+  git(REB, 'worktree', 'add', '-q', '-b', 'worktree-a2a-reb', RW, 'main');
+  writeFileSync(path.join(RW, 'rabota.txt'), `worker's work\n`);
+  git(RW, 'add', '.');
+  git(RW, 'commit', '-m', `worker's work`, '-q');
+  store.upsertParticipant(
+    home,
+    owned.id,
+    store.participantRecord('worker:reb', {
+      harness: 'claude',
+      repo: 'demo_team/rebase-api',
+      repoAbs: REB,
+      worktree: RW,
+      worktreeName: 'a2a-reb',
+      branch: 'worktree-a2a-reb',
+      baseSha: R_FORK,
+      name: 'Worker: a rewritten base (0826-1200, reb)',
+    }),
+  );
+  git(REB, 'commit', '--amend', '-q', '-m', 'orchestrator work, rewritten');
+  assert.notEqual(git(RW, 'merge-base', 'main', 'HEAD'), R_FORK);
+
+  const rewound = planReview(WS, { target: RW, task: owned.id });
+  assert.equal(rewound.baseRef, R_FORK);
+  assert.doesNotMatch(rewound.diff, /ork\.txt/);
+  assert.match(rewound.diff, /rabota\.txt/);
+  assert.match(rewound.baseLine, /work already merged/);
+});
+
+await test('Merged branches keep their original comparison point', () => {
+  const MRG = rulesRepository('merged-api');
+
+  const M_FORK = git(MRG, 'rev-parse', 'HEAD');
+  const MW = path.join(MRG, '.claude', 'worktrees', 'a2a-mrg');
+  git(MRG, 'worktree', 'add', '-q', '-b', 'worktree-a2a-mrg', MW, 'main');
+  writeFileSync(path.join(MW, 'sdelano.txt'), `worker's work\n`);
+  git(MW, 'add', '.');
+  git(MW, 'commit', '-m', `worker's work`, '-q');
+  git(MRG, 'merge', '--ff-only', '-q', 'worktree-a2a-mrg');
+  store.upsertParticipant(
+    home,
+    owned.id,
+    store.participantRecord('worker:mrg', {
+      harness: 'claude',
+      repo: 'demo_team/merged-api',
+      repoAbs: MRG,
+      worktree: MW,
+      worktreeName: 'a2a-mrg',
+      branch: 'worktree-a2a-mrg',
+      baseSha: M_FORK,
+      name: 'Worker: a merged branch (0826-1200, mrg)',
+    }),
+  );
+  assert.equal(git(MW, 'merge-base', 'main', 'HEAD'), git(MW, 'rev-parse', 'HEAD'));
+
+  const mergedBack = planReview(WS, { target: MW, task: owned.id });
+  assert.equal(mergedBack.baseRef, M_FORK);
+  assert.match(mergedBack.diff, /sdelano\.txt/);
+  assert.match(mergedBack.baseLine, /work already merged/);
+  store.upsertParticipant(
+    home,
+    owned.id,
+    store.participantRecord('worker:mrg', {
+      harness: 'claude',
+      repo: 'demo_team/merged-api',
+      repoAbs: MRG,
+      worktree: MW,
+      worktreeName: 'a2a-mrg',
+      branch: 'worktree-a2a-mrg',
+      name: 'Worker: a merged branch (0826-1200, mrg)',
+    }),
+  );
+
+  const mergedNoBase = planReview(WS, { target: MW, task: owned.id });
+  assert.ok(
+    (mergedNoBase.warnings ?? []).some((w) => /matches/.test(w) && /--base/.test(w)) ||
+      /matches/.test(String(mergedNoBase.baseLine)),
+    'an empty diff on a merged branch is explained, not passed off as no work at all',
+  );
+});
+
+await test('Untouched worktrees remain empty', () => {
+  const untouched = planReview(WS, { target: W3, task: owned.id });
+  assert.equal(untouched.baseRef, FORK);
+  assert.doesNotMatch(untouched.baseLine, /already merged/);
+  assert.match(untouched.baseLine, /worktree branch point of worker:tretiy/);
+});
+
 const EVIDENCE = path.join(SB, 'evidence.md');
 writeFileSync(EVIDENCE, 'thirteen probes, line by line\n');
 const ATTACHED_GATES = path.join(SB, 'gates-pervyy.json');
@@ -3681,81 +2579,48 @@ store.sendMessage(home, owned.id, {
   body: 'foreign',
   artifactPath: FOREIGN_EVIDENCE,
 });
-const attachedPlan = planReview(WS, { target: W1, task: owned.id });
-const evidenceLine =
-  String(attachedPlan.prompt)
-    .split('\n')
-    .find((line) => line.startsWith('- ') && line.includes('evidence.md')) ?? '';
-check(
-  'PB-225: an attached evidence.md enters the subject with its name, its type and its time',
-  evidenceLine.includes(path.join(store.filesDir(home, owned.id), 'evidence.md')) &&
-    / — other — /.test(evidenceLine) &&
-    /\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*$/.test(evidenceLine),
-  evidenceLine || String(attachedPlan.prompt),
-);
-check(
-  'PB-225: the two records keep their own type in that list, and their own blocks below it',
-  /- .*gates-pervyy\.json — gate record — /.test(String(attachedPlan.prompt)) &&
-    /Gate records attached to this task, read them/.test(String(attachedPlan.prompt)),
-  String(attachedPlan.attachments?.files.map((a) => `${path.basename(a.path)}:${a.kind}`).join(' ')),
-);
-check(
-  "PB-225: a file another address attached is not the reviewed address's evidence and is not listed",
-  !/chuzhoe\.md/.test(String(attachedPlan.prompt)) && !/chuzhoe\.md/.test(String(attachedPlan.reReview)),
-  String(attachedPlan.attachments?.files.map((a) => path.basename(a.path)).join(' ')),
-);
-check(
-  'PB-225: the contract is quoted word for word, and the re-review carries the same list',
-  String(attachedPlan.prompt).includes(ATTACHMENT_CONTRACT) &&
-    String(attachedPlan.reReview).includes(ATTACHMENT_CONTRACT) &&
-    String(attachedPlan.reReview).includes(path.join(store.filesDir(home, owned.id), 'evidence.md')),
-  `prompt=${String(attachedPlan.prompt).includes(ATTACHMENT_CONTRACT)} reReview=${String(attachedPlan.reReview).includes(ATTACHMENT_CONTRACT)}`,
-);
-// An address that attached nothing is said so out loud: an omitted block reads as "nothing
-// attached", which is the very report the contract exists to make impossible.
-const emptyPlan = planReview(WS, { target: W3, task: owned.id });
-check(
-  'PB-225: an address with no attachments gets the whole list rather than a silent gap',
-  new RegExp(`worker:tretiy attached nothing as of ${emptyPlan.snapshot.at}`).test(String(emptyPlan.prompt)) &&
-    Array.isArray(emptyPlan.attachments?.files) &&
-    emptyPlan.attachments.files.length === 0,
-  JSON.stringify(emptyPlan.attachments),
-);
 
-// PB-225 round 1: the list is read at plan time, like the diff beside it. Present tense here
-// promises a completeness the snapshot cannot have — a file attached a minute later is invisible
-// to this round, and the reviewer that trusted "the whole list" files the same false major.
-check(
-  'PB-225: the list names the moment it was read, and what a later attachment needs',
-  String(attachedPlan.prompt).includes(`attached these as of ${attachedPlan.snapshot.at}`) &&
-    /attached after that moment reaches you only with a re-review/.test(String(attachedPlan.prompt)) &&
-    String(attachedPlan.reReview).includes(`attached these as of ${attachedPlan.snapshot.at}`),
-  String(attachedPlan.prompt)
-    .split('\n')
-    .find((l) => /attached these as of/.test(l)) ?? '',
-);
+await test('Worker evidence stays scoped to the owning assignment', () => {
+  const attachedPlan = planReview(WS, { target: W1, task: owned.id });
+  const evidenceLine =
+    String(attachedPlan.prompt)
+      .split('\n')
+      .find((line) => line.startsWith('- ') && line.includes('evidence.md')) ?? '';
+  assert.equal(evidenceLine.includes(path.join(store.filesDir(home, owned.id), 'evidence.md')), true);
+  assert.match(evidenceLine, / — other — /);
+  assert.match(evidenceLine, /\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*$/);
+  assert.match(attachedPlan.prompt, /- .*gates-pervyy\.json — gate record — /);
+  assert.match(attachedPlan.prompt, /Gate records attached to this task, read them/);
+  assert.doesNotMatch(attachedPlan.prompt, /chuzhoe\.md/);
+  assert.doesNotMatch(attachedPlan.reReview, /chuzhoe\.md/);
+  assert.equal(String(attachedPlan.prompt).includes(ATTACHMENT_CONTRACT), true);
+  assert.equal(String(attachedPlan.reReview).includes(ATTACHMENT_CONTRACT), true);
+  assert.equal(String(attachedPlan.reReview).includes(path.join(store.filesDir(home, owned.id), 'evidence.md')), true);
 
-// The order is the order of SENDING, and evidence.md was sent before gates-pervyy.json.
-check(
-  'PB-225: the list holds send order, oldest first',
-  String(attachedPlan.prompt).indexOf('evidence.md — other') <
-    String(attachedPlan.prompt).indexOf('gates-pervyy.json — gate record'),
-  String(attachedPlan.attachments?.files.map((a) => path.basename(a.path)).join(' → ')),
-);
+  const emptyPlan = planReview(WS, { target: W3, task: owned.id });
+  assert.ok(
+    new RegExp(`worker:tretiy attached nothing as of ${emptyPlan.snapshot.at}`).test(String(emptyPlan.prompt)),
+    'an address with no attachments gets the whole list rather than a silent gap',
+  );
+  assert.ok(Array.isArray(emptyPlan.attachments?.files));
+  assert.equal(emptyPlan.attachments.files.length, 0);
+  assert.equal(String(attachedPlan.prompt).includes(`attached these as of ${attachedPlan.snapshot.at}`), true);
+  assert.match(attachedPlan.prompt, /attached after that moment reaches you only with a re-review/);
+  assert.equal(String(attachedPlan.reReview).includes(`attached these as of ${attachedPlan.snapshot.at}`), true);
+  assert.ok(
+    String(attachedPlan.prompt).indexOf('evidence.md — other') <
+      String(attachedPlan.prompt).indexOf('gates-pervyy.json — gate record'),
+    'the list holds send order, oldest first',
+  );
 
-// The third branch: the main clone is nobody's worktree, so no address is the reviewed one. An
-// empty list there would be a lie — the subject says why there is none instead.
-const noOwnerPlan = planReview(WS, { target: REPO, task: task.id });
-check(
-  'PB-225: a subject that is no participant worktree is told why there is no list, not given an empty one',
-  /This subject is not a participant worktree/.test(String(noOwnerPlan.prompt)) &&
-    noOwnerPlan.attachments === null &&
-    !/attached nothing as of/.test(String(noOwnerPlan.prompt)),
-  String(noOwnerPlan.attachments),
-);
+  const noOwnerPlan = planReview(WS, { target: REPO, task: task.id });
+  assert.match(noOwnerPlan.prompt, /This subject is not a participant worktree/);
+  assert.equal(noOwnerPlan.attachments, null);
+  assert.doesNotMatch(noOwnerPlan.prompt, /attached nothing as of/);
+});
 
 const SEAT_WT = path.join(REPO, '.claude', 'worktrees', 'a2a-seat');
-g(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-seat', SEAT_WT, 'main');
+git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-seat', SEAT_WT, 'main');
 function seatWorker(task, slug) {
   store.upsertParticipant(
     home,
@@ -3768,7 +2633,6 @@ function seatWorker(task, slug) {
     }),
   );
 }
-
 function seatApprover(task, address, started) {
   store.upsertParticipant(
     home,
@@ -3780,154 +2644,135 @@ function seatApprover(task, address, started) {
     }),
   );
 }
-
 function seatEvidence(task, from, file, body, contents) {
   const artifactPath = path.join(SB, file);
   writeFileSync(artifactPath, contents);
   store.sendMessage(home, task.id, { from, to: 'orchestrator', type: 'artifact', body, artifactPath });
 }
 
-const seatTask = store.createTask(home, { id: 'pb250-seat', title: 'approver seat' });
-seatWorker(seatTask, 'seat');
-seatApprover(seatTask, 'approver:seat', '2026-09-25T12:00:00.000Z');
-seatEvidence(seatTask, 'approver:seat', 'approver-evidence.md', 'probe', 'approver probe\n');
-seatEvidence(seatTask, 'worker:seat', 'worker-seat.md', 'worker', 'worker probe\n');
-const seatPlan = planReview(WS, { target: REPO, task: seatTask.id });
-check(
-  'PB-250: a clone-root subject lists the one approver attachments by name, type and time',
-  seatPlan.reviewedAddress === 'approver:seat' &&
-    seatPlan.attachmentSeat?.kind === 'one' &&
-    /This subject selects approver:seat as its recorded approver/.test(String(seatPlan.prompt)) &&
-    /approver:seat attached these as of/.test(String(seatPlan.prompt)) &&
-    /approver-evidence\.md — other — /.test(String(seatPlan.prompt)) &&
-    String(seatPlan.reReview).includes('approver-evidence.md') &&
-    !/worker-seat\.md/.test(String(seatPlan.prompt)),
-  String(seatPlan.prompt)
-    .split('\n')
-    .find((line) => line.includes('approver-evidence')) ?? String(seatPlan.reviewedAddress),
-);
-const workerSeatPlan = planReview(WS, { target: SEAT_WT, task: seatTask.id });
-check(
-  'PB-250: a worker worktree stays that worker list when an approver recorded the same path',
-  workerSeatPlan.reviewedAddress === 'worker:seat' &&
-    workerSeatPlan.attachmentSeat === null &&
-    /worker:seat attached these as of/.test(String(workerSeatPlan.prompt)) &&
-    /The approver approver:seat recorded this worktree/.test(String(workerSeatPlan.prompt)) &&
-    /approver:seat attached these as of/.test(String(workerSeatPlan.prompt)) &&
-    /approver-evidence\.md — other — /.test(String(workerSeatPlan.prompt)) &&
+await test('Approver and worker seats keep their own evidence', () => {
+  const seatTask = store.createTask(home, { id: 'pb250-seat', title: 'approver seat' });
+  seatWorker(seatTask, 'seat');
+  seatApprover(seatTask, 'approver:seat', '2026-09-25T12:00:00.000Z');
+  seatEvidence(seatTask, 'approver:seat', 'approver-evidence.md', 'probe', 'approver probe\n');
+  seatEvidence(seatTask, 'worker:seat', 'worker-seat.md', 'worker', 'worker probe\n');
+
+  const seatPlan = planReview(WS, { target: REPO, task: seatTask.id });
+  assert.equal(seatPlan.reviewedAddress, 'approver:seat');
+  assert.equal(seatPlan.attachmentSeat?.kind, 'one');
+  assert.match(seatPlan.prompt, /This subject selects approver:seat as its recorded approver/);
+  assert.match(seatPlan.prompt, /approver:seat attached these as of/);
+  assert.match(seatPlan.prompt, /approver-evidence\.md — other — /);
+  assert.equal(String(seatPlan.reReview).includes('approver-evidence.md'), true);
+  assert.doesNotMatch(seatPlan.prompt, /worker-seat\.md/);
+
+  const workerSeatPlan = planReview(WS, { target: SEAT_WT, task: seatTask.id });
+  assert.equal(workerSeatPlan.reviewedAddress, 'worker:seat');
+  assert.equal(workerSeatPlan.attachmentSeat, null);
+  assert.match(workerSeatPlan.prompt, /worker:seat attached these as of/);
+  assert.match(workerSeatPlan.prompt, /The approver approver:seat recorded this worktree/);
+  assert.match(workerSeatPlan.prompt, /approver:seat attached these as of/);
+  assert.match(workerSeatPlan.prompt, /approver-evidence\.md — other — /);
+  assert.ok(
     String(workerSeatPlan.prompt).indexOf('worker:seat attached these') <
-      String(workerSeatPlan.prompt).indexOf('The approver approver:seat recorded this worktree') &&
-    !/one approver whose recorded repository/.test(String(workerSeatPlan.prompt)),
-  String(workerSeatPlan.prompt)
-    .split('\n')
-    .find((line) => line.includes('recorded this worktree')) ?? String(workerSeatPlan.reviewedAddress),
-);
-seatApprover(seatTask, 'approver:later', '2026-09-25T18:00:00.000Z');
-seatEvidence(seatTask, 'approver:later', 'later-evidence.md', 'later', 'later probe\n');
-const latestPlan = planReview(WS, { target: REPO, task: seatTask.id });
-check(
-  'PB-250: several approvers at one clone root take the latest lift and name the others',
-  latestPlan.reviewedAddress === 'approver:later' &&
-    latestPlan.attachmentSeat?.kind === 'latest' &&
-    /the latest lifted/.test(String(latestPlan.prompt)) &&
-    /approver:seat \(started 2026-09-25T12:00:00.000Z\)/.test(String(latestPlan.prompt)) &&
-    /later-evidence\.md — other — /.test(String(latestPlan.prompt)) &&
-    !/approver-evidence\.md/.test(String(latestPlan.prompt)),
-  String(latestPlan.attachmentSeat?.detail),
-);
-const besideLatest = planReview(WS, { target: SEAT_WT, task: seatTask.id });
-check(
-  'PB-250: a worktree subject lists the latest approver after the worker list',
-  besideLatest.reviewedAddress === 'worker:seat' &&
-    besideLatest.approverBeside?.kind === 'latest' &&
-    /worker:seat attached these as of/.test(String(besideLatest.prompt)) &&
-    /The approver list is approver:later, the latest lifted/.test(String(besideLatest.prompt)) &&
-    /later-evidence\.md — other — /.test(String(besideLatest.prompt)) &&
-    !/approver-evidence\.md/.test(String(besideLatest.prompt)) &&
+      String(workerSeatPlan.prompt).indexOf('The approver approver:seat recorded this worktree'),
+    'a worker worktree stays that worker list when an approver recorded the same path',
+  );
+  assert.doesNotMatch(workerSeatPlan.prompt, /one approver whose recorded repository/);
+  seatApprover(seatTask, 'approver:later', '2026-09-25T18:00:00.000Z');
+  seatEvidence(seatTask, 'approver:later', 'later-evidence.md', 'later', 'later probe\n');
+
+  const latestPlan = planReview(WS, { target: REPO, task: seatTask.id });
+  assert.equal(latestPlan.reviewedAddress, 'approver:later');
+  assert.equal(latestPlan.attachmentSeat?.kind, 'latest');
+  assert.match(latestPlan.prompt, /the latest lifted/);
+  assert.match(latestPlan.prompt, /approver:seat \(started 2026-09-25T12:00:00.000Z\)/);
+  assert.match(latestPlan.prompt, /later-evidence\.md — other — /);
+  assert.doesNotMatch(latestPlan.prompt, /approver-evidence\.md/);
+
+  const besideLatest = planReview(WS, { target: SEAT_WT, task: seatTask.id });
+  assert.equal(besideLatest.reviewedAddress, 'worker:seat');
+  assert.equal(besideLatest.approverBeside?.kind, 'latest');
+  assert.match(besideLatest.prompt, /worker:seat attached these as of/);
+  assert.match(besideLatest.prompt, /The approver list is approver:later, the latest lifted/);
+  assert.match(besideLatest.prompt, /later-evidence\.md — other — /);
+  assert.doesNotMatch(besideLatest.prompt, /approver-evidence\.md/);
+  assert.ok(
     String(besideLatest.prompt).indexOf('worker:seat attached these') <
       String(besideLatest.prompt).indexOf('The approver list is approver:later'),
-  String(besideLatest.approverBeside?.detail),
-);
-const tieTask = store.createTask(home, { id: 'pb250-tie', title: 'approver tie' });
-seatWorker(tieTask, 'tie');
-seatEvidence(tieTask, 'worker:tie', 'tie-worker.md', 'worker', 'worker tie\n');
-for (const slug of ['one', 'two']) {
-  seatApprover(tieTask, `approver:${slug}`, '2026-09-25T12:00:00.000Z');
-}
-const tiePlan = planReview(WS, { target: REPO, task: tieTask.id });
-check(
-  'PB-250: a tie between approvers at one clone root does not pick a reviewed address',
-  tiePlan.attachmentSeat?.kind === 'several' &&
-    tiePlan.attachments === null &&
-    tiePlan.reviewedAddress === null &&
-    /does not pick a reviewed address/.test(String(tiePlan.prompt)) &&
-    /approver:one \(started/.test(String(tiePlan.prompt)) &&
-    /approver:two \(started/.test(String(tiePlan.prompt)) &&
-    !/This subject is not a participant worktree/.test(String(tiePlan.prompt)),
-  String(tiePlan.prompt)
-    .split('\n')
-    .find((line) => /approvers lifted/.test(line)) ?? '',
-);
-const tieWt = planReview(WS, { target: SEAT_WT, task: tieTask.id });
-check(
-  "PB-250: a tie at the worktree builds no approver list and keeps the worker's",
-  tieWt.reviewedAddress === 'worker:tie' &&
-    tieWt.approverBeside?.kind === 'several' &&
-    tieWt.approverFiles === null &&
-    /no approver attachment list is built/.test(String(tieWt.prompt)) &&
-    /worker:tie attached these as of/.test(String(tieWt.prompt)) &&
-    /tie-worker\.md — other — /.test(String(tieWt.prompt)),
-  String(tieWt.approverBeside?.detail),
-);
-const bareTask = store.createTask(home, { id: 'pb250-bare', title: 'approver without started' });
-seatWorker(bareTask, 'bare');
-seatEvidence(bareTask, 'worker:bare', 'bare-worker.md', 'worker', 'worker bare\n');
-seatApprover(bareTask, 'approver:stamped', '2026-09-25T12:00:00.000Z');
-seatApprover(bareTask, 'approver:bare');
-const barePlan = planReview(WS, { target: REPO, task: bareTask.id });
-check(
-  'PB-250: an approver with no started stamp does not take the seat',
-  barePlan.attachmentSeat?.kind === 'several' &&
-    barePlan.attachments === null &&
-    barePlan.reviewedAddress === null &&
-    /approver:bare/.test(String(barePlan.prompt)) &&
-    /approver:stamped \(started/.test(String(barePlan.prompt)) &&
-    /does not pick a reviewed address/.test(String(barePlan.prompt)),
-  String(barePlan.attachmentSeat?.detail),
-);
-const bareWt = planReview(WS, { target: SEAT_WT, task: bareTask.id });
-check(
-  'PB-250: a missing started stamp at the worktree builds no approver list',
-  bareWt.reviewedAddress === 'worker:bare' &&
-    bareWt.approverBeside?.kind === 'several' &&
-    bareWt.approverFiles === null &&
-    /no approver attachment list is built/.test(String(bareWt.prompt)) &&
-    /worker:bare attached these as of/.test(String(bareWt.prompt)) &&
-    /bare-worker\.md — other — /.test(String(bareWt.prompt)),
-  String(bareWt.approverBeside?.detail),
-);
-const quietTask = store.createTask(home, { id: 'pb250-quiet', title: 'approver attached nothing' });
-seatWorker(quietTask, 'quiet');
-seatEvidence(quietTask, 'worker:quiet', 'quiet-worker.md', 'worker', 'worker quiet\n');
-seatApprover(quietTask, 'approver:quiet', '2026-09-25T12:00:00.000Z');
-const quietPlan = planReview(WS, { target: SEAT_WT, task: quietTask.id });
-check(
-  'PB-250: a worktree approver that attached nothing says so',
-  quietPlan.reviewedAddress === 'worker:quiet' &&
-    quietPlan.approverBeside?.kind === 'one' &&
-    /worker:quiet attached these as of/.test(String(quietPlan.prompt)) &&
-    /approver:quiet attached nothing as of/.test(String(quietPlan.prompt)) &&
-    /whole approver list/.test(String(quietPlan.prompt)) &&
+    'a worktree subject lists the latest approver after the worker list',
+  );
+});
+
+await test('Tied seats cannot lend evidence', () => {
+  const tieTask = store.createTask(home, { id: 'pb250-tie', title: 'approver tie' });
+  seatWorker(tieTask, 'tie');
+  seatEvidence(tieTask, 'worker:tie', 'tie-worker.md', 'worker', 'worker tie\n');
+  for (const slug of ['one', 'two']) {
+    seatApprover(tieTask, `approver:${slug}`, '2026-09-25T12:00:00.000Z');
+  }
+
+  const tiePlan = planReview(WS, { target: REPO, task: tieTask.id });
+  assert.equal(tiePlan.attachmentSeat?.kind, 'several');
+  assert.equal(tiePlan.attachments, null);
+  assert.equal(tiePlan.reviewedAddress, null);
+  assert.match(tiePlan.prompt, /does not pick a reviewed address/);
+  assert.match(tiePlan.prompt, /approver:one \(started/);
+  assert.match(tiePlan.prompt, /approver:two \(started/);
+  assert.doesNotMatch(tiePlan.prompt, /This subject is not a participant worktree/);
+
+  const tieWt = planReview(WS, { target: SEAT_WT, task: tieTask.id });
+  assert.equal(tieWt.reviewedAddress, 'worker:tie');
+  assert.equal(tieWt.approverBeside?.kind, 'several');
+  assert.equal(tieWt.approverFiles, null);
+  assert.match(tieWt.prompt, /no approver attachment list is built/);
+  assert.match(tieWt.prompt, /worker:tie attached these as of/);
+  assert.match(tieWt.prompt, /tie-worker\.md — other — /);
+});
+
+await test('Seats without a matching checkout do not claim evidence', () => {
+  const bareTask = store.createTask(home, { id: 'pb250-bare', title: 'approver without started' });
+  seatWorker(bareTask, 'bare');
+  seatEvidence(bareTask, 'worker:bare', 'bare-worker.md', 'worker', 'worker bare\n');
+  seatApprover(bareTask, 'approver:stamped', '2026-09-25T12:00:00.000Z');
+  seatApprover(bareTask, 'approver:bare');
+
+  const barePlan = planReview(WS, { target: REPO, task: bareTask.id });
+  assert.equal(barePlan.attachmentSeat?.kind, 'several');
+  assert.equal(barePlan.attachments, null);
+  assert.equal(barePlan.reviewedAddress, null);
+  assert.match(barePlan.prompt, /approver:bare/);
+  assert.match(barePlan.prompt, /approver:stamped \(started/);
+  assert.match(barePlan.prompt, /does not pick a reviewed address/);
+
+  const bareWt = planReview(WS, { target: SEAT_WT, task: bareTask.id });
+  assert.equal(bareWt.reviewedAddress, 'worker:bare');
+  assert.equal(bareWt.approverBeside?.kind, 'several');
+  assert.equal(bareWt.approverFiles, null);
+  assert.match(bareWt.prompt, /no approver attachment list is built/);
+  assert.match(bareWt.prompt, /worker:bare attached these as of/);
+  assert.match(bareWt.prompt, /bare-worker\.md — other — /);
+});
+
+await test('An empty seat does not inherit foreign evidence', () => {
+  const quietTask = store.createTask(home, { id: 'pb250-quiet', title: 'approver attached nothing' });
+  seatWorker(quietTask, 'quiet');
+  seatEvidence(quietTask, 'worker:quiet', 'quiet-worker.md', 'worker', 'worker quiet\n');
+  seatApprover(quietTask, 'approver:quiet', '2026-09-25T12:00:00.000Z');
+
+  const quietPlan = planReview(WS, { target: SEAT_WT, task: quietTask.id });
+  assert.equal(quietPlan.reviewedAddress, 'worker:quiet');
+  assert.equal(quietPlan.approverBeside?.kind, 'one');
+  assert.match(quietPlan.prompt, /worker:quiet attached these as of/);
+  assert.match(quietPlan.prompt, /approver:quiet attached nothing as of/);
+  assert.match(quietPlan.prompt, /whole approver list/);
+  assert.ok(
     String(quietPlan.prompt).indexOf('worker:quiet attached these') <
       String(quietPlan.prompt).indexOf('approver:quiet attached nothing'),
-  String(quietPlan.prompt)
-    .split('\n')
-    .find((line) => line.includes('whole approver list')) ?? '',
-);
+    'a worktree approver that attached nothing says so',
+  );
+});
 
-// An artifact record that cannot be read drops its file out of the list. Silently is the one way
-// it must not go: the message is in the journal, the file may be on disk, and a short list that
-// says nothing is the defect PB-225 exists against, one layer down.
 const brokenArtifactDir = path.join(store.taskDir(home, owned.id), 'artifacts');
 const artifactRecordOf = (filename) =>
   readdirSync(brokenArtifactDir)
@@ -3940,240 +2785,160 @@ const foreignArtifactBody = readFileSync(foreignArtifactFile, 'utf8');
 const gatesArtifactFile = artifactRecordOf('gates-pervyy.json');
 const gatesArtifactBody = readFileSync(gatesArtifactFile, 'utf8');
 const attic = (f) => path.join(store.brokenArtifactsDir(home, owned.id), path.basename(f));
-// Two of the reviewed address's records break and one of ANOTHER address's does: with only one
-// broken the scoping check would pass for a list that never scoped at all. `gates-pervyy.json`
-// is one of the two because the gate block reads the folder and will still name it.
-for (const f of [brokenArtifactFile, gatesArtifactFile, foreignArtifactFile]) writeFileSync(f, '{ not json\n');
-const brokenPlan = planReview(WS, { target: W1, task: owned.id });
-check(
-  'PB-225: an unreadable artifact record makes the list short OUT LOUD, not silently',
-  /artifact record\(s\) of that address could not be read, so the list may be short/.test(String(brokenPlan.prompt)) &&
-    !/evidence\.md/.test(String(brokenPlan.prompt)),
-  JSON.stringify(brokenPlan.attachments?.broken),
-);
-// Another address's unreadable record is not a gap in THIS list: the subject is one address.
-check(
-  'PB-225: the short-list warning is scoped to the reviewed address',
-  brokenPlan.attachments.broken.length === 2 &&
+
+await test('Corrupt and swept artifacts cannot be presented as verified', (t) => {
+  function restoreRecords() {
+    writeFileSync(brokenArtifactFile, brokenArtifactBody);
+    writeFileSync(gatesArtifactFile, gatesArtifactBody);
+    writeFileSync(foreignArtifactFile, foreignArtifactBody);
+    for (const f of [brokenArtifactFile, gatesArtifactFile, foreignArtifactFile]) rmSync(attic(f), { force: true });
+  }
+  t.after(restoreRecords);
+  for (const f of [brokenArtifactFile, gatesArtifactFile, foreignArtifactFile]) writeFileSync(f, '{ not json\n');
+
+  const brokenPlan = planReview(WS, { target: W1, task: owned.id });
+  assert.match(brokenPlan.prompt, /artifact record\(s\) of that address could not be read, so the list may be short/);
+  assert.doesNotMatch(brokenPlan.prompt, /evidence\.md/);
+  assert.equal(brokenPlan.attachments.broken.length, 2);
+  assert.ok(
     brokenPlan.attachments.broken.every((n) =>
       [brokenArtifactFile, gatesArtifactFile].some((f) => n.includes(path.basename(f, '.json'))),
-    ) &&
+    ),
+    'the short-list warning is scoped to the reviewed address',
+  );
+  assert.ok(
     !brokenPlan.attachments.broken.some((n) => n.includes(path.basename(foreignArtifactFile, '.json'))),
-  JSON.stringify(brokenPlan.attachments?.broken),
-);
-// The FIRST read of a corrupt record moves it into `broken/artifacts` and only then throws, so
-// the store's own note exists once — and any ordinary call spends it before the next review.
-check(
-  'PB-225: the corrupt record is set aside by the first read, which is why the note is spent',
-  ![brokenArtifactFile, gatesArtifactFile].some(existsSync) &&
+    'the short-list warning is scoped to the reviewed address',
+  );
+  assert.ok(
+    ![brokenArtifactFile, gatesArtifactFile].some(existsSync),
+    'the corrupt record is set aside by the first read, which is why the note is spent',
+  );
+  assert.ok(
     [brokenArtifactFile, gatesArtifactFile].every((f) => existsSync(attic(f))),
-  `in place: ${[brokenArtifactFile, gatesArtifactFile].filter(existsSync).length}`,
-);
-const brokenAgain = planReview(WS, { target: W1, task: owned.id });
-check(
-  'PB-225: a record already set aside is still counted, and by the journal rather than by the note',
-  /artifact record\(s\) of that address could not be read, so the list may be short/.test(String(brokenAgain.prompt)) &&
-    brokenAgain.attachments.broken.length === 2 &&
+    'the corrupt record is set aside by the first read, which is why the note is spent',
+  );
+
+  const brokenAgain = planReview(WS, { target: W1, task: owned.id });
+  assert.match(brokenAgain.prompt, /artifact record\(s\) of that address could not be read, so the list may be short/);
+  assert.equal(brokenAgain.attachments.broken.length, 2);
+  assert.ok(
     brokenAgain.attachments.broken.some((n) => n.includes(path.basename(brokenArtifactFile, '.json'))),
-  JSON.stringify(brokenAgain.attachments?.broken),
-);
-// The reviewer's own diagnostic: the gate block reads the files FOLDER and the attachment list
-// reads the JOURNAL, so an unreadable record makes the two blocks name different sets.
-check(
-  'PB-225: blocks that disagree are named, not left for the reviewer to notice',
-  brokenAgain.gateRecords.some((f) => path.basename(f) === 'gates-pervyy.json') &&
-    /Gate records attached to this task/.test(String(brokenAgain.prompt)) &&
-    !/- .*gates-pervyy\.json — gate record/.test(String(brokenAgain.prompt)) &&
-    /the list may be short/.test(String(brokenAgain.prompt)),
-  JSON.stringify(brokenAgain.gateRecords.map((f) => path.basename(f))),
-);
-// Put the records back where the store looks and take the isolated copies with them: a record
-// lives in one place or the other, never both, and the fixture must leave a state the store makes.
-writeFileSync(brokenArtifactFile, brokenArtifactBody);
-writeFileSync(gatesArtifactFile, gatesArtifactBody);
-writeFileSync(foreignArtifactFile, foreignArtifactBody);
-for (const f of [brokenArtifactFile, gatesArtifactFile, foreignArtifactFile]) rmSync(attic(f), { force: true });
-check(
-  'PB-225: with the record readable again the file is back in the list',
-  /evidence\.md — other — /.test(String(planReview(WS, { target: W1, task: owned.id }).prompt)),
-  'restored',
-);
+    'a record already set aside is still counted, and by the journal rather than by the note',
+  );
+  assert.ok(
+    brokenAgain.gateRecords.some((f) => path.basename(f) === 'gates-pervyy.json'),
+    'blocks that disagree are named, not left for the reviewer to notice',
+  );
+  assert.match(brokenAgain.prompt, /Gate records attached to this task/);
+  assert.doesNotMatch(brokenAgain.prompt, /- .*gates-pervyy\.json — gate record/);
+  assert.match(brokenAgain.prompt, /the list may be short/);
+  restoreRecords();
+  assert.match(String(String(planReview(WS, { target: W1, task: owned.id }).prompt)), /evidence\.md — other — /);
+  rmSync(brokenArtifactFile);
 
-// The third branch, and the only one a CLOSED piece takes: after a sweep the record, the link in
-// the files folder and the blob leave together, so nothing is missing and a warning would be a
-// lie. 03-cli § Review calls it silent on purpose, and a contract nobody checks is not one.
-rmSync(brokenArtifactFile);
-const sweptPlan = planReview(WS, { target: W1, task: owned.id });
-check(
-  'PB-225: a record gone from BOTH places is a swept piece — no line, and no warning either',
-  !/evidence\.md/.test(String(sweptPlan.prompt)) &&
-    !/the list may be short/.test(String(sweptPlan.prompt)) &&
-    sweptPlan.attachments.broken.length === 0 &&
-    /- .*gates-pervyy\.json — gate record/.test(String(sweptPlan.prompt)),
-  JSON.stringify(sweptPlan.attachments?.broken),
-);
-writeFileSync(brokenArtifactFile, brokenArtifactBody);
+  const sweptPlan = planReview(WS, { target: W1, task: owned.id });
+  assert.doesNotMatch(sweptPlan.prompt, /evidence\.md/);
+  assert.doesNotMatch(sweptPlan.prompt, /the list may be short/);
+  assert.equal(sweptPlan.attachments.broken.length, 0);
+  assert.match(sweptPlan.prompt, /- .*gates-pervyy\.json — gate record/);
+});
 
-// The id travels from the journal, which is read as raw JSON with nobody checking its grammar,
-// into a PATH under `broken/artifacts`. That is the shape `safeRecord` exists against, and the
-// journal is the one place a hand-written record reaches without passing the schema.
-const messageDir = path.join(store.taskDir(home, owned.id), 'messages');
-// The sender is taken from the reviewed address's OWN artifact message: cloned from any message
-// in the folder, the forgery lands outside this list and the check passes for the wrong reason.
-const sampleMessage = readdirSync(messageDir)
-  .map((n) => JSON.parse(readFileSync(path.join(messageDir, n), 'utf8')))
-  .find((m) => m.type === 'artifact' && m.artifact === path.basename(brokenArtifactFile, '.json'));
-const forgedMessage = path.join(messageDir, '20260826T120000000-9999-ffffff.json');
-writeFileSync(
-  forgedMessage,
-  JSON.stringify({
-    ...sampleMessage,
-    id: '20260826T120000000-9999-ffffff',
-    type: 'artifact',
-    body: 'a record whose identifier leads the path out of the task',
-    artifact: '../../../../evil',
-  }),
-);
-// The file the traversal would reach, so the check fails on a missing guard rather than on a
-// missing file: `broken/artifacts` + four levels up is the store home itself.
-const escapeTarget = path.join(home, 'evil.json');
-writeFileSync(escapeTarget, '{"schemaVersion":1}\n');
-const forgedPlan = planReview(WS, { target: W1, task: owned.id });
-check(
-  'PB-225: an artifact id that is no record id becomes no path, and no line',
-  !/evil/.test(String(forgedPlan.prompt)) && forgedPlan.attachments.broken.length === 0,
-  JSON.stringify(forgedPlan.attachments?.broken),
-);
-rmSync(forgedMessage);
-rmSync(escapeTarget);
+await test('Forged message paths cannot escape the artifact directory', (t) => {
+  const messageDir = path.join(store.taskDir(home, owned.id), 'messages');
+  const sampleMessage = readdirSync(messageDir)
+    .map((n) => JSON.parse(readFileSync(path.join(messageDir, n), 'utf8')))
+    .find((m) => m.type === 'artifact' && m.artifact === path.basename(brokenArtifactFile, '.json'));
+  const forgedMessage = path.join(messageDir, '20260826T120000000-9999-ffffff.json');
+  writeFileSync(
+    forgedMessage,
+    JSON.stringify({
+      ...sampleMessage,
+      id: '20260826T120000000-9999-ffffff',
+      type: 'artifact',
+      body: 'a record whose identifier leads the path out of the task',
+      artifact: '../../../../evil',
+    }),
+  );
+  const escapeTarget = path.join(home, 'evil.json');
+  writeFileSync(escapeTarget, '{"schemaVersion":1}\n');
+  t.after(() => {
+    rmSync(forgedMessage);
+    rmSync(escapeTarget);
+  });
 
-// owned.id was kept active: the diff-base checks name it with an explicit `--task`, and
-// a closed journal is now a refusal, not a fixture.
+  const forgedPlan = planReview(WS, { target: W1, task: owned.id });
+  assert.doesNotMatch(forgedPlan.prompt, /evil/);
+  assert.equal(forgedPlan.attachments.broken.length, 0);
+});
+
 store.closeTask(home, owned.id);
-
-// --- : the participant is written BEFORE claude launches ------------------------
-//
-// `fail()` terminates the process, so the refusal branch runs separately. The new task
-// has already received a diff and configs; after a failed launch it should keep a
-// reviewer record with no fabricated session, and the refusal should name the orphan
-// and the exact cleanup.
-const FAIL_TITLE = 'a review that did not come up';
-claudeFails();
 const reviewRun = (options, cwd, env = { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` }) =>
   runRole('review', WS, options, env, cwd);
-const failed = reviewRun({ target: FRESH, title: FAIL_TITLE });
-const failText = `${failed.stdout}${failed.stderr}`;
-const orphanTask = store.activeTasks(home).find((t) => t.title === FAIL_TITLE);
-const orphanReviewer = store.participantOf(orphanTask, 'reviewer:fresh-api');
-const failedReviewer = orphanReviewer?.metadata;
-check(
-  ': a failed launch refuses instead of staying silent',
-  failed.status === 1 && /claude --bg exited with code 1/.test(failText),
-  `status=${failed.status} ${failText}`,
-);
-check(
-  ': the participant is recorded before launch and the session is not fabricated',
-  !!failedReviewer &&
-    failedReviewer.repo === 'repos/demo_team/fresh-api' &&
-    failedReviewer.repoAbs === realpathSync(FRESH) &&
-    failedReviewer.name?.startsWith('Review: ') &&
-    boundSessionOf(orphanReviewer) === null &&
-    !Object.hasOwn(failedReviewer, 'sessionId'),
-  JSON.stringify(failedReviewer),
-);
-// review() itself sets the mark, not the test: without it a repeat of the command would
-// take this record for a live reviewer and send the diff into a mailbox behind which
-// there's nobody.
-check(
-  ': a record from a failed launch is marked pending',
-  failedReviewer?.pending === true,
-  JSON.stringify(failedReviewer),
-);
-check(
-  ": the orphan task's diff and configs are kept for diagnostics",
-  !!orphanTask &&
-    existsSync(path.join(store.filesDir(home, orphanTask.id), 'review-fresh-api.diff')) &&
-    existsSync(path.join(store.workersDir(home, orphanTask.id), 'reviewer-fresh-api.settings.json')) &&
-    existsSync(path.join(store.workersDir(home, orphanTask.id), 'reviewer-fresh-api.mcp.json')),
-  String(orphanTask?.id),
-);
-check(
-  ': the refusal names the orphan and a ready-made close command',
-  !!orphanTask &&
-    /active orphan task/.test(failText) &&
-    failText.includes('repeating review <path> without --task will skip this orphan') &&
-    failText.includes(orphanTask.id) &&
-    failText.includes(`promptobus done --task ${orphanTask.id}`),
-  failText,
-);
-if (orphanTask) store.closeTask(home, orphanTask.id);
 
-// --- : the gate comes before opening the task and before raising the session ----------
-//
-// Checked through `review()`, not `planReview()`: it's specifically `review()` that
-// opens the task. The gate itself doesn't call `fail()` — it throws from `planReview`,
-// and the subprocess returns the exit code through an explicit catch. A separate
-// process is needed not for the refusal but for its mutation: with the gate removed,
-// this call reaches `claude --bg` and from there `fail()`, which carries the process
-// away past the verdict summary — meaning in the shared process the check couldn't fail
-// red honestly. The process's directory is a clone, the task name is given: without
-// the gate, the call would open a task by the current directory exactly the way it
-// happened on 2026-08-27.
-const GATE_TITLE = 'a review that must not exist';
-const activeBefore = store.activeTasks(home).length;
-const gated = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(reviewUrl)});\n` +
-      `try { await m.review(${JSON.stringify(WS)}, ${JSON.stringify({ title: GATE_TITLE })}); }\n` +
-      'catch (e) { console.error(e.message); process.exit(1); }',
-  ],
-  { encoding: 'utf8', cwd: REPO, env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
-);
-const gateText = `${gated.stdout}${gated.stderr}`;
-check(
-  ': a call with no path from a clone directory refuses before anything else',
-  gated.status === 1 && /repository path is required/.test(gateText),
-  `status=${gated.status} ${gateText}`,
-);
-check(
-  ': no task is opened by the current directory',
-  store.activeTasks(home).length === activeBefore && !store.activeTasks(home).some((t) => t.title === GATE_TITLE),
-  String(store.activeTasks(home).length),
-);
+await test('Launch failure preserves the pending journal for recovery', (t) => {
+  const FAIL_TITLE = 'a review that did not come up';
+  claudeFails();
 
-// The plan's refusal is printed and exited by the COMMAND: the plan only returns it as
-// a field. Same trick, same reason — what's checked is `fail()`'s home, not the
-// refusal's text, and it can only be seen by the process's exit code. Were
-// `fail(plan.refusal)` to vanish from the start of `review()`, the command would carry
-// on down the refusal-plan path and crash with a TypeError on `plan.warnings`: same
-// exit code, different message, so both are checked.
-const refused = reviewRun({ target: NOT_A_REPO }, REPO);
-const refusedText = `${refused.stdout}${refused.stderr}`;
-check(
-  ": the plan's refusal is printed and exited by the command, not by the plan",
-  refused.status === 1 &&
-    refusedText.includes(`${NOT_A_REPO}: not a git repository`) &&
-    !/TypeError|plan\.warnings/.test(refusedText),
-  `status=${refused.status} ${refusedText}`,
-);
+  const failed = reviewRun({ target: FRESH, title: FAIL_TITLE });
+  const failText = `${failed.stdout}${failed.stderr}`;
+  const orphanTask = store.activeTasks(home).find((t) => t.title === FAIL_TITLE);
+  assert.ok(orphanTask, failText);
+  t.after(() => store.closeTask(home, orphanTask.id));
+  const orphanReviewer = store.participantOf(orphanTask, 'reviewer:fresh-api');
+  const failedReviewer = orphanReviewer?.metadata;
+  assert.equal(failed.status, 1, failText);
+  assert.match(failText, /claude --bg exited with code 1/);
+  assert.ok(failedReviewer);
+  assert.equal(failedReviewer.repo, 'repos/demo_team/fresh-api');
+  assert.equal(failedReviewer.repoAbs, realpathSync(FRESH));
+  assert.ok(failedReviewer.name?.startsWith('Review: '));
+  assert.equal(boundSessionOf(orphanReviewer), null);
+  assert.ok(!Object.hasOwn(failedReviewer, 'sessionId'));
+  assert.equal(failedReviewer?.pending, true);
+  assert.equal(existsSync(path.join(store.filesDir(home, orphanTask.id), 'review-fresh-api.diff')), true);
+  assert.equal(existsSync(path.join(store.workersDir(home, orphanTask.id), 'reviewer-fresh-api.settings.json')), true);
+  assert.equal(existsSync(path.join(store.workersDir(home, orphanTask.id), 'reviewer-fresh-api.mcp.json')), true);
+  assert.match(failText, /active orphan task/);
+  assert.match(failText, /repeating review <path> without --task will skip this orphan/);
+  assert.equal(failText.includes(orphanTask.id), true);
+  assert.equal(failText.includes(`promptobus done --task ${orphanTask.id}`), true);
+});
 
-// --- /: the reviewer is raised with the binary the resolve named ----
-//
-// A directory with a SECOND stand-in `claude` outside PATH: spawning the reviewer must
-// take the path from the resolve, not the name from PATH. Otherwise the "search known
-// locations" fix would have reached the worker and silently not reached the reviewer.
-const ALT = path.join(SB, 'alt-bin');
-const ALT_ARGV = path.join(SB, 'alt-argv.txt');
-// This binary raises the session, while the `claude agents` list is asked from the one
-// on PATH: the second fake sets the same raise mark, otherwise the raise check would
-// declare the reviewer not raised on correct code.
-stubCommand(
-  ALT,
-  'claude',
-  `import { writeFileSync } from 'node:fs';
+await test('Admission failure creates no task or session', async () => {
+  const GATE_TITLE = 'a review that must not exist';
+  const activeBefore = store.activeTasks(home).length;
+  const gated = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `const m = await import(${JSON.stringify(reviewUrl)});\n` +
+        `try { await m.review(${JSON.stringify(WS)}, ${JSON.stringify({ title: GATE_TITLE })}); }\n` +
+        'catch (e) { console.error(e.message); process.exit(1); }',
+    ],
+    { encoding: 'utf8', cwd: REPO, env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
+  );
+  const gateText = `${gated.stdout}${gated.stderr}`;
+  assert.equal(gated.status, 1);
+  assert.match(gateText, /repository path is required/);
+  assert.equal(store.activeTasks(home).length, activeBefore);
+  assert.ok(!store.activeTasks(home).some((t) => t.title === GATE_TITLE), 'no task is opened by the current directory');
+
+  const refused = reviewRun({ target: NOT_A_REPO }, REPO);
+  const refusedText = `${refused.stdout}${refused.stderr}`;
+  assert.equal(refused.status, 1);
+  assert.equal(refusedText.includes(`${NOT_A_REPO}: not a git repository`), true);
+  assert.doesNotMatch(refusedText, /TypeError|plan\.warnings/);
+});
+
+await test('The resolver selects the actual binary used for launch', async () => {
+  const ALT = path.join(SB, 'alt-bin');
+  const ALT_ARGV = path.join(SB, 'alt-argv.txt');
+  stubCommand(
+    ALT,
+    'claude',
+    `import { writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 if (args[0] === '--bg') {
   writeFileSync(${JSON.stringify(ALT_ARGV)}, args.join(' '));
@@ -4184,177 +2949,145 @@ if (args[0] === '--bg') {
   await publishOwnedClaudeFixtureStart({ nativeId: nativeId, argv: args, pid: ${process.pid} });
 }
 process.stdout.write('[]');`,
-);
-const ALT_BIN = path.join(ALT, process.platform === 'win32' ? 'claude.cmd' : 'claude');
-const altTask = store.createTask(home, { id: 't20260828-124500', title: 'a review with a foreign binary' });
-claudeSays('[]');
-const altOut = await capture(() =>
-  review(WS, {
-    target: REPO,
-    task: altTask.id,
-    tool: { ok: true, bin: ALT_BIN, version: '2.1.295', note: `claude not found in PATH — taken from ${ALT}` },
-  }),
-);
-check(
-  `: the reviewer was raised by the binary from the resolve, not the same-named one from PATH`,
-  existsSync(ALT_ARGV) && readFileSync(ALT_ARGV, 'utf8').includes('--bg'),
-  String(existsSync(ALT_ARGV)),
-);
-check(
-  `: the reviewer's binary found outside PATH is named in the output`,
-  altOut.includes(ALT),
-  altOut
-    .split('\n')
-    .filter((l) => /claude/.test(l))
-    .join(' | '),
-);
+  );
+  const ALT_BIN = path.join(ALT, process.platform === 'win32' ? 'claude.cmd' : 'claude');
 
-const reviewHost = hostOf(WS);
-check(
-  ': reviewer lift line records launch provenance',
-  altOut.includes(
-    'promptobus copy: cli=' +
-      reviewHost.binPath() +
-      ' package=' +
-      PACKAGE_PATH +
-      '@' +
-      PACKAGE_VERSION +
-      ' host=' +
-      reviewHost.version +
-      ' participant=' +
-      ALT_BIN +
-      ' version=2.1.295',
-  ),
-  altOut
-    .split('\n')
-    .filter((l) => /promptobus copy:/.test(l))
-    .join(' | '),
-);
+  const altTask = store.createTask(home, { id: 't20260828-124500', title: 'a review with a foreign binary' });
+  claudeSays('[]');
 
-// A version refusal carries the process away through fail() — a separate process, the
-// same trick as the required-path gate below.
-const oldTask = store.createTask(home, { id: 't20260828-124600', title: 'a review on an old binary' });
-const oldRun = reviewRun({ target: REPO, task: oldTask.id, tool: oldClaudeTool }, SB);
-checkOldClaude(check, 'reviewer', oldRun);
-check(
-  `: a version refusal for the reviewer does not write to the journal`,
-  !store.readTask(home, oldTask.id).participants.some((p) => String(store.addressOf(p)).startsWith('reviewer:')),
-  JSON.stringify(store.readTask(home, oldTask.id).participants),
-);
+  const altOut = await capture(() =>
+    review(WS, {
+      target: REPO,
+      task: altTask.id,
+      tool: { ok: true, bin: ALT_BIN, version: '2.1.295', note: `claude not found in PATH — taken from ${ALT}` },
+    }),
+  );
+  assert.equal(existsSync(ALT_ARGV), true);
+  assert.equal(readFileSync(ALT_ARGV, 'utf8').includes('--bg'), true);
+  assert.equal(altOut.includes(ALT), true);
 
-// The same refusal when review resolves the binary itself. A `tool` seam that already
-// carries the version would pass with the read deleted.
-const ULTRA_REVIEW_BIN = path.join(SB, 'ultra-review-bin');
-stubCommand(
-  ULTRA_REVIEW_BIN,
-  'claude',
-  `const args = process.argv.slice(2);
+  const reviewHost = hostOf(WS);
+  assert.equal(
+    altOut.includes(
+      'promptobus copy: cli=' +
+        reviewHost.binPath() +
+        ' package=' +
+        PACKAGE_PATH +
+        '@' +
+        PACKAGE_VERSION +
+        ' host=' +
+        reviewHost.version +
+        ' participant=' +
+        ALT_BIN +
+        ' version=2.1.295',
+    ),
+    true,
+  );
+});
+
+await test('An obsolete Claude binary is refused before launch', () => {
+  const oldTask = store.createTask(home, { id: 't20260828-124600', title: 'a review on an old binary' });
+
+  const oldRun = reviewRun({ target: REPO, task: oldTask.id, tool: oldClaudeTool }, SB);
+  assertOldClaude('reviewer', oldRun);
+  assert.ok(
+    !store.readTask(home, oldTask.id).participants.some((p) => String(store.addressOf(p)).startsWith('reviewer:')),
+    `a version refusal for the reviewer does not write to the journal`,
+  );
+});
+
+await test('Unsupported effort is reported by the selected binary', () => {
+  const ULTRA_REVIEW_BIN = path.join(SB, 'ultra-review-bin');
+  stubCommand(
+    ULTRA_REVIEW_BIN,
+    'claude',
+    `const args = process.argv.slice(2);
 if (args[0] === '--version') { process.stdout.write('2.0.0 (Claude Code)\\n'); process.exit(0); }
 process.stdout.write('[]');
 process.exit(0);`,
-);
-const ultraReviewTask = store.createTask(home, { id: 't20260828-170100', title: 'an ultracode review without a seam' });
-const ultraReviewEnv = { ...process.env, PATH: `${ULTRA_REVIEW_BIN}${path.delimiter}${PATH0}` };
-ownedServiceFixture(ultraReviewEnv);
-const ultraReview = reviewRun({ target: REPO, task: ultraReviewTask.id, effort: 'ultracode' }, SB, ultraReviewEnv);
-const ultraReviewText = `${ultraReview.stdout}${ultraReview.stderr}`;
-check(
-  ': a review without a tool seam refuses unsupported managed hook capability',
-  ultraReview.status === 1 &&
-    ultraReviewText.includes('2.0.0') &&
-    ultraReviewText.includes('Claude Code >=2.1.295') &&
-    !/DEFAULT effort/.test(ultraReviewText),
-  `status=${ultraReview.status} ${ultraReviewText}`,
-);
+  );
 
-// --- : on a re-review the MCP set isn't announced -----------------------------
-//
-// The line describes what GOES to a participant. On a re-review no new session is
-// raised, and `mcpConfigPath` isn't even rewritten — the live reviewer works with the
-// old config, and the line would describe a set that doesn't exist. Its own task: an
-// extra re-review would shift the mailbox counters of neighboring checks.
-const reuseTask = store.createTask(home, { id: 't20260828-130000', title: 'a re-review and the MCP set' });
-const REUSE_SESSION = 'Review: a re-review and the MCP set (0828-1300)';
-store.upsertParticipant(
-  home,
-  reuseTask.id,
-  store.participantRecord('reviewer:orders-api', {
-    repo: 'demo_team/orders-api',
-    name: REUSE_SESSION,
-    session: 'cafe12',
-  }),
-);
-claudeSays(JSON.stringify([{ id: 'cafe12', name: REUSE_SESSION, state: 'working', pid: 4242 }]));
-const reuseRun = await capture(() => review(WS, { target: REPO, task: reuseTask.id }));
-check(
-  ': on a re-review the line about the MCP set is not printed',
-  /already on the bus/.test(reuseRun) && !/MCP the reviewer/.test(reuseRun),
-  reuseRun
-    .split('\n')
-    .filter((l) => /MCP|on the bus/.test(l))
-    .join(' | '),
-);
-claudeSays('[]');
+  const ultraReviewTask = store.createTask(home, {
+    id: 't20260828-170100',
+    title: 'an ultracode review without a seam',
+  });
+  const ultraReviewEnv = { ...process.env, PATH: `${ULTRA_REVIEW_BIN}${path.delimiter}${PATH0}` };
+  ownedServiceFixture(ultraReviewEnv);
 
-// Exceed the default spawn buffer with real untracked files. Windows keeps short paths;
-// POSIX uses longer basenames to reach the same payload with fewer filesystem entries.
-const FLOOD = path.join(WS, 'repos', 'demo_team', 'flood-api');
-const FLOOD_DIR = path.join(FLOOD, 'd'.repeat(30));
-mkdirSync(FLOOD_DIR, { recursive: true });
-g(FLOOD, 'init', '-b', 'master');
-writeFileSync(path.join(FLOOD, 'AGENTS.md'), 'Repository rules.\n');
-g(FLOOD, 'add', 'AGENTS.md');
-g(FLOOD, 'commit', '-m', 'init', '-q');
-g(FLOOD, 'update-ref', 'refs/remotes/origin/master', gOut(FLOOD, 'rev-parse', 'HEAD'));
-const floodPrefix = 'f'.repeat(process.platform === 'win32' ? 50 : 210);
-const floodBytes = 1_274_000;
-const rowBytes = Buffer.byteLength(`${path.basename(FLOOD_DIR)}/${floodPrefix}000000.txt\n`);
-const FLOOD_N = Math.ceil(floodBytes / rowBytes);
-for (let i = 0; i < FLOOD_N; i += 1) {
-  writeFileSync(path.join(FLOOD_DIR, `${floodPrefix}${String(i).padStart(6, '0')}.txt`), '');
-}
-// : the diff's name is chosen by the record, and the prompt is assembled by the plan
-// before it — meaning the plan must be reassembled against the path that actually
-// landed on disk. Its own task: raising a reviewer would shift the mailbox counters of
-// neighboring checks.
-const writtenTask = store.createTask(home, { id: 't20260829-113000', title: 'a review and a written diff' });
-let writtenPlan = null;
-await capture(async () => {
-  writtenPlan = await review(WS, { tool: TOOL, target: REPO, task: writtenTask.id });
+  const ultraReview = reviewRun({ target: REPO, task: ultraReviewTask.id, effort: 'ultracode' }, SB, ultraReviewEnv);
+  const ultraReviewText = `${ultraReview.stdout}${ultraReview.stderr}`;
+  assert.equal(ultraReview.status, 1);
+  assert.match(ultraReviewText, /2\.0\.0/);
+  assert.match(ultraReviewText, /Claude Code >=2\.1\.295/);
+  assert.doesNotMatch(ultraReviewText, /DEFAULT effort/);
 });
-check(
-  ': the prompt names the diff file that landed on disk, and it holds the same diff',
-  !!writtenPlan &&
-    writtenPlan.prompt.includes(writtenPlan.diffPath) &&
-    existsSync(writtenPlan.diffPath) &&
-    readFileSync(writtenPlan.diffPath, 'utf8') === writtenPlan.diff,
-  String(writtenPlan && writtenPlan.diffPath),
-);
-check(
-  ': the re-review message names the same file',
-  !!writtenPlan && writtenPlan.reReview.includes(writtenPlan.diffPath),
-  String(writtenPlan && writtenPlan.diffPath),
-);
-store.closeTask(home, writtenTask.id);
 
-const floodTask = store.createTask(home, { id: 't20260829-120000', title: 'a review of a clone with a long listing' });
-const flood = planReview(WS, { target: FLOOD, task: floodTask.id });
-const untrackedBytes = flood.untracked.reduce((size, file) => size + Buffer.byteLength(file) + 1, 0);
-check(
-  ': an untracked-file list longer than a megabyte does not crash the command',
-  flood.untracked.length === FLOOD_N && untrackedBytes >= floodBytes,
-  `${flood.untracked.length} of ${FLOOD_N}, ${untrackedBytes} bytes`,
-);
-store.closeTask(home, floodTask.id);
+await test('Re-review does not announce a new MCP set', async () => {
+  const reuseTask = store.createTask(home, { id: 't20260828-130000', title: 'a re-review and the MCP set' });
+  const REUSE_SESSION = 'Review: a re-review and the MCP set (0828-1300)';
+  store.upsertParticipant(
+    home,
+    reuseTask.id,
+    store.participantRecord('reviewer:orders-api', {
+      harness: 'claude',
+      repo: 'demo_team/orders-api',
+      name: REUSE_SESSION,
+      session: 'cafe12',
+    }),
+  );
+  claudeSays(JSON.stringify([{ id: 'cafe12', name: REUSE_SESSION, state: 'working', pid: 4242 }]));
 
-// A failed git spawn must stay a legal no-base outcome. In particular, the
-// current-branch probe in detectBase cannot read stdout after the shared gitIn
-// helper reports ENOENT/EACCES, because Node returns no stdout for that failure.
-const reviewProbeSource = readFileSync(path.join(here, '..', 'lib', 'review.js'), 'utf8')
-  .replaceAll('gitIn(', 'reviewProbeGitIn(')
-  .replace(
-    'function detectBase(repoDir) {',
-    `function reviewProbeGitIn(_dir, args) {
+  const reuseRun = await capture(() => review(WS, { target: REPO, task: reuseTask.id }));
+  assert.match(reuseRun, /already on the bus/);
+  assert.doesNotMatch(reuseRun, /MCP the reviewer/);
+  claudeSays('[]');
+});
+
+await test('Large untracked sets retain their complete summary', async () => {
+  const FLOOD = rulesRepository('flood-api', 'master');
+  const FLOOD_DIR = path.join(FLOOD, 'd'.repeat(30));
+  mkdirSync(FLOOD_DIR, { recursive: true });
+
+  git(FLOOD, 'update-ref', 'refs/remotes/origin/master', git(FLOOD, 'rev-parse', 'HEAD'));
+  const floodPrefix = 'f'.repeat(process.platform === 'win32' ? 50 : 210);
+  const floodBytes = 1_274_000;
+  const rowBytes = Buffer.byteLength(`${path.basename(FLOOD_DIR)}/${floodPrefix}000000.txt\n`);
+  const FLOOD_N = Math.ceil(floodBytes / rowBytes);
+  for (let i = 0; i < FLOOD_N; i += 1) {
+    writeFileSync(path.join(FLOOD_DIR, `${floodPrefix}${String(i).padStart(6, '0')}.txt`), '');
+  }
+
+  const writtenTask = store.createTask(home, { id: 't20260829-113000', title: 'a review and a written diff' });
+  let writtenPlan = null;
+  await capture(async () => {
+    writtenPlan = await review(WS, { tool: TOOL, target: REPO, task: writtenTask.id });
+  });
+  assert.ok(writtenPlan);
+  assert.equal(writtenPlan.prompt.includes(writtenPlan.diffPath), true);
+  assert.equal(existsSync(writtenPlan.diffPath), true);
+  assert.equal(readFileSync(writtenPlan.diffPath, 'utf8'), writtenPlan.diff);
+  assert.ok(writtenPlan);
+  assert.equal(writtenPlan.reReview.includes(writtenPlan.diffPath), true);
+  store.closeTask(home, writtenTask.id);
+
+  const floodTask = store.createTask(home, {
+    id: 't20260829-120000',
+    title: 'a review of a clone with a long listing',
+  });
+
+  const flood = planReview(WS, { target: FLOOD, task: floodTask.id });
+  const untrackedBytes = flood.untracked.reduce((size, file) => size + Buffer.byteLength(file) + 1, 0);
+  assert.equal(flood.untracked.length, FLOOD_N);
+  assert.ok(untrackedBytes >= floodBytes);
+  store.closeTask(home, floodTask.id);
+});
+
+await test('A Git spawn failure yields no detected base instead of a stdout TypeError', async () => {
+  const reviewProbeSource = readFileSync(path.join(here, '..', 'lib', 'review.js'), 'utf8')
+    .replaceAll('gitIn(', 'reviewProbeGitIn(')
+    .replace(
+      'function detectBase(repoDir) {',
+      `function reviewProbeGitIn(_dir, args) {
   if (args.includes('--abbrev-ref')) {
     const error = new Error('git unavailable');
     error.code = 'ENOENT';
@@ -4363,281 +3096,187 @@ const reviewProbeSource = readFileSync(path.join(here, '..', 'lib', 'review.js')
   return { error: null, status: 1, stdout: '', stderr: '' };
 }
 function detectBase(repoDir) {`,
-  )
-  .replace('function detectBase(repoDir) {', 'export function detectBase(repoDir) {')
-  .replace(
-    /from '(\.\.?\/[^']+)'/g,
-    (_, spec) => `from ${JSON.stringify(pathToFileURL(path.resolve(here, '..', 'lib', spec)).href)}`,
+    )
+    .replace('function detectBase(repoDir) {', 'export function detectBase(repoDir) {')
+    .replace(
+      /from '(\.\.?\/[^']+)'/g,
+      (_, spec) => `from ${JSON.stringify(pathToFileURL(path.resolve(here, '..', 'lib', spec)).href)}`,
+    );
+  const reviewProbePath = path.join(SB, 'review-spawn-error.mjs');
+  writeFileSync(reviewProbePath, reviewProbeSource);
+
+  const reviewProbe = await import(pathToFileURL(reviewProbePath).href);
+  assert.equal(reviewProbe.detectBase('/unavailable'), null);
+});
+
+await test('Reviewer reads gate records without executing commands', async (t) => {
+  const gateTask = store.createTask(home, { id: 'gates-t20260912-210000', title: 'gate records' });
+  const gateDir = store.filesDir(home, gateTask.id);
+  mkdirSync(gateDir, { recursive: true });
+  writeFileSync(path.join(gateDir, 'gates-pb-prompts.json'), '{"schemaVersion":1,"records":[]}\n');
+  writeFileSync(path.join(gateDir, 'gates-pb-guard.json'), '{"schemaVersion":1,"records":[]}\n');
+  writeFileSync(path.join(gateDir, 'gates-pb-prompts-2.json'), '{"schemaVersion":1,"records":[]}\n');
+  writeFileSync(path.join(gateDir, 'brief-pb-prompts.md'), 'not a gate record\n');
+  writeFileSync(
+    path.join(gateDir, 'handover-pb-prompts.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      checks: { mutationProbe: [{ mutated: 'lib/handoff.ts:14' }, { mutated: 'lib/review.ts:21' }] },
+    }),
   );
-const reviewProbePath = path.join(SB, 'review-spawn-error.mjs');
-writeFileSync(reviewProbePath, reviewProbeSource);
-const reviewProbe = await import(pathToFileURL(reviewProbePath).href);
-let detectBaseError = null;
-let detectBaseResult = null;
-try {
-  detectBaseResult = reviewProbe.detectBase('/unavailable');
-} catch (e) {
-  detectBaseError = e;
-}
-check(
-  ': a git spawn error in detectBase is a refusal, not a stdout TypeError',
-  detectBaseError === null && detectBaseResult === null,
-  detectBaseError?.message ?? String(detectBaseResult),
-);
+  claudeStub('process.exit(1);');
 
-// PB-201: the record is RESOLVED for the reviewer, not described to it. The files folder
-// holds every worker's attachments and every review round's — "a JSON file in the diff's
-// directory" is not an address, and the result that names the right one goes to the
-// orchestrator alone (review note).
-const gateTask = store.createTask(home, { id: 'gates-t20260912-210000', title: 'gate records' });
-const gateDir = store.filesDir(home, gateTask.id);
-mkdirSync(gateDir, { recursive: true });
-writeFileSync(path.join(gateDir, 'gates-pb-prompts.json'), '{"schemaVersion":1,"records":[]}\n');
-writeFileSync(path.join(gateDir, 'gates-pb-guard.json'), '{"schemaVersion":1,"records":[]}\n');
-writeFileSync(path.join(gateDir, 'gates-pb-prompts-2.json'), '{"schemaVersion":1,"records":[]}\n');
-writeFileSync(path.join(gateDir, 'brief-pb-prompts.md'), 'not a gate record\n');
-writeFileSync(
-  path.join(gateDir, 'handover-pb-prompts.json'),
-  JSON.stringify({
-    schemaVersion: 1,
-    checks: { mutationProbe: [{ mutated: 'lib/handoff.ts:14' }, { mutated: 'lib/review.ts:21' }] },
-  }),
-);
-claudeStub('process.exit(1);');
-const gatePlan = planReview(WS, { target: REPO, task: gateTask.id });
-check(
-  'PB-201: every attached record is resolved to an absolute path, and nothing else in the folder is',
-  gatePlan.gateRecords.length === 3 &&
-    gatePlan.gateRecords.every((f) => path.isAbsolute(f) && path.dirname(f) === gateDir) &&
-    gatePlan.gateRecords.some((f) => path.basename(f) === 'gates-pb-guard.json') &&
-    gatePlan.gateRecords.some((f) => path.basename(f) === 'gates-pb-prompts-2.json') &&
-    !gatePlan.gateRecords.some((f) => /brief/.test(f)),
-  JSON.stringify(gatePlan.gateRecords.map((f) => path.basename(f))),
-);
-check(
-  'PB-201: the paths reach BOTH prompts — the first one and the re-review',
-  gatePlan.gateRecords.every((f) => gatePlan.prompt.includes(f)) &&
-    gatePlan.gateRecords.every((f) => gatePlan.reReview.includes(f)),
-  `prompt=${gatePlan.gateRecords.filter((f) => gatePlan.prompt.includes(f)).length} reReview=${gatePlan.gateRecords.filter((f) => gatePlan.reReview.includes(f)).length}`,
-);
-// Three records and one tree: what tells them apart is the sha, which is why several
-// being present is a normal state rather than an error the mechanism has to resolve.
-check(
-  'PB-201: with several records the reviewer is told the sha is what selects one',
-  /Use the one whose `tree` equals the worktree HEAD named above/.test(gatePlan.prompt) &&
-    /None matching that sha means no record covers this tree/.test(gatePlan.prompt),
-  gatePlan.prompt.split('\n').find((l) => /Use the one whose/.test(l)) ?? gatePlan.prompt,
-);
-// PB-213: the handover record is resolved by its own stem, and by that stem alone — the
-// gate record next to it answers a different question and is not a substitute for it.
-check(
-  'PB-213: the handover record is resolved beside the gate records and does not mix with them',
-  gatePlan.handoverRecords.length === 1 &&
-    path.isAbsolute(gatePlan.handoverRecords[0]) &&
-    path.basename(gatePlan.handoverRecords[0]) === 'handover-pb-prompts.json' &&
-    !gatePlan.gateRecords.some((f) => /handover/.test(f)) &&
-    gatePlan.prompt.includes(gatePlan.handoverRecords[0]) &&
-    gatePlan.reReview.includes(gatePlan.handoverRecords[0]),
-  JSON.stringify(gatePlan.handoverRecords.map((f) => path.basename(f))),
-);
-check(
-  'PB-213: with a record attached the reviewer is told the five names it must find in it',
-  /Handover records attached to this task/.test(gatePlan.prompt) &&
-    HANDOVER_CHECKS.every((name) => gatePlan.prompt.includes(name)) &&
-    /a check that says `notRun` was not performed/.test(gatePlan.prompt),
-  gatePlan.prompt.split('\n').find((l) => /Handover records attached/.test(l)) ?? gatePlan.prompt,
-);
-check(
-  'handover record: both review prompts list and ask the reviewer to check each probe independently',
-  [gatePlan.prompt, gatePlan.reReview].every(
-    (prompt) =>
-      prompt.includes('checks.mutationProbe[0]: "lib/handoff.ts:14"') &&
-      prompt.includes('checks.mutationProbe[1]: "lib/review.ts:21"') &&
-      prompt.includes('read and report each entry by its index and `mutated` file:line') &&
-      prompt.includes('Apply the checks below to each entry independently'),
-  ),
-  gatePlan.reReview,
-);
-// PB-234: the field is optional, so a probe without it is a PRESENT check that passes in
-// silence — and deleting it is the cheapest way out of a refusal over it. Named on both sides.
-check(
-  'PB-234: a probe that names no target is named too — an absent `expected` is not a passed check',
-  /`mutationProbe` with no `expected`/.test(gatePlan.prompt) &&
-    /cannot be told from a probe that reddened something else/.test(gatePlan.prompt) &&
-    /Name its absence too/.test(gatePlan.prompt) &&
-    /leaves no trace anywhere else/.test(gatePlan.prompt),
-  gatePlan.prompt.split('\n').find((l) => /no `expected`/.test(l)) ?? gatePlan.prompt,
-);
-check(
-  'PB-234.3: a present treeLag is named with both shas and is not a probe of HEAD',
-  /A present `treeLag` is named together with both shas/.test(gatePlan.prompt) &&
-    /checks\.mutationProbe\.tree/.test(gatePlan.prompt) &&
-    gatePlan.prompt.includes('`checks.mutationProbe.treeLag`') &&
-    gatePlan.prompt.includes('`checks.mutationProbe[i].tree`') &&
-    gatePlan.prompt.includes('`checks.mutationProbe[i].treeLag`') &&
-    /not a probe of HEAD/.test(gatePlan.prompt) &&
-    /do not take the record as covering the tree being accepted/.test(gatePlan.prompt) &&
-    /Hand the orchestrator the command `git log --oneline <probe\.tree>\.\.<tree> -- <mutated file> <files of the tests in reddened>`/.test(
+  const gatePlan = planReview(WS, { target: REPO, task: gateTask.id });
+  await t.test('Only gate records appear in the gate list of both prompts', () => {
+    const expected = ['gates-pb-prompts.json', 'gates-pb-guard.json', 'gates-pb-prompts-2.json'].map((file) =>
+      path.join(gateDir, file),
+    );
+    assert.deepEqual([...gatePlan.gateRecords].sort(), expected.sort());
+    for (const file of expected) {
+      assert.ok(gatePlan.prompt.includes(file), file);
+      assert.ok(gatePlan.reReview.includes(file), file);
+    }
+  });
+  assert.match(gatePlan.prompt, /Use the one whose `tree` equals the worktree HEAD named above/);
+  assert.match(gatePlan.prompt, /None matching that sha means no record covers this tree/);
+
+  const record = path.join(gateDir, 'handover-pb-prompts.json');
+  assert.deepEqual(gatePlan.handoverRecords, [record]);
+  assert.ok(gatePlan.prompt.includes(record));
+  assert.ok(gatePlan.reReview.includes(record));
+  assert.match(gatePlan.prompt, /Handover records attached to this task/);
+  assert.ok(
+    HANDOVER_CHECKS.every((name) => gatePlan.prompt.includes(name)),
+    'with a record attached the reviewer is told the five names it must find in it',
+  );
+  assert.match(gatePlan.prompt, /a check that says `notRun` was not performed/);
+  for (const prompt of [gatePlan.prompt, gatePlan.reReview]) {
+    assert.match(prompt, /checks\.mutationProbe\[0\]: "lib\/handoff\.ts:14"/);
+    assert.match(prompt, /checks\.mutationProbe\[1\]: "lib\/review\.ts:21"/);
+    assert.match(prompt, /read and report each entry by its index and `mutated` file:line/);
+    assert.match(prompt, /Apply the checks below to each entry independently/);
+  }
+  assert.match(gatePlan.prompt, /`mutationProbe` with no `expected`/);
+  assert.match(gatePlan.prompt, /cannot be told from a probe that reddened something else/);
+  assert.match(gatePlan.prompt, /Name its absence too/);
+  assert.match(gatePlan.prompt, /leaves no trace anywhere else/);
+  await t.test('A probe of an earlier tree must identify both revisions and the file comparison', () => {
+    assert.match(gatePlan.prompt, /A present `treeLag` is named together with both shas/);
+    assert.match(gatePlan.prompt, /checks\.mutationProbe\.tree/);
+    assert.match(gatePlan.prompt, /`checks\.mutationProbe\.treeLag`/);
+    assert.match(gatePlan.prompt, /`checks\.mutationProbe\[i\]\.tree`/);
+    assert.match(gatePlan.prompt, /`checks\.mutationProbe\[i\]\.treeLag`/);
+    assert.match(gatePlan.prompt, /not a probe of HEAD/);
+    assert.match(gatePlan.prompt, /do not take the record as covering the tree being accepted/);
+    assert.match(
       gatePlan.prompt,
-    ) &&
-    /whose empty output is what supports the reason/.test(gatePlan.prompt),
-  gatePlan.prompt.split('\n').find((l) => /treeLag/.test(l)) ?? gatePlan.prompt,
-);
-check(
-  'PB-234.5: a performed probe without coverage is named, and reddened is not the excluded claim',
-  /A performed `mutationProbe` carries `coverage`/.test(gatePlan.prompt) &&
-    /`establishes` and `doesNotEstablish`/.test(gatePlan.prompt) &&
-    /Name a performed probe that has neither/.test(gatePlan.prompt) &&
-    /do not read `reddened` as proof of what `doesNotEstablish` names/.test(gatePlan.prompt) &&
-    /`notRun` is not that boundary/.test(gatePlan.prompt) &&
-    /a mutation that reddens nothing is not saved by writing one/.test(gatePlan.prompt),
-  gatePlan.prompt.split('\n').find((l) => /coverage/.test(l)) ?? gatePlan.prompt,
-);
+      /Hand the orchestrator the command `git log --oneline <probe\.tree>\.\.<tree> -- <mutated file> <files of the tests in reddened>`/,
+    );
+    assert.match(gatePlan.prompt, /whose empty output is what supports the reason/);
+  });
+  assert.match(gatePlan.prompt, /A performed `mutationProbe` carries `coverage`/);
+  assert.match(gatePlan.prompt, /`establishes` and `doesNotEstablish`/);
+  assert.match(gatePlan.prompt, /Name a performed probe that has neither/);
+  assert.match(gatePlan.prompt, /do not read `reddened` as proof of what `doesNotEstablish` names/);
+  assert.match(gatePlan.prompt, /`notRun` is not that boundary/);
+  assert.match(gatePlan.prompt, /a mutation that reddens nothing is not saved by writing one/);
+});
 
-// PB-233: a session BOUND to task A lifts a review that opens task B. One binding stays, so B
-// gets none — and the contact point used to be written only by the first bus call FOR THAT TASK,
-// which for B never came: its warden knocked zero and the reviewer's first result reached nobody.
 const wdn = await import(path.join(here, '..', 'lib', 'warden.js'));
 const LIFT_SESSION = 'sess-pb233-orkestrator';
 const LIFT_SOCK = path.join(SB, 'pb233-orch.sock');
-// The suite drops the messaging variables from its own environment (hygiene.mjs), so the socket
-// under test is this fixture's and never a live person's.
-const asBoundSession = async (fn) => {
-  const was = {
-    CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID,
-    CLAUDE_CODE_MESSAGING_SOCKET: process.env.CLAUDE_CODE_MESSAGING_SOCKET,
-    CLAUDE_CODE_MESSAGING_TOKEN: process.env.CLAUDE_CODE_MESSAGING_TOKEN,
-  };
-  process.env.CLAUDE_CODE_SESSION_ID = LIFT_SESSION;
-  process.env.CLAUDE_CODE_MESSAGING_SOCKET = LIFT_SOCK;
-  process.env.CLAUDE_CODE_MESSAGING_TOKEN = 'pb233';
-  try {
-    return await fn();
-  } finally {
-    for (const [name, value] of Object.entries(was)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-};
-const pb233Knock = () => {
-  const calls = [];
-  const fn = async (endpoint, body) => {
-    calls.push({ endpoint, body });
-    return { ok: true };
-  };
-  fn.calls = calls;
-  return fn;
-};
-
 const LIFT_A = 'pb233-a-t20260917-100000';
 const LIFT_REPO = path.join(WS, 'repos', 'demo_team', 'lifted-api');
 copyCleanRepo(LIFT_REPO);
 writeFileSync(path.join(LIFT_REPO, 'a.txt'), 'v2\n');
-
-let liftPlan;
-claudeSays(JSON.stringify([]));
-await asBoundSession(async () => {
-  store.createTask(home, { id: LIFT_A, title: 'task A' });
-  store.bindSession(home, LIFT_A);
-  await capture(async () => {
-    liftPlan = await review(WS, { tool: TOOL, target: LIFT_REPO, title: 'a review from a linked session' });
+await test('Review hands over its socket and receives a warden knock', async (t) => {
+  claudeSays('[]');
+  const liftPlan = await withContact(LIFT_SESSION, LIFT_SOCK, async () => {
+    store.createTask(home, { id: LIFT_A, title: 'task A' });
+    store.bindSession(home, LIFT_A);
+    return quiet(() => review(WS, { tool: TOOL, target: LIFT_REPO, title: 'a review from a linked session' }));
   });
-});
-const LIFT_B = liftPlan.taskId;
-const liftWake = store.readWake(home, LIFT_B, 'orchestrator');
-check(
-  'PB-233: review from a bound session opened a SECOND task, not a pickup of the bound one',
-  !!liftPlan.createNew && LIFT_B !== LIFT_A && store.taskOwner(home, LIFT_B) === LIFT_SESSION,
-  `${LIFT_B} owner=${store.taskOwner(home, LIFT_B)} createNew=${!!liftPlan.createNew}`,
-);
-check(
-  'PB-233: the lifted task gets the session contact point at creation, before any bus call for it',
-  liftWake?.socket === LIFT_SOCK && liftWake.session === LIFT_SESSION,
-  JSON.stringify(liftWake),
-);
-check(
-  'PB-233: one binding stays — the contact point follows the SESSION, not the binding',
-  store.boundTaskId(home, LIFT_SESSION) === LIFT_A,
-  String(store.boundTaskId(home, LIFT_SESSION)),
-);
-
-store.sendMessage(home, LIFT_B, { from: liftPlan.address, to: 'orchestrator', type: 'result', body: 'review ready' });
-const liftKnock = pb233Knock();
-await wdn.wardenRound(home, LIFT_B, { knock: liftKnock });
-check(
-  'PB-233: the FIRST result in the lifted task knocks on its orchestrator',
-  liftKnock.calls.length === 1 &&
-    liftKnock.calls[0].endpoint.socket === LIFT_SOCK &&
-    store.readHealth(home, LIFT_B).orchestrator?.knocks === 1 &&
+  const LIFT_B = liftPlan.taskId;
+  const liftWake = store.readWake(home, LIFT_B, 'orchestrator');
+  assert.equal(liftPlan.address, 'reviewer:lifted-api');
+  assert.ok(liftPlan.createNew);
+  assert.notEqual(LIFT_B, LIFT_A);
+  assert.equal(store.taskOwner(home, LIFT_B), LIFT_SESSION);
+  assert.equal(liftWake?.socket, LIFT_SOCK);
+  assert.equal(liftWake.session, LIFT_SESSION);
+  assert.equal(store.boundTaskId(home, LIFT_SESSION), LIFT_A);
+  store.sendMessage(home, LIFT_B, { from: liftPlan.address, to: 'orchestrator', type: 'result', body: 'review ready' });
+  const knock = t.mock.fn(async () => ({ ok: true }));
+  await wdn.wardenRound(home, LIFT_B, { knock });
+  assert.equal(knock.mock.callCount(), 1);
+  assert.equal(knock.mock.calls[0].arguments[0].socket, LIFT_SOCK);
+  assert.equal(store.readHealth(home, LIFT_B).orchestrator?.knocks, 1);
+  assert.ok(
     store.tailWardenLog(home, LIFT_B, 20).some((l) => /notification orchestrator/.test(l)),
-  `${liftKnock.calls.length} · ${JSON.stringify(store.readHealth(home, LIFT_B).orchestrator)}`,
-);
-const liftStatus = await capture(() => status(WS, { task: LIFT_B, sessions: {} }));
-// The orchestrator LINE, not the whole print: the reviewer of this task has not started and its
-// own `self-wake` is the correct state there.
-const liftOrchLine = liftStatus.split('\n').find((l) => /^\s*orchestrator · /.test(l)) ?? '';
-check(
-  'PB-233: status of the lifted task no longer calls its orchestrator self-wake',
-  !!liftOrchLine && !/self-wake/.test(liftOrchLine) && /unread 1/.test(liftOrchLine),
-  liftStatus,
-);
+    'the FIRST result in the lifted task knocks on its orchestrator',
+  );
 
-const lateTask = store.createTask(home, { id: 't20261024-193000', title: 'late reviewer publication' });
-const lateSeat = liftPlan.address;
-let reassigned, lateCheckpoint;
-claudeSays('[]');
-await capture(() =>
-  review(WS, {
-    tool: TOOL,
-    target: LIFT_REPO,
-    task: lateTask.id,
-    awaitOptions: {
-      tries: 1,
-      sessions: () => {
-        const reviewer = store.participantOf(store.readTask(home, lateTask.id), lateSeat);
-        const m = reviewer.metadata;
-        const nextDiff = writeDiff(path.dirname(m.diffPath), 'lifted-api', 'new diff\n');
-        reassigned = store.sendMessage(home, lateTask.id, {
-          from: 'orchestrator',
-          to: lateSeat,
-          type: 'task',
-          body: nextDiff,
-        }).message.id;
-        const next = {
-          head: m.diffHead,
-          base: m.diffBase,
-          diffSha256: createHash('sha256').update('new diff\n').digest('hex'),
-        };
-        store.stampSnapshot(home, lateTask.id, lateSeat, {
-          ...next,
-          diffPath: nextDiff,
-          at: new Date().toISOString(),
-          clean: false,
-          modifiedTracked: ['a.txt'],
-        });
-        lateCheckpoint = store.sendMessage(home, lateTask.id, {
-          from: lateSeat,
-          to: 'orchestrator',
-          type: 'artifact',
-          body: 'New finding',
-          session: m.sessionId,
-          artifact: { content: 'finding on the new assignment', subject: { ...next, assignmentAfterId: reassigned } },
-        });
-        return [{ name: m.name, id: 'sess-live', sessionId: m.sessionId, status: 'running' }];
+  const liftStatus = await capture(() => status(WS, { task: LIFT_B, sessions: {} }));
+  const liftOrchLine = liftStatus.split('\n').find((l) => /^\s*orchestrator · /.test(l)) ?? '';
+  assert.ok(liftOrchLine);
+  assert.doesNotMatch(liftOrchLine, /self-wake/);
+  assert.match(liftOrchLine, /unread 1/);
+});
+
+await test('Late lift completion cannot overwrite a newer checkpoint', async () => {
+  const lateTask = store.createTask(home, { id: 't20261024-193000', title: 'late reviewer publication' });
+  const lateSeat = 'reviewer:lifted-api';
+  let reassigned, lateCheckpoint;
+  claudeSays('[]');
+  await capture(() =>
+    review(WS, {
+      tool: TOOL,
+      target: LIFT_REPO,
+      task: lateTask.id,
+      awaitOptions: {
+        tries: 1,
+        sessions: () => {
+          const reviewer = store.participantOf(store.readTask(home, lateTask.id), lateSeat);
+          const m = reviewer.metadata;
+          const nextDiff = writeDiff(path.dirname(m.diffPath), 'lifted-api', 'new diff\n');
+          reassigned = store.sendMessage(home, lateTask.id, {
+            from: 'orchestrator',
+            to: lateSeat,
+            type: 'task',
+            body: nextDiff,
+          }).message.id;
+          const next = {
+            head: m.diffHead,
+            base: m.diffBase,
+            diffSha256: createHash('sha256').update('new diff\n').digest('hex'),
+          };
+          store.stampSnapshot(home, lateTask.id, lateSeat, {
+            ...next,
+            diffPath: nextDiff,
+            at: new Date().toISOString(),
+            clean: false,
+            modifiedTracked: ['a.txt'],
+          });
+          lateCheckpoint = store.sendMessage(home, lateTask.id, {
+            from: lateSeat,
+            to: 'orchestrator',
+            type: 'artifact',
+            body: 'New finding',
+            session: m.sessionId,
+            artifact: { content: 'finding on the new assignment', subject: { ...next, assignmentAfterId: reassigned } },
+          });
+          return [{ name: m.name, id: 'sess-live', sessionId: m.sessionId, status: 'running' }];
+        },
       },
-    },
-  }),
-);
-const afterLateLift = store.participantOf(store.readTask(home, lateTask.id), lateSeat);
-check(
-  'original lift returning after a new checkpoint preserves the newer assignment and recoverable evidence',
-  afterLateLift.metadata.assignmentAfterId === reassigned &&
-    !afterLateLift.metadata.pending &&
-    store.retainedReviewerCheckpoints(home, lateTask.id, afterLateLift)[0]?.messageId === lateCheckpoint.message.id,
-);
+    }),
+  );
+  const afterLateLift = store.participantOf(store.readTask(home, lateTask.id), lateSeat);
+  assert.equal(afterLateLift.metadata.assignmentAfterId, reassigned);
+  assert.ok(!afterLateLift.metadata.pending);
+  assert.equal(
+    store.retainedReviewerCheckpoints(home, lateTask.id, afterLateLift)[0]?.messageId,
+    lateCheckpoint.message.id,
+  );
+});
 
-// PATH stayed swapped until the end: the scheduler checks liveness on every call
-// against an already-opened participant, and the test shouldn't call a live claude for that.
 process.env.PATH = PATH0;
-rmSync(SB, { recursive: true, force: true });

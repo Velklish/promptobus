@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ok, info, warn } from './util.js';
+import { ok, info, shellQuote, warn } from './util.js';
 import { hostOf } from './host.js';
 import { pipelineOf, pipelineText } from '../dist/pipeline.js';
 import { participantHealth } from '../dist/supervisor.js';
@@ -109,6 +109,19 @@ export {
 } from '../dist/index.js';
 export { stallTail } from './stalls.js';
 
+export function reviewReliftArgs(step: string, subject: string | null, task: string, harness: string) {
+  const repo = subject ?? '<clone path>';
+  const target = /["$`!\\]/.test(repo) ? shellQuote(repo) : `"${repo}"`;
+  const args = step === REVIEWER || step === APPROVER ? ['review', target] : ['step', step, target];
+  if (step === APPROVER) args.push('--approver');
+  if (task) args.push('--task', task);
+  return [...args, '--harness', harness];
+}
+
+export function reportReliftArgs(task: string, harness: string) {
+  return ['report', '--task', task, '--harness', harness];
+}
+
 /** Line about a stalled participant: the state words are shared ([stalls.js](stalls.js)),
  * the route belongs to that participant's driver; direct driver seams may omit the hints. */
 function routeHints(
@@ -120,28 +133,25 @@ function routeHints(
     doneCommand: host.busCommand(['done']),
     statusCommand: host.busCommand(['status']),
   };
+  if (typeof harness !== 'string' || !Object.hasOwn(REGISTRY.drivers, harness)) return hints;
   if (address?.startsWith(`${REVIEWER}:`)) {
-    const args = ['review', `"${repoAbs ?? '<clone path>'}"`];
-    if (harness === 'codex') args.push('--harness', 'codex');
-    if (task) args.push(`--task ${task}`);
-    hints.reviewCommand = host.busCommand(args);
+    hints.reviewCommand = host.busCommand(reviewReliftArgs(REVIEWER, repoAbs, task, harness));
   }
   if (address?.startsWith(`${APPROVER}:`)) {
-    let subject: unknown = repoAbs;
+    let subject = repoAbs;
     if (task && typeof host.promptobusHome === 'function') {
       try {
         const participant = (readTask(host.promptobusHome(), task).participants ?? []).find(
           (p) => addressOf(p) === address,
         );
-        subject = participant?.metadata?.reviewSubject ?? repoAbs;
+        const recorded = participant?.metadata?.reviewSubject;
+        if (typeof recorded === 'string') subject = recorded;
       } catch {}
     }
-    const args = ['review', `"${subject ?? '<clone path>'}"`, '--approver'];
-    if (task) args.push(`--task ${task}`);
-    hints.reviewCommand = host.busCommand(args);
+    hints.reviewCommand = host.busCommand(reviewReliftArgs(APPROVER, subject, task, harness));
   }
   if (address === 'reporter' && task) {
-    hints.reviewCommand = host.busCommand(['report', `--task ${task}`]);
+    hints.reviewCommand = host.busCommand(reportReliftArgs(task, harness));
   }
   return hints;
 }

@@ -33,7 +33,6 @@ function fixture(name, address = 'worker:test') {
   const calls = [];
   let reply = { ok: true };
   const registry = {
-    fallback: 'fixture',
     drivers: {
       fixture: {
         id: 'fixture',

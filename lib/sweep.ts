@@ -52,9 +52,9 @@ import {
   withBlobLock,
   WRITES_MAIN_TREE,
 } from '../dist/index.js';
-import { REGISTRY, participantsWithProvedHarness, provedRecordHarness, recordCoreRegistry } from './drivers.js';
+import { REGISTRY, participantsWithProvedHarness, provedRecordHarness } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
-import { sweepRecordedParticipant } from './driver-runtime.js';
+import { coreRegistry, sweepRecordedParticipant } from './driver-runtime.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 
 import type { LibRegistry } from './driver-runtime.js';
@@ -412,10 +412,7 @@ export function sweep(
   }
   const p = participantOf(meta, address!);
   if (!p) fail(`task ${id} has no participant "${address}" — nothing to sweep. ${route}`);
-  const sessions = snapshotSessions(
-    participantsWithProvedHarness([p!], registry.drivers),
-    recordCoreRegistry(registry),
-  );
+  const sessions = snapshotSessions([p!], coreRegistry(registry));
   const state = participantSession(p, sessions);
   const driver = driverAt(p!, registry);
   if (state === 'unknown') {
@@ -485,12 +482,7 @@ async function takePiece(
         `${host.busCommand(['sweep', address, `--task ${id}`])}`,
     };
   }
-  if (
-    participantSession(
-      p,
-      snapshotSessions(participantsWithProvedHarness([p!], registry.drivers), recordCoreRegistry(registry)),
-    ) !== 'dead'
-  ) {
+  if (participantSession(p, snapshotSessions([p!], coreRegistry(registry))) !== 'dead') {
     return {
       code: 1,
       refused:

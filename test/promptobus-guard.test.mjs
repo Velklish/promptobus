@@ -18,7 +18,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { captureSplit } from './console.mjs';
-import { listenTestSocket, makeSandbox, makeSockPath, stubCommand, writeHostConfig } from './sandbox.mjs';
+import {
+  createClaudeTask,
+  claudeParticipant,
+  listenTestSocket,
+  makeSandbox,
+  makeSockPath,
+  stubCommand,
+  writeHostConfig,
+} from './sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.join(here, '..', 'bin', 'promptobus.js');
@@ -77,8 +85,8 @@ function mailbox() {
   const ROOT = realpathSync(SB);
   const HOME = path.join(ROOT, '.promptobus');
   writeHostConfig(ROOT);
-  store.createTask(HOME, { id: TASK, title: 'loop guard', owner: SESSION });
-  store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api', { name: WORKER_NAME }));
+  createClaudeTask(HOME, { id: TASK, title: 'loop guard', owner: SESSION });
+  store.upsertParticipant(HOME, TASK, claudeParticipant('worker:api', { name: WORKER_NAME }));
 
   const send = (type, body) => store.sendMessage(HOME, TASK, { from: 'worker:api', to: 'orchestrator', type, body });
 
@@ -181,7 +189,7 @@ test('guard selects the declared home and rejects an unsupported journal schema'
   const MIXED_TASK = 'guard-mixed-t20260909-170100';
   writeHostConfig(MIXED_ROOT);
   const mixedSetup = captureSplit(() => {
-    store.createTask(MIXED_HOME, { id: MIXED_TASK, title: 'newer guard writer', owner: SESSION });
+    createClaudeTask(MIXED_HOME, { id: MIXED_TASK, title: 'newer guard writer', owner: SESSION });
     return store.taskFile(MIXED_HOME, MIXED_TASK);
   });
   const mixedFile = mixedSetup.value;
@@ -288,8 +296,8 @@ test('Stop without identity cannot consume the owner turn or replace the contact
   const { ROOT, HOME, stopEvent, asHook } = mailbox();
   const NOID_STOP_TASK = 'noid-stop-t20260926-040000';
   const NOID_STOP_SOCK = path.join(ROOT, 'noid-stop.sock');
-  store.createTask(HOME, { id: NOID_STOP_TASK, title: 'no identity on Stop', owner: 'sess-noid-owner-1' });
-  store.upsertParticipant(HOME, NOID_STOP_TASK, store.participantRecord('worker:api', { name: 'w-noid-stop' }));
+  createClaudeTask(HOME, { id: NOID_STOP_TASK, title: 'no identity on Stop', owner: 'sess-noid-owner-1' });
+  store.upsertParticipant(HOME, NOID_STOP_TASK, claudeParticipant('worker:api', { name: 'w-noid-stop' }));
   store.sendMessage(HOME, NOID_STOP_TASK, { from: 'worker:api', to: 'orchestrator', type: 'result', body: 'unread' });
   store.writeWake(HOME, NOID_STOP_TASK, 'orchestrator', {
     socket: NOID_STOP_SOCK,
@@ -349,9 +357,9 @@ test('a blocked transcript slot cannot redirect the successor hint', () => {
   const slotTask = 'guard-slot-t20260926-010000';
   const hintTask = 'guard-hint-t20260926-010001';
   const slotSession = 'sess-slot-ownerless-1';
-  store.createTask(HOME, { id: slotTask, title: 'transcript slot' });
-  store.createTask(HOME, { id: hintTask, title: 'a hint to the successor', owner: 'sess-hint-owner-dead' });
-  store.upsertParticipant(HOME, hintTask, store.participantRecord('worker:api'));
+  createClaudeTask(HOME, { id: slotTask, title: 'transcript slot' });
+  createClaudeTask(HOME, { id: hintTask, title: 'a hint to the successor', owner: 'sess-hint-owner-dead' });
+  store.upsertParticipant(HOME, hintTask, claudeParticipant('worker:api'));
   store.sendMessage(HOME, hintTask, { from: 'worker:api', to: 'orchestrator', type: 'result', body: 'for the hint' });
   store.writeWake(HOME, hintTask, 'orchestrator', {
     socket: path.join(ROOT, 'slot-dead.sock'),
@@ -498,11 +506,11 @@ test('worker arguments override foreign identity and roleless hooks cannot consu
 test('unanswered reviews survive reading, status and turn boundaries until a reply', async () => {
   const { HOME, quietHost } = mailbox();
   const OWING = 'dolg-t20260912-190000';
-  store.createTask(HOME, { id: OWING, title: 'an answer debt', owner: SESSION });
+  createClaudeTask(HOME, { id: OWING, title: 'an answer debt', owner: SESSION });
   store.upsertParticipant(
     HOME,
     OWING,
-    store.participantRecord('worker:mute', {
+    claudeParticipant('worker:mute', {
       name: `a2a-${OWING}-mute`,
       started: '2026-09-12T19:00:00.000Z',
     }),
@@ -532,7 +540,7 @@ test('unanswered reviews survive reading, status and turn boundaries until a rep
   });
   store.readInbox(HOME, OWING, 'worker:mute');
   assert.equal(guardVerdict(HOME, OWING, 'worker:mute')?.key, `unanswered:${askedAt}`);
-  store.upsertParticipant(HOME, OWING, store.participantRecord('worker:other', { name: `a2a-${OWING}-other` }));
+  store.upsertParticipant(HOME, OWING, claudeParticipant('worker:other', { name: `a2a-${OWING}-other` }));
   store.sendMessage(HOME, OWING, { from: 'worker:other', to: 'orchestrator', type: 'result', body: 'result' });
   store.readInbox(HOME, OWING, 'orchestrator');
   assert.equal(guardVerdict(HOME, OWING, 'orchestrator'), null);
@@ -563,8 +571,8 @@ test('a short session ID admits only its full owner and logs a foreign refusal',
   const OWN_FULL = 'e8c5be23-dfef-4d20-bd96-e2a40a366b97';
   const ALIEN_SESSION = '7f3a01bc-2210-4f61-9a0e-1c4d5e6f7a8b';
   const CHUZHOY = 'chuzhoy-t20260903-020000';
-  store.createTask(HOME, { id: CHUZHOY, title: 'an address held by another session', owner: SESSION });
-  store.upsertParticipant(HOME, CHUZHOY, store.participantRecord('worker:api', { name: 'w-ch', session: OWN_SHORT }));
+  createClaudeTask(HOME, { id: CHUZHOY, title: 'an address held by another session', owner: SESSION });
+  store.upsertParticipant(HOME, CHUZHOY, claudeParticipant('worker:api', { name: 'w-ch', session: OWN_SHORT }));
   store.writeWake(HOME, CHUZHOY, 'worker:api', {
     socket: path.join(ROOT, 'svoy.sock'),
     token: 't',
@@ -608,8 +616,8 @@ test('hook wake record takes the full session from stdin', () => {
   const OWN_FULL = 'e8c5be23-dfef-4d20-bd96-e2a40a366b97';
   const SDACHA = 'sdacha-t20260903-030000';
   const SDACHA_SOCK = path.join(ROOT, 'sdacha.sock');
-  store.createTask(HOME, { id: SDACHA, title: 'a contact point from the hook', owner: SESSION });
-  store.upsertParticipant(HOME, SDACHA, store.participantRecord('worker:api', { name: 'w-sd' }));
+  createClaudeTask(HOME, { id: SDACHA, title: 'a contact point from the hook', owner: SESSION });
+  store.upsertParticipant(HOME, SDACHA, claudeParticipant('worker:api', { name: 'w-sd' }));
   const handedOver = spawnSync(
     process.execPath,
     [BIN, 'promptobus', 'guard', '--role', 'worker:api', '--task', SDACHA, '--home', HOME],
@@ -635,8 +643,8 @@ test('hook wake record takes the full session from stdin', () => {
 test('fresh tasks count from zero and closed tasks pass through', () => {
   const { HOME, cli } = mailbox();
   const FRESH = 'guard-fresh-t20260829-130000';
-  store.createTask(HOME, { id: FRESH, title: 'the counter starts from nothing', owner: SESSION });
-  store.upsertParticipant(HOME, FRESH, store.participantRecord('worker:api', { name: WORKER_NAME }));
+  createClaudeTask(HOME, { id: FRESH, title: 'the counter starts from nothing', owner: SESSION });
+  store.upsertParticipant(HOME, FRESH, claudeParticipant('worker:api', { name: WORKER_NAME }));
   store.sendMessage(HOME, FRESH, { from: 'worker:api', to: 'orchestrator', type: 'result', body: 'result' });
   const fresh = cli({ PROMPTOBUS_TASK: FRESH });
   assert.equal(fresh.status, 2, fresh.stderr);
@@ -821,8 +829,8 @@ test('explicit home wins over an unrelated adjacent directory', () => {
   writeHostConfig(BOTH_ROOT);
   const BOTH_HOME = path.join(BOTH_ROOT, '.promptobus');
   const BOTH_TASK = 'guard-oba-t20260902-101000';
-  store.createTask(BOTH_HOME, { id: BOTH_TASK, title: 'both roots at once', owner: SESSION });
-  store.upsertParticipant(BOTH_HOME, BOTH_TASK, store.participantRecord('worker:api', { name: WORKER_NAME }));
+  createClaudeTask(BOTH_HOME, { id: BOTH_TASK, title: 'both roots at once', owner: SESSION });
+  store.upsertParticipant(BOTH_HOME, BOTH_TASK, claudeParticipant('worker:api', { name: WORKER_NAME }));
   store.sendMessage(BOTH_HOME, BOTH_TASK, {
     from: 'worker:api',
     to: 'orchestrator',
@@ -866,12 +874,8 @@ test('successor probes only suitable contacts and leaves ownership for manual re
   const PREVIOUS_OWNER = 'fixture-previous-owner';
   const CURRENT_OWNER = 'fixture-current-owner';
   const UNRELATED_SESSION = 'fixture-unrelated-chat';
-  store.createTask(CONTACT_HOME, { id: CONTACT_TASK, title: 'changed owner contact', owner: PREVIOUS_OWNER });
-  store.upsertParticipant(
-    CONTACT_HOME,
-    CONTACT_TASK,
-    store.participantRecord('worker:fixture', { name: 'fixture-worker' }),
-  );
+  createClaudeTask(CONTACT_HOME, { id: CONTACT_TASK, title: 'changed owner contact', owner: PREVIOUS_OWNER });
+  store.upsertParticipant(CONTACT_HOME, CONTACT_TASK, claudeParticipant('worker:fixture', { name: 'fixture-worker' }));
   store.claimOwnership(CONTACT_HOME, CONTACT_TASK, CURRENT_OWNER);
   store.sendMessage(CONTACT_HOME, CONTACT_TASK, {
     from: 'worker:fixture',
@@ -954,8 +958,8 @@ test('successor probes only suitable contacts and leaves ownership for manual re
 test('Stop names a warden exit once and distinguishes a live replacement', async (t) => {
   const { ROOT, HOME, stopEvent, asHook } = mailbox();
   const EXIT_TASK = 'guard-exit-t20260913';
-  store.createTask(HOME, { id: EXIT_TASK, title: 'an exit mark', owner: SESSION });
-  store.upsertParticipant(HOME, EXIT_TASK, store.participantRecord('worker:api', { name: 'w-exit' }));
+  createClaudeTask(HOME, { id: EXIT_TASK, title: 'an exit mark', owner: SESSION });
+  store.upsertParticipant(HOME, EXIT_TASK, claudeParticipant('worker:api', { name: 'w-exit' }));
   store.writeWardenExit(HOME, EXIT_TASK, {
     reason: 'sat out the overall ceiling 6 h',
     at: '2026-09-13T01:05:21.473Z',
@@ -970,7 +974,7 @@ test('Stop names a warden exit once and distinguishes a live replacement', async
   const releaseWardenBinding = bindSharedWarden(() => {});
   t.after(releaseWardenBinding);
   const ERASE_TASK = 'guard-erase-exit-t20260913';
-  store.createTask(HOME, { id: ERASE_TASK, title: 'autostart does not erase the mark', owner: SESSION });
+  createClaudeTask(HOME, { id: ERASE_TASK, title: 'autostart does not erase the mark', owner: SESSION });
   store.writeWardenExit(HOME, ERASE_TASK, {
     reason: 'sat out the overall ceiling 6 h',
     at: '2026-09-13T01:05:21.473Z',
@@ -979,7 +983,7 @@ test('Stop names a warden exit once and distinguishes a live replacement', async
   assert.notEqual(store.readWardenExit(HOME, ERASE_TASK), null);
   store.clearWarden(HOME, ERASE_TASK);
   const REPL_TASK = 'guard-repl-warden-t20260913';
-  store.createTask(HOME, { id: REPL_TASK, title: 'a successor does not hide the mark', owner: SESSION });
+  createClaudeTask(HOME, { id: REPL_TASK, title: 'a successor does not hide the mark', owner: SESSION });
   store.writeWardenExit(HOME, REPL_TASK, {
     reason: 'sat out the overall ceiling 6 h',
     at: '2026-09-13T01:05:21.475Z',
@@ -1090,8 +1094,8 @@ for (const [task, suffix, session, at] of [
 }
 
 function waitingTask(home, id, owner) {
-  store.createTask(home, { id, title: 'waiting for a response', owner });
-  store.upsertParticipant(home, id, store.participantRecord('worker:api', { name: 'w-' + id }));
+  createClaudeTask(home, { id, title: 'waiting for a response', owner });
+  store.upsertParticipant(home, id, claudeParticipant('worker:api', { name: 'w-' + id }));
   store.sendMessage(home, id, { from: 'worker:api', to: 'orchestrator', type: 'result', body: 'waiting' });
 }
 for (const reset of ['live warden', 'drained inbox']) {
@@ -1168,8 +1172,8 @@ test('SessionStart never spends a bound guard turn', () => {
   const { HOME, asHeir } = mailbox();
   const START_SID = 'sess-bound-start-dddd';
   const START_TASK = 'start-t20260904-030000';
-  store.createTask(HOME, { id: START_TASK, title: 'SessionStart does not guard', owner: START_SID });
-  store.upsertParticipant(HOME, START_TASK, store.participantRecord('worker:api', { name: 'w-start' }));
+  createClaudeTask(HOME, { id: START_TASK, title: 'SessionStart does not guard', owner: START_SID });
+  store.upsertParticipant(HOME, START_TASK, claudeParticipant('worker:api', { name: 'w-start' }));
   store.sendMessage(HOME, START_TASK, {
     from: 'worker:api',
     to: 'orchestrator',
@@ -1191,11 +1195,11 @@ test('dead owner advice respects role, root and session without reading or claim
   const { SB, ROOT, HOME, asHeir, quietHost } = mailbox();
   if (orchListening.ok)
     store.writeWake(HOME, TASK, 'orchestrator', { socket: ORCH_SOCK, token: 't', session: SESSION });
-  store.createTask(HOME, { id: SUCC, title: 'a successor after an id change', owner: OLD_ORCH });
+  createClaudeTask(HOME, { id: SUCC, title: 'a successor after an id change', owner: OLD_ORCH });
   store.upsertParticipant(
     HOME,
     SUCC,
-    store.participantRecord('worker:api', {
+    claudeParticipant('worker:api', {
       name: 'w-succ',
       session: WORKER_SID,
     }),
@@ -1216,7 +1220,7 @@ test('dead owner advice respects role, root and session without reading or claim
   });
 
   const emptyDead = 'empty-t20260904-040000';
-  store.createTask(HOME, { id: emptyDead, title: 'dead with no unread mail', owner: OLD_ORCH });
+  createClaudeTask(HOME, { id: emptyDead, title: 'dead with no unread mail', owner: OLD_ORCH });
   store.writeWake(HOME, emptyDead, 'orchestrator', {
     socket: path.join(ROOT, 'empty-dead.sock'),
     token: 't',
@@ -1316,9 +1320,9 @@ test('a session bound to another task protects lifted mail, user debt and both c
   const LIFT_A = 'guard-lift-a-t20260917-100000';
   const LIFT_B = 'guard-lift-b-t20260917-100100';
   const LIFT_SID = 'sess-pb233-lift';
-  store.createTask(HOME, { id: LIFT_A, title: 'linked task A', owner: LIFT_SID });
-  store.createTask(HOME, { id: LIFT_B, title: 'lifted task B', owner: LIFT_SID });
-  store.upsertParticipant(HOME, LIFT_B, store.participantRecord('reviewer:api', { name: 'r-lift-b' }));
+  createClaudeTask(HOME, { id: LIFT_A, title: 'linked task A', owner: LIFT_SID });
+  createClaudeTask(HOME, { id: LIFT_B, title: 'lifted task B', owner: LIFT_SID });
+  store.upsertParticipant(HOME, LIFT_B, claudeParticipant('reviewer:api', { name: 'r-lift-b' }));
   store.sendMessage(HOME, LIFT_B, { from: 'reviewer:api', to: 'orchestrator', type: 'result', body: 'review result' });
   assert.equal(store.readWake(HOME, LIFT_B, 'orchestrator'), null);
   assert.equal(store.countInbox(HOME, LIFT_A, 'orchestrator'), 0);

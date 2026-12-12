@@ -1,3 +1,4 @@
+import { warn } from './util.js';
 import { askClaudeReporter } from './report-transcript.js';
 import { isDeepStrictEqual } from 'node:util';
 import { shellQuote } from '../dist/fs/shell.js';
@@ -45,7 +46,7 @@ import {
   taskExists,
   withTaskLock,
   writeJsonAtomic,
-  writeWake,
+  writeDriverWake,
 } from './store.js';
 import { run, wouldResolve } from './exec.js';
 import {
@@ -672,7 +673,7 @@ export function registerWake(
     const token = env.CLAUDE_CODE_MESSAGING_TOKEN?.trim() || null;
     const previous = readWake(home, at.task, at.address);
     if (!socket || (!token && previous?.token && previous.session === who)) return null;
-    return writeWake(home, at.task, at.address, {
+    return writeDriverWake(home, at.task, at.address, CLAUDE, env, {
       socket,
       token,
       session: who || null,
@@ -838,8 +839,8 @@ function settingsFile({
   denyTools,
   guardCommand,
   permissionMode = null,
-  extraSettings,
-}: Pick<ClaudePrepareContext, 'role' | 'denyTools' | 'guardCommand' | 'permissionMode' | 'extraSettings'>) {
+  settingsSource,
+}: Pick<ClaudePrepareContext, 'role' | 'denyTools' | 'guardCommand' | 'permissionMode' | 'settingsSource'>) {
   return {
     ...(denyTools?.length ? { permissions: { deny: denyTools } } : {}),
     enableAllProjectMcpServers: true,
@@ -852,8 +853,24 @@ function settingsFile({
         [{ hooks: [{ type: 'command', command: guardCommand }] }],
       ]),
     ),
-    ...extraSettings,
+    ...skillSettings(settingsSource),
   };
+}
+
+function skillSettings(source: ClaudePrepareContext['settingsSource']) {
+  if (!source?.root) return {};
+  const file = path.join(source.root, '.claude', 'settings.json');
+  if (!existsSync(file)) return {};
+  try {
+    const { skillOverrides } = JSON.parse(readFileSync(file, 'utf8'));
+    return skillOverrides === undefined ? {} : { skillOverrides };
+  } catch {
+    warn(
+      `${file}: workspace settings could not be parsed — personal copies of same-named skills` +
+        ` are not suppressed for the participant. Fix the file or run ${source.syncHint()}`,
+    );
+    return {};
+  }
 }
 
 /** Lift plan from harness-neutral context. Writes nothing and starts nothing: `--dry-run` prints
@@ -873,7 +890,7 @@ function prepare({
   settingsPath,
   guardCommand,
   denyTools = null,
-  extraSettings = {},
+  settingsSource,
   sessionId = randomUUID(),
 }: ClaudePrepareContext): ClaudeLaunchPlan {
   const pointer = sessionRecordFor(role, mcp);
@@ -883,7 +900,7 @@ function prepare({
     denyTools,
     guardCommand,
     permissionMode,
-    extraSettings,
+    settingsSource: selectedContext ? undefined : settingsSource,
   });
   const record = pointer ? { home: mcp.home, task: mcp.task, address: mcp.address, sessionId: null } : null;
   const selectedPlugin = selectedContext

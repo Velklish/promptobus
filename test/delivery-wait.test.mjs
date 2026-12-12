@@ -148,7 +148,6 @@ const registry = createRegistry({
       activate: async () => ({ ok: true }),
     },
   },
-  fallback: 'fake',
 });
 const ownHome = path.join(root, 'warden');
 const stall = { kind: 'unknown', reason: 'turn yielded' };

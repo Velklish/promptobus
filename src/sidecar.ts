@@ -146,6 +146,7 @@ export function liveWarden(home: string, id: string): WardenMark | null {
 
 /** Participant contact point: where the warden knocks. */
 export interface Wake {
+  deliveryHarness?: string;
   address: string;
   socket: string;
   token?: string;
@@ -162,21 +163,24 @@ export function readWake(home: string, id: string, addr: string): Wake | null {
   }
 }
 
+type ContactPoint = { socket?: string | null; token?: string | null; pid?: number; session?: string | null };
+
 // Hand over the contact point. Called often, so a file with the same contents is not rewritten.
 // Mode `0600` for the session token: macOS does not enforce it, but code without it is not portable.
-export function writeWake(
+export function writeWake(home: string, id: string, addr: string, point: ContactPoint = {}): Wake | null {
+  return persistWake(home, id, addr, point);
+}
+
+export function persistWake(
   home: string,
   id: string,
   addr: string,
-  {
-    socket,
-    token = null,
-    pid = process.pid,
-    session = null,
-  }: { socket?: string | null; token?: string | null; pid?: number; session?: string | null } = {},
+  { socket, token = null, pid = process.pid, session = null }: ContactPoint,
+  deliveryHarness?: string,
 ): Wake | null {
   if (!socket) return null;
   const next: Wake = {
+    ...(deliveryHarness ? { deliveryHarness } : {}),
     address: addr,
     socket,
     ...(token ? { token } : {}),
@@ -187,6 +191,7 @@ export function writeWake(
   const was = readWake(home, id, addr);
   if (
     was &&
+    was.deliveryHarness === next.deliveryHarness &&
     was.socket === next.socket &&
     was.token === next.token &&
     was.pid === next.pid &&

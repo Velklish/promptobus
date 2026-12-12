@@ -3,10 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 export async function assertDriver(id, driver) {
-  const { REGISTRY, liftDriver, driverOf } = await import('../lib/drivers.js');
+  const { REGISTRY, driverByHarness, driverOf } = await import('../lib/drivers.js');
   assert.equal(driver.id, id);
   assert.equal(REGISTRY.drivers[id], driver);
-  assert.equal(liftDriver(id), driver);
+  assert.equal(driverByHarness(id), driver);
   assert.equal(driverOf({ harness: id }), driver);
   assert.throws(() => driverOf({ harness: id + '-unknown' }), /is unknown — known:/);
   const capabilities = driver.capabilities;

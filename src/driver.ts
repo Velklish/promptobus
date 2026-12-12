@@ -8,7 +8,7 @@ import type { ORCHESTRATOR } from './registry.js';
 import type { HostMcpTool, HostToolBin, PreparedHostParticipantContextSelection, PromptobusHost } from './host.js';
 import type { AvailabilityAdapter } from './model-routing.js';
 import { PromptobusError } from './v1/errors.js';
-import type { ParticipantMode, ParticipantV1, TaskV1 } from './v1/model.js';
+import { HARNESS_RE, type ParticipantMode, type ParticipantV1, type TaskV1 } from './v1/model.js';
 import { assignParticipant, putParticipant } from './v1/store.js';
 
 /** How the participant is named to a person: the address if the adapter wrote one, otherwise the record id. */
@@ -231,8 +231,8 @@ export interface SpawnContext {
   guardCommand?: string;
   /** Tools taken from the participant (requires the `denyTools` capability). */
   denyTools?: DriverDenyTool[] | null;
-  /** Workspace settings addressed to the participant: the driver puts them in its file. */
-  extraSettings?: Record<string, unknown>;
+  /** Optional workspace layout for driver-owned settings and the Host's repair hint. */
+  settingsSource?: { root: string | null; syncHint(): string };
   /** The environment the lift will pass. */
   env?: Record<string, string | undefined>;
   /** The rest is the consumer's business: the driver reads only what the contract named. */
@@ -400,7 +400,7 @@ export interface DriverPhrases {
   promptRules: string;
   /** A role-specific tail, when this harness distinguishes executable roles from reviewers. */
   promptRulesFor?(role: typeof WORKER | typeof REVIEWER | typeof ORCHESTRATOR): string;
-  /** Task owner description; absent preserves the native worker prompt's established wording. */
+  /** Task owner description. The default identifies the orchestrator by bus address. */
   workerOrchestrator?: string;
   /** Preamble for the managed root owner supported by this driver. */
   rootPreamble?(context: { task: string; root: string }): string;
@@ -534,8 +534,7 @@ export interface StalledParticipant {
   kind: string;
   reason: string;
   reset?: NamedReset;
-  /** The record harness as it named it: the consumer needs it to ask the ROUTE of the same driver
-   * that parsed the state. Absent from the record — `null`, and the registry `fallback` is taken. */
+  /** Only the driver that observed the stall can name its route. */
   harness: string | null;
 }
 
@@ -572,6 +571,34 @@ export interface ReviewStop {
   sessionId?: unknown;
   refusedBeforeAdmission?: unknown;
 }
+
+export function reviewStopped(p: ParticipantV1, driver: Pick<Driver, 'reviewStop'>, observed: ReservationState | null) {
+  if (p.role !== REVIEWER || observed === 'alive') return false;
+  const receipt = driver.reviewStop?.(p);
+  const m = p.metadata;
+  if (
+    typeof receipt?.launchId !== 'string' ||
+    !receipt.launchId.trim() ||
+    receipt.launchId !== m.reviewLaunchId ||
+    typeof receipt.sessionId !== 'string' ||
+    !receipt.sessionId.trim()
+  )
+    return false;
+  if (receipt.refusedBeforeAdmission === true) {
+    return (
+      m.revokedReviewLaunchId === receipt.launchId &&
+      m.sessionId == null &&
+      m.session == null &&
+      m.sessionRecord == null
+    );
+  }
+  return (
+    (receipt.refusedBeforeAdmission === undefined || receipt.refusedBeforeAdmission === false) &&
+    m.revokedReviewLaunchId !== receipt.launchId &&
+    receipt.sessionId === m.sessionId
+  );
+}
+
 export interface ReviewRecoveryProof {
   file: string;
   ref?: string;
@@ -803,30 +830,23 @@ export interface Driver {
   proveManagedHookStart?(context: unknown): Promise<{ published: boolean }> | { published: boolean };
 }
 
-/** `harness → driver` map, assembled by the consumer and passed in: core neither creates nor looks up
- * drivers. `fallback` is for a record with NO `harness` field; a non-empty unknown name refuses. */
-export interface Registry {
-  readonly drivers: Readonly<Record<string, Driver>>;
-  readonly fallback: string | null;
+export interface Registry<D = Driver> {
+  readonly drivers: Readonly<Record<string, D>>;
 }
 
-export function createRegistry({
-  drivers,
-  fallback = null,
-}: {
-  drivers: Record<string, Driver>;
-  fallback?: string | null;
-}): Registry {
+export function createRegistry<D extends Pick<Driver, 'id' | 'capabilities'>>({ drivers }: Registry<D>): Registry<D> {
   if (!drivers || typeof drivers !== 'object') throw new GateError('registry: a harness → driver map is required');
-  for (const [harness, driver] of Object.entries(drivers)) {
+  const copy = { ...drivers };
+  for (const [harness, driver] of Object.entries(copy)) {
     if (!driver?.id || !driver?.capabilities) {
       throw new GateError(`registry: driver «${harness}» has no id or capabilities — the contract is not met`);
     }
+    if (!HARNESS_RE.test(harness) || harness === 'unknown' || harness !== driver.id) {
+      throw new GateError(`registry: invalid harness «${harness}» for driver «${driver.id}»`);
+    }
   }
-  if (fallback !== null && !Object.hasOwn(drivers, fallback)) {
-    throw new GateError(`registry: fallback «${fallback}» is not named in the harness → driver map`);
-  }
-  return { drivers: { ...drivers }, fallback };
+  Object.setPrototypeOf(copy, null);
+  return { drivers: copy };
 }
 
 /** Proved harness of a specific participant record from explicit declaration or verified sessionRecord. */
@@ -901,30 +921,34 @@ export function provedSessionRecordHarness(
   return candidate;
 }
 
-/** Harness name of the record. Absent without proof falls back to registry `fallback`. */
 export function harnessOf(participant: ParticipantV1 | null | undefined, registry: Registry): string | null {
-  const proved = provedSessionRecordHarness(participant, registry.drivers);
-  if (proved) return proved;
-  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
-  if (declared) return declared;
-  return registry.fallback;
+  return provedSessionRecordHarness(participant, registry.drivers);
+}
+
+export function unboundContact(p: ParticipantV1) {
+  return (
+    p.harness === 'unknown' &&
+    p.mode === 'attached' &&
+    !p.sessionRef &&
+    !p.metadata.sessionRecord &&
+    !p.metadata.nativeLaunchId &&
+    !p.metadata.nativeStop &&
+    ['orchestrator', 'teamlead', 'peer'].includes(p.role)
+  );
 }
 
 /** Driver by harness name. Unknown — refusal, and the refusal is BEFORE any store write. */
-export function driverFor<D>(
-  registry: { readonly drivers: Readonly<Record<string, D>> },
-  harness: string | null | undefined,
-): D {
-  const known = Object.keys(registry.drivers);
-  if (!harness) {
+export function driverFor<D>(registry: Registry<D>, harness: string | null | undefined): D {
+  if (typeof harness !== 'string' || !harness.trim()) {
     throw new GateError(
-      'the participant harness is not named, and the registry declared no fallback — ' +
-        `known harnesses: ${known.join(', ') || 'none'}`,
+      `the participant harness is not named — known harnesses: ${Object.keys(registry.drivers).join(', ') || 'none'}`,
     );
   }
   const driver = Object.hasOwn(registry.drivers, harness) ? registry.drivers[harness] : undefined;
   if (!driver) {
-    throw new GateError(`harness «${harness}» is unknown — known: ${known.join(', ') || 'none'}`);
+    throw new GateError(
+      `harness «${harness}» is unknown — known: ${Object.keys(registry.drivers).join(', ') || 'none'}`,
+    );
   }
   return driver;
 }
@@ -1027,7 +1051,7 @@ export function requireRoleCapabilities(driver: RoleCapableDriver, role: string)
 
 /** Filter registered drivers supporting `role` and its required restrictions. */
 export function eligibleDriversForRole<D extends RoleCapableDriver>(
-  registry: { readonly drivers: Readonly<Record<string, D>> },
+  registry: Registry<D>,
   role: string,
   candidates?: readonly string[],
 ): D[] {

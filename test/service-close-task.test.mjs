@@ -607,6 +607,10 @@ test('service closure requires terminal proof across parent and child routes', a
       }
     });
 
+    const oldRoute = readTask(home, children[1]).participants.find((p) => p.role === 'root');
+    assert.equal(oldRoute.harness, 'unknown', 'a sessionless route does not select a driver');
+    upsertParticipant(home, children[1], { ...oldRoute, harness: 'claude' });
+
     for (const task of [...children, parent]) {
       const closed = await cli(['service', 'close-task', '--task', task, '--json']);
       const status = await workspaceServiceStatus(host, options);

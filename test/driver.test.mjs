@@ -25,7 +25,7 @@ function rec(address, { harness = 'fake', mode, sessionRef = null, ...fields } =
   return {
     id: bus.addrDir(address),
     role: bus.roleOf(address),
-    harness: (typeof harness === 'string' && harness.trim()) || 'fake',
+    harness,
     mode: mode === undefined ? (sessionRef ? 'managed' : 'attached') : mode,
     sessionRef,
     capabilities: null,
@@ -104,12 +104,27 @@ function fakeDriver(
 const singleRegistry = (driver = fakeDriver('fake')) => bus.createRegistry({ drivers: { [driver.id]: driver } });
 const gate = (message) => ({ constructor: bus.GateError, message });
 
-test('registry rejects incomplete drivers and unknown defaults', () => {
+test('registry rejects incomplete drivers and isolates its own keys', () => {
   assert.throws(() => singleRegistry({ id: 'fake' }), gate(/no id or capabilities/));
-  assert.throws(
-    () => bus.createRegistry({ drivers: { fake: fakeDriver('fake') }, fallback: 'other' }),
-    gate(/fallback/),
-  );
+  const drivers = { fake: fakeDriver('fake') };
+  const registry = bus.createRegistry({ drivers });
+  assert.equal(Object.getPrototypeOf(registry.drivers), null);
+  assert.notEqual(registry.drivers, drivers);
+  assert.equal(registry.drivers.fake, drivers.fake);
+});
+
+test('registry keys must identify the same driver after a participant round trip', () => {
+  for (const [name, id] of [
+    ['alias', 'fake'],
+    ['unknown', 'unknown'],
+    [' fake ', ' fake '],
+    ['', 'fake'],
+    ['bad/id', 'bad/id'],
+  ]) {
+    assert.throws(() => bus.createRegistry({ drivers: { [name]: fakeDriver(id) } }), gate(/invalid harness/), name);
+  }
+  const driver = fakeDriver('constructor');
+  assert.equal(bus.driverFor(bus.createRegistry({ drivers: { constructor: driver } }), 'constructor'), driver);
 });
 
 test('unknown harnesses including inherited keys name the known drivers', () => {
@@ -119,16 +134,15 @@ test('unknown harnesses including inherited keys name the known drivers', () => 
   }
 });
 
-test('only legacy records without a harness use the configured fallback', () => {
-  const drivers = { fake: fakeDriver('fake') };
-  const registry = bus.createRegistry({ drivers, fallback: 'fake' });
-  const strict = bus.createRegistry({ drivers });
-  for (const record of [{}, { harness: '  ' }, rec('worker:a')]) {
-    assert.equal(bus.harnessOf(record, registry), 'fake');
-    assert.equal(bus.driverFor(registry, bus.harnessOf(record, registry)), drivers.fake);
+test('an unproved participant cannot select even the only driver', () => {
+  const registry = singleRegistry();
+  for (const record of [{}, { harness: '  ' }, { harness: 'unknown' }]) {
+    const id = bus.harnessOf(record, registry);
+    assert.equal(id, null);
+    assert.throws(() => bus.driverFor(registry, id), gate(/not named/));
   }
+  assert.equal(bus.driverFor(registry, bus.harnessOf(rec('worker:a'), registry)), registry.drivers.fake);
   assert.throws(() => bus.driverFor(registry, bus.harnessOf({ harness: 'cursor' }, registry)), gate(/unknown/));
-  assert.throws(() => bus.driverFor(strict, bus.harnessOf({}, strict)), gate(/not named/));
 });
 
 test('stop requires both a declaration and an operation', () => {
@@ -312,7 +326,7 @@ test('the snapshot is assembled through the registry and keyed by participant ad
         ? { state: 'stale', busy: false, stall: null, id: 'id-b' }
         : { state: 'alive', busy: true, stall: null, id: 'id-a', note: 'busy' },
   });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+  const registry = singleRegistry(driver);
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
   put(task, 'worker:b', { harness: 'fake', sessionRef: 'sess-b' });
   const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
@@ -367,7 +381,7 @@ test('a foreign harness does not bring the snapshot down, it gives that particip
 test('a driver without inspect is also unknown: a live session is not given out as dead', (t) => {
   const task = newTask();
   const blind = fakeDriver('blind', { inspect: false, omit: ['inspect'] });
-  const registry = bus.createRegistry({ drivers: { blind }, fallback: 'blind' });
+  const registry = singleRegistry(blind);
   put(task, 'worker:a', { harness: 'blind', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
   const ps = engine.readTask(task).participants;
   const snap = bus.snapshotSessions(ps, registry);
@@ -464,7 +478,6 @@ test('the stall record names the participant harness — the consumer takes the 
   const stall = { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' };
   const registry = bus.createRegistry({
     drivers: { fake: fakeDriver('fake', { view: () => stall }) },
-    fallback: 'fake',
   });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
   const ps = engine.readTask(task).participants;
@@ -472,10 +485,6 @@ test('the stall record names the participant harness — the consumer takes the 
   const stalled = bus.blockedParticipants(home, task, ps, snap);
   assert.equal(stalled.length, 1);
   assert.equal(stalled[0].harness, 'fake');
-  // Former-CLI records do not carry a `harness` field at all — then `null`,
-  // and the consumer takes the `fallback` of its registry. Inventing a name
-  // for them is not allowed: a foreign one would send the route to a driver
-  // that did not raise this session.
   const legacy = [{ ...ps.find((x) => bus.addressOf(x) === 'worker:a'), harness: undefined }];
   const legacySnap = { 'worker:a': stall };
   assert.equal(bus.blockedParticipants(home, task, legacy, legacySnap)[0].harness, null);
@@ -486,7 +495,7 @@ test('the stall record names the participant harness — the consumer takes the 
 test('a push-driver wakes the addressee of the unread, and the notification carries excerpts', async (t) => {
   const task = newTask();
   const driver = fakeDriver('fake');
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+  const registry = singleRegistry(driver);
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
   bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, 'a.sock') });
   send(task, 'worker:a', 'task', 'first');
@@ -528,7 +537,7 @@ for (const code of ['EACCES', 'schema-invalid']) {
   test(`${code} inbox reference is reported until recovery or quarantine`, async () => {
     const task = newTask();
     const driver = fakeDriver('fake');
-    const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+    const registry = singleRegistry(driver);
     put(task, 'worker:a', { sessionRef: 'sess-a' });
     bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, code + '.sock') });
     const box = engine.inboxPath(task, 'worker-a');
@@ -587,7 +596,7 @@ for (const code of ['EACCES', 'schema-invalid']) {
 test('a pull-driver does not wake at all, but its unread is visible', async () => {
   const task = newTask();
   const driver = fakeDriver('fake', { activation: 'pull' });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+  const registry = singleRegistry(driver);
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
   bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, 'pull.sock') });
   send(task, 'worker:a', 'task', 'waiting');
@@ -615,7 +624,7 @@ test('an activation refusal of one participant does not block the others', async
       return { ok: true };
     },
   });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+  const registry = singleRegistry(driver);
   for (const [addr, ref] of [
     ['worker:a', 'sess-a'],
     ['worker:b', 'sess-b'],
@@ -741,7 +750,7 @@ test('the warden fell and came back — the state is in place, there is no secon
   const task = newTask();
   const sock = path.join(SB, 'restart.sock');
   const first = fakeDriver('fake');
-  const registry = (d) => bus.createRegistry({ drivers: { fake: d }, fallback: 'fake' });
+  const registry = singleRegistry;
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
   bus.writeWake(home, task, 'worker:a', { socket: sock });
   const firstMessage = send(task, 'worker:a', 'task', 'first').message;
@@ -801,7 +810,7 @@ for (const [contact, options] of [
       ...options,
       view: (ref) => (ref === 'sess-a' ? stall : { state: 'alive', busy: false, stall: null, id: null }),
     });
-    const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+    const registry = singleRegistry(driver);
     put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
     put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
     if (contact !== 'no contact') bus.writeWake(home, task, bus.ORCHESTRATOR, { socket: path.join(SB, 'orch.sock') });

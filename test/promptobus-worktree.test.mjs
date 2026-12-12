@@ -1511,7 +1511,7 @@ test.describe('managed worktrees', () => {
     inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
     sweepParticipant: () => {},
   };
-  const sweepRegistry = createRegistry({ drivers: { claude: sweepStandDriver }, fallback: 'claude' });
+  const sweepRegistry = createRegistry({ drivers: { claude: sweepStandDriver } });
 
   for (const mode of ['sweep', 'done']) {
     const runCheck = async (c, { expectAlive = false } = {}) => {
@@ -1525,7 +1525,6 @@ test.describe('managed worktrees', () => {
                 sweepParticipant: () => {},
               },
             },
-            fallback: 'claude',
           });
           return expectFail(() => sweep(WS_GEN, { task: c.taskId, address: c.addr }, { registry: aliveReg }));
         }

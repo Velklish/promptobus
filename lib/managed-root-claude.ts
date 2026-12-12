@@ -256,7 +256,7 @@ export function claudeRoot(
     },
     prepare(context, previous) {
       const { home, task, address, mcp } = context;
-      if (context.role !== 'orchestrator' || !context.guardCommand || context.extraSettings)
+      if (context.role !== 'orchestrator' || !context.guardCommand || context.settingsSource)
         throw new GateError('Claude root requires its owned guard and settings');
       const dir = path.join(workersDir(home, task), randomUUID());
       const plan: ClaudePlan = prepare({

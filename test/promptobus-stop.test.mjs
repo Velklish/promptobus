@@ -42,7 +42,7 @@ function fakeRegistry(reply = () => ({ ok: true, stopped: true, note: 'closed' }
       return r;
     },
   };
-  return { registry: bus.createRegistry({ drivers: { [harness]: driver }, fallback: harness }), calls };
+  return { registry: bus.createRegistry({ drivers: { [harness]: driver } }), calls };
 }
 
 const TASK = 'stop-t20260912-020000';

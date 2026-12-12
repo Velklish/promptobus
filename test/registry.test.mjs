@@ -24,6 +24,7 @@ const { status } = await import('../lib/status.js');
 const { sweep } = await import('../lib/sweep.js');
 const { createWorktree } = await import('../lib/worktree.js');
 const { stop } = await import('../lib/stop.js');
+const { done, stopManaged } = await import('../lib/done.js');
 const { dismiss } = await import('../lib/dismiss.js');
 const { declaredParticipant } = await import('../lib/guard.js');
 const { helpText } = await import('../lib/cli.js');
@@ -129,7 +130,7 @@ test('stop requires matching reviewer identity, launch, task and home before ins
       return { ok: true, stopped: true, note: 'closed' };
     },
   };
-  const registry = bus.createRegistry({ drivers: { quartz }, fallback: 'quartz' });
+  const registry = bus.createRegistry({ drivers: { quartz } });
   const run = () => stop(host, { task, address }, { registry });
   for (const mismatch of [
     { task: 'other-t20260926-120000' },
@@ -151,11 +152,25 @@ test('stop requires matching reviewer identity, launch, task and home before ins
     const reason = Object.entries(mismatch)
       .map(([field, value]) => `${field}=${value}`)
       .join(', ');
+    const resultOfCleanup = await stopManaged(home, task, { registry });
+    assert.equal(resultOfCleanup.unconfirmed, 1, reason);
     assert.deepEqual(calls, [], reason);
     assert.equal(result.failed, true, reason);
     assert.match(result.out, /refusing to guess another harness driver/, reason);
   }
+  const journal = store.taskFile(home, task);
+  const original = readFileSync(journal);
+  await assert.rejects(() => done(host, { task }), /managed session origin is unproved/);
+  assert.deepEqual(readFileSync(journal), original);
   writeFileSync(sessionRecord, JSON.stringify(proof));
+  await capture(async () => {
+    const result = await stopManaged(home, task, { registry });
+    assert.equal(result.stopped, 1);
+  });
+  assert.deepEqual(calls.splice(0), [
+    ['inspect', proof.ref],
+    ['stop', proof.ref],
+  ]);
   assert.match(await capture(run), /session of participant reviewer:legacy closed/);
   assert.deepEqual(calls, [
     ['inspect', proof.ref],
@@ -721,7 +736,7 @@ test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner t
       return { ok: true, stopped: true, note: 'closed' };
     },
   };
-  const drivers = bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' });
+  const drivers = bus.createRegistry({ drivers: { claude: driver } });
   const assignment = store.sendMessage(
     home,
     task.id,
@@ -819,7 +834,7 @@ function gateSweepFixture(label, ownerName) {
     phrases: { sessions: 'sessions', unreadable: 'unreadable' },
     inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
   };
-  const drivers = bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' });
+  const drivers = bus.createRegistry({ drivers: { claude: driver } });
   const addGate = (address, worktree, { branch = null, generation = null } = {}) => {
     store.upsertParticipant(
       home,

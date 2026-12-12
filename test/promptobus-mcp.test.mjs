@@ -76,10 +76,7 @@ const joinWorker = (home, id) =>
   store.upsertParticipant(
     home,
     id,
-    store.participantRecord('worker:orders-api', {
-      repo: 'orders-api',
-      sessionId: SUITE_WORKER,
-    }),
+    store.participantRecord('worker:orders-api', { harness: 'claude', repo: 'orders-api', sessionId: SUITE_WORKER }),
   );
 joinWorker(HOME, TASK);
 joinWorker(WRONG_HOME, TASK);
@@ -585,9 +582,7 @@ test('explicit task selection requires identity in the destination', async (t) =
   store.upsertParticipant(
     HOME,
     SECOND,
-    store.participantRecord('approver:orders-api', {
-      sessionId: 'approver-second-session',
-    }),
+    store.participantRecord('approver:orders-api', { harness: 'claude', sessionId: 'approver-second-session' }),
   );
 
   const declared = await worker.tool('promptobus_mailbox');
@@ -648,6 +643,7 @@ test('explicit task selection requires identity in the destination', async (t) =
     HOME,
     SECOND,
     store.participantRecord('worker:orders-api', {
+      harness: 'claude',
       sessionId: SUITE_WORKER,
       dismissed: new Date().toISOString(),
     }),
@@ -677,9 +673,7 @@ test('explicit task selection requires identity in the destination', async (t) =
   store.upsertParticipant(
     HOME,
     SECOND,
-    store.participantRecord('worker:orders-api', {
-      sessionId: 'other-worker-session',
-    }),
+    store.participantRecord('worker:orders-api', { harness: 'claude', sessionId: 'other-worker-session' }),
   );
   const borrowedDirectCrossTask = await question(directCrossTask, 'borrowed direct');
   assert.ok(
@@ -692,9 +686,7 @@ test('explicit task selection requires identity in the destination', async (t) =
   store.upsertParticipant(
     HOME,
     SECOND,
-    store.participantRecord('worker:orders-api', {
-      sessionId: 'direct-worker-session',
-    }),
+    store.participantRecord('worker:orders-api', { harness: 'claude', sessionId: 'direct-worker-session' }),
   );
   const heldDirectCrossTask = await question(directCrossTask, 'held direct');
   assert.ok(
@@ -724,9 +716,7 @@ test('explicit task selection requires identity in the destination', async (t) =
     store.upsertParticipant(
       HOME,
       POINTER_DIRECT_TASK,
-      store.participantRecord('approver:orders-api', {
-        sessionId: 'direct-pointer-approver',
-      }),
+      store.participantRecord('approver:orders-api', { harness: 'claude', sessionId: 'direct-pointer-approver' }),
     );
     const pointerDirect = startServer('worker:orders-api', {
       task: POINTER_DIRECT_TASK,
@@ -832,14 +822,13 @@ test('explicit task selection requires identity in the destination', async (t) =
     );
     store.upsertParticipant(HOME, TASK, {
       ...sourceWorker,
+      harness: 'cursor',
       metadata: { ...sourceWorker.metadata, sessionId: 'cursor-worker-session', sessionRecord: cursorMcpRecord },
     });
     store.upsertParticipant(
       HOME,
       SECOND,
-      store.participantRecord('worker:orders-api', {
-        sessionId: 'cursor-worker-session',
-      }),
+      store.participantRecord('worker:orders-api', { harness: 'cursor', sessionId: 'cursor-worker-session' }),
     );
     const cursorDirect = startServer('worker:orders-api', {
       baseEnv: MCP_CHILD_BASE_ENV,
@@ -1305,6 +1294,7 @@ test('named sessions retain readable and machine addresses', async () => {
     HOME,
     TASK,
     store.participantRecord(NAMED, {
+      harness: 'claude',
       repo: 'demo_team/promptobus',
       name: `${NAMED_FULL} (0829-1208)`,
       sessionId: 'mcp-suite-gates',
@@ -1335,12 +1325,20 @@ test('stalled participants route only to the orchestrator', async () => {
   const STALLED = 'stalled-t20260828-150000';
   const GHOST_NAME = 'Worker: ghost';
   store.createTask(HOME, { id: STALLED, title: 'a stalled participant' });
-  store.upsertParticipant(HOME, STALLED, store.participantRecord('worker:orders-api', { name: GHOST_NAME }));
+  store.upsertParticipant(
+    HOME,
+    STALLED,
+    store.participantRecord('worker:orders-api', { harness: 'claude', name: GHOST_NAME }),
+  );
 
   const STALL_BIN = path.join(ROOT, 'stall-bin');
 
   const SDAL_NAME = 'Worker: handed over';
-  store.upsertParticipant(HOME, STALLED, store.participantRecord('worker:sdal', { name: SDAL_NAME }));
+  store.upsertParticipant(
+    HOME,
+    STALLED,
+    store.participantRecord('worker:sdal', { harness: 'claude', name: SDAL_NAME }),
+  );
   const sdalMsg = store.sendMessage(HOME, STALLED, {
     from: 'worker:sdal',
     to: 'orchestrator',
@@ -1622,6 +1620,7 @@ test('participant decoration reflects real Git worktree state', async () => {
     HOME,
     DECOR,
     store.participantRecord('worker:orders-api', {
+      harness: 'claude',
       repo: 'demo_team/orders-api',
       worktree: DECOR_WT,
       branch: DECOR_BRANCH,

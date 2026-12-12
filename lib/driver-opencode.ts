@@ -49,7 +49,7 @@ import {
 } from './managed-root-opencode.js';
 import { processHasOpenFile, processExecutable } from './root-process.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
-import { foreignSession, wakeAddressOf, writeWake } from './store.js';
+import { foreignSession, wakeAddressOf, writeDriverWake } from './store.js';
 import {
   bindBeforeLaunch,
   joinWakeSession,
@@ -2259,7 +2259,7 @@ export function registerWake(
       sayForeignWrite(home, task, addr, held, who, 'contact-point handoff');
       return false;
     }
-    return writeWake(home, at.task, at.address, { socket: file, token: null, session: who });
+    return writeDriverWake(home, at.task, at.address, OPENCODE, env, { socket: file, token: null, session: who });
   } catch {
     return origin === 'join' ? false : null;
   }
@@ -2338,11 +2338,13 @@ export async function activate(target: ActivationTarget, notification: Notificat
 }
 
 /** Recovery instructions for a holder-backed session; no interactive attach is advertised. */
-function stallRoute({ kind }: Pick<LibStall, 'kind'>) {
+function stallRoute({ kind, reviewCommand }: Pick<LibStall, 'kind' | 'reviewCommand'>) {
   if (kind === 'gone' || kind === 'stale') {
     return (
       'the holder or its session is gone — nobody to wake. Work delivered — a normal end; ' +
-      'otherwise repeat the original lift with --harness opencode'
+      (reviewCommand
+        ? `otherwise repeat the lift: ${reviewCommand}`
+        : 'otherwise repeat the original lift with --harness opencode')
     );
   }
   if (kind === 'wake-taken') {

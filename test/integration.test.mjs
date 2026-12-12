@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REGISTRY } from '../lib/drivers.js';
 import { driverFor } from '../dist/driver.js';
-import { checkWake, DRIVER_DECLARATIONS_V2 } from '../lib/integration.js';
+import { checkWake, DRIVER_DECLARATIONS } from '../lib/integration.js';
 
 test('checkWake answers without a channel when a driver declares no wake smoke', async () => {
   const shipped = REGISTRY.drivers.claude;
   REGISTRY.drivers.claude = { ...shipped, checkWake: undefined };
   try {
-    assert.deepEqual(await checkWake(null, {}), {
+    assert.deepEqual(await checkWake('claude', {}), {
       harness: 'claude',
       endpoint: null,
       ok: false,
@@ -22,10 +22,11 @@ test('checkWake answers without a channel when a driver declares no wake smoke',
   }
 });
 
-test('explicit declarations refuse missing, unknown and inherited names', () => {
-  assert.equal('fallback' in DRIVER_DECLARATIONS_V2, false);
-  assert.equal(driverFor(DRIVER_DECLARATIONS_V2, 'cursor').id, 'cursor');
-  for (const id of [null, undefined, '', 'missing', 'constructor', '__proto__']) {
-    assert.throws(() => driverFor(DRIVER_DECLARATIONS_V2, id), /not named|unknown/, String(id));
+test('explicit declarations refuse missing, unknown and inherited names', async () => {
+  assert.equal(Object.getPrototypeOf(DRIVER_DECLARATIONS.drivers), null);
+  assert.equal(driverFor(DRIVER_DECLARATIONS, 'cursor').id, 'cursor');
+  for (const id of [null, undefined, '', '  ', ' cursor ', 'missing', 'constructor', '__proto__']) {
+    await assert.rejects(checkWake(id, {}), /not named|unknown/, String(id));
+    assert.throws(() => driverFor(DRIVER_DECLARATIONS, id), /not named|unknown/, String(id));
   }
 });

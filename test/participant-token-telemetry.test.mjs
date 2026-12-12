@@ -178,15 +178,21 @@ test('done reads recorded Claude usage, latest Codex totals, teamlead and root e
   assert.equal(telemetryStats(f.host)?.records, 4);
 });
 
-test('root with a recorded owner remains visible when its model and log are unavailable', () => {
-  const f = fixture();
-  store.upsertParticipant(f.home, f.id, store.participantRecord('orchestrator', { owner: 'fixture-owner' }));
-  const rows = project(f);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].role, 'orchestrator');
-  assert.equal(rows[0].model, null);
-  assert.deepEqual(rows[0].tokens, tokens(null, null, null, null, 'session_log_unavailable'));
-});
+for (const [harness, reason] of [
+  ['unknown', 'harness_usage_unsupported'],
+  ['claude', 'session_log_unavailable'],
+]) {
+  test(`root with a recorded owner remains visible when its model and log are unavailable (${harness})`, () => {
+    const f = fixture();
+    store.upsertParticipant(f.home, f.id, store.participantRecord('orchestrator', { owner: 'fixture-owner', harness }));
+    const rows = project(f);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].role, 'orchestrator');
+    assert.equal(rows[0].harness, harness);
+    assert.equal(rows[0].model, null);
+    assert.deepEqual(rows[0].tokens, tokens(null, null, null, null, reason));
+  });
+}
 
 test('Codex teamlead resolves only a reciprocal owned child registry and keeps the root participant key', () => {
   const f = fixture();

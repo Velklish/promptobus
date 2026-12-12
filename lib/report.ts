@@ -67,7 +67,7 @@ import {
   sayTool,
   sessionEnvNote,
   shortTitle,
-  skillSettings,
+  participantSettingsSource,
   skillsNote,
   toolName,
   withToolVersion,
@@ -77,7 +77,7 @@ import { reviewerDenyTools } from './review.js';
 import { managedGuardHookCommand } from '../dist/hooks.js';
 import { routeLift, routingLine, sayDecision } from './models.js';
 import { loadCatalog } from './model-routing/catalog.js';
-import { participantSession, unknownWhy } from './status.js';
+import { participantSession, reportReliftArgs, unknownWhy } from './status.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 
@@ -349,7 +349,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     settingsPath,
     guardCommand,
     denyTools,
-    extraSettings: selectedContext ? {} : skillSettings(host),
+    settingsSource: selectedContext ? undefined : participantSettingsSource(host),
     selectedContext,
     skillsRoot: selectedContext ? null : root,
     readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
@@ -496,6 +496,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       }
     });
   }
+  const repeat = plan.host.busCommand(reportReliftArgs(plan.task, plan.driver.id));
   let lostSession: string | null = null;
   let launched: Awaited<ReturnType<NonNullable<LibDriver['spawn']>>>;
   try {
@@ -513,9 +514,9 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
         ref: plan.name,
         role: REPORTER,
         noun: 'reporter',
-        launchFailNote: ` Reporter record kept in task ${plan.task}; retry report --task ${plan.task}.`,
-        deadNote: ` Retry report --task ${plan.task}.`,
-        unboundNote: ` The launched session may be orphaned; inspect ${plan.driver.phrases.sessions} before retrying report --task ${plan.task}.`,
+        launchFailNote: ` Reporter record kept in task ${plan.task}; retry ${repeat}.`,
+        deadNote: ` Retry ${repeat}.`,
+        unboundNote: ` The launched session may be orphaned; inspect ${plan.driver.phrases.sessions} before retrying ${repeat}.`,
         awaitOptions: opts.awaitOptions,
         requireLaunchMatch: true,
         persist: (id, state, full) =>

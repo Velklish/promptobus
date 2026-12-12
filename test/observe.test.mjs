@@ -57,22 +57,24 @@ function fixture() {
   const host = hostOf(cwd);
   const home = host.promptobusHome();
   const bus = store.bus(home, { cli: host.version });
-  store.createTask(home, { id: root, title: 'Root', owner: 'managed-thread' });
-  store.createTask(home, {
+  const owned = (fields) =>
+    store.withIdentityEnvironment({ CLAUDE_CODE_SESSION_ID: fields.owner }, () => store.createTask(home, fields));
+  owned({ id: root, title: 'Root', owner: 'managed-thread' });
+  owned({
     id: child,
     title: 'Child',
     owner: 'child-thread',
     parent: root,
     teamlead: 'teamlead:child',
   });
-  store.createTask(home, {
+  owned({
     id: sibling,
     title: 'Sibling',
     owner: 'sibling-thread',
     parent: root,
     teamlead: 'teamlead:sibling',
   });
-  store.createTask(home, { id: other, title: 'Other', owner: 'other-thread' });
+  owned({ id: other, title: 'Other', owner: 'other-thread' });
   store.upsertParticipant(home, root, store.participantRecord('user'));
   for (const [task, address] of [
     [root, a],

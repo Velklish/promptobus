@@ -11,17 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Start a managed root with OpenCode or Claude Code and resume its retained native conversation after interruption. Claude Code has fixture coverage only.
 - Ask a running reporter with `report --task <root> --question <text>`. The terminal prints the matching completed reply. OpenCode reporter checks used version 2.3.2 with a local HTTP provider.
-- Read driver metadata without a launch default through `DRIVER_DECLARATIONS_V2` from `promptobus/integration`.
 
 ### Changed
 
 - `npm run codex-schema` checks the operations the holder uses offline and against temporary output from the installed Codex CLI. Compatible additions, descriptions and ordering changes no longer require a new capture. Warden status identifies Codex delivery without treating schema generation as proof of injection.
-
+- **Breaking API change.** Driver registries and `DRIVER_DECLARATIONS` now contain only `drivers`. Pass a selected harness ID to `driverFor` and `checkWake`. New participant records use `unknown` when no harness is established.
 - New launches require an explicit choice, a routing decision or one eligible harness. Add `--harness claude` to scripts that relied on Claude Code and include `claude` in `tools`. Missing or empty `tools` disables new standalone launches.
 
 ### Fixed
 
-- Restore contact handover to tasks created before their attached owner could identify its driver. Ambiguous or mismatched sessions cannot supply a missing driver.
+- Keep checking for OpenCode holder exit when its identity briefly becomes unreadable during shutdown.
+- Keep the first parent message deliverable after a refused OpenCode teamlead launch by retiring its empty child directory.
+- Publish the parent address with the child task so a teamlead can reply to its root on the first tool call.
+
+- Include the recorded `--harness` when suggesting how to restart a reviewer, approver or reporter.
+- Check reviewer Stop receipts through the recorded driver before replacement or delivery. A live reviewer keeps the session and receives its mail.
+- Deliver postcards to an attached owner who identifies its driver after task creation. Ambiguous or mismatched sessions cannot supply a missing driver. The guard still reports unanswered questions when the driver is unknown.
 - Only Claude Code reads workspace `.claude/settings.json` for participant skill overrides. Other drivers no longer warn about malformed Claude settings.
 - Reject managed tool calls after a change of launch identity or Host environment. Keep unresolved reservations until recovery can verify the selected session.
 - Check managed root Stop receipts against the stopped generation before closing the task.

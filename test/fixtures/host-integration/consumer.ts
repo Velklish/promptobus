@@ -2,7 +2,6 @@
 import {
   BRANCH_CHANGED_MARK,
   DRIVER_DECLARATIONS,
-  DRIVER_DECLARATIONS_V2,
   INSTALL_TARGETS,
   KNOCK_TEXT_MAX,
   MAILBOX_UNREAD_MARK,
@@ -45,7 +44,6 @@ import { createBbManagedAdmission } from 'promptobus/bb-host';
 const declaredExports: typeof import('promptobus/integration') = {
   BRANCH_CHANGED_MARK,
   DRIVER_DECLARATIONS,
-  DRIVER_DECLARATIONS_V2,
   INSTALL_TARGETS,
   KNOCK_TEXT_MAX,
   MAILBOX_UNREAD_MARK,
@@ -81,14 +79,14 @@ const printed: string[] = [
   ...PROTOCOL_VERSIONS,
 ];
 const limits: number[] = [PRUNE_DEFAULT_DAYS, KNOCK_TEXT_MAX];
-const fallback: string = DRIVER_DECLARATIONS.fallback;
-const declaration = driverFor(DRIVER_DECLARATIONS_V2, 'codex');
-// @ts-expect-error New consumers must supply a harness.
-DRIVER_DECLARATIONS_V2.fallback;
+const declaration = driverFor(DRIVER_DECLARATIONS, 'codex');
+// @ts-expect-error A wake probe requires an explicit driver.
+const missingWakeId: Parameters<typeof checkWake> = [];
+void missingWakeId;
 // @ts-expect-error Declarations cannot launch a session.
 declaration.spawn;
-const effort: readonly string[] = DRIVER_DECLARATIONS.drivers[fallback]?.options.effortLevels ?? [];
-const denies: boolean | undefined = DRIVER_DECLARATIONS.drivers[fallback]?.capabilities.denyTools;
+const effort: readonly string[] = declaration.options.effortLevels ?? [];
+const denies: boolean | undefined = declaration.capabilities.denyTools;
 const targets: string[] = [INSTALL_TARGETS.claude.skillsRel, INSTALL_TARGETS.cursor.hooksRel];
 const skills: string[] = packageSkills().map((skill) => skill.name);
 const host: InstallPlanHost = {

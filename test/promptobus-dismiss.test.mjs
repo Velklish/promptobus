@@ -44,12 +44,17 @@ const started = new Date(Date.now() - (SPAWN_GRACE_SEC + 5) * 1000).toISOString(
 store.upsertParticipant(
   HOME,
   TASK,
-  store.participantRecord(WORKER, { name: WORKER_NAME, repoAbs: path.join(ROOT, 'klon'), started }),
+  store.participantRecord(WORKER, { harness: 'claude', name: WORKER_NAME, repoAbs: path.join(ROOT, 'klon'), started }),
 );
 store.upsertParticipant(
   HOME,
   TASK,
-  store.participantRecord(REVIEWER, { name: REVIEWER_NAME, repoAbs: path.join(ROOT, 'klon'), started }),
+  store.participantRecord(REVIEWER, {
+    harness: 'claude',
+    name: REVIEWER_NAME,
+    repoAbs: path.join(ROOT, 'klon'),
+    started,
+  }),
 );
 
 const HARNESS_LIST = [{ id: 'liv001', name: 'Worker: neighbour', state: 'working', pid: process.pid }];
@@ -128,7 +133,12 @@ await test('Writing preserves dismissal until a new lift', () => {
   store.upsertParticipant(
     HOME,
     TASK,
-    store.participantRecord(REVIEWER, { name: REVIEWER_NAME, repoAbs: path.join(ROOT, 'klon'), started }),
+    store.participantRecord(REVIEWER, {
+      harness: 'claude',
+      name: REVIEWER_NAME,
+      repoAbs: path.join(ROOT, 'klon'),
+      started,
+    }),
   );
   const relifted = seen();
   assert.ok(relifted.length === 2 && relifted.some((s) => s.address === REVIEWER), JSON.stringify(relifted));
@@ -206,6 +216,7 @@ await test('Reusing a live reviewer returns it to warden observation', async () 
     HOME,
     REUSE_TASK,
     store.participantRecord(REUSE_ADDR, {
+      harness: 'claude',
       repo: 'demo_team/orders-api',
       repoAbs: REPO,
       name: REUSE_SESSION,
@@ -266,7 +277,11 @@ await test('Only the task approver can dismiss on behalf of the owner', async ()
     title: 'the approver dismisses a participant of an accepted piece',
     owner: OWNER,
   });
-  store.upsertParticipant(HOME, ACCEPTED, store.participantRecord(WORKER, { name: `a2a-${ACCEPTED}-api`, started }));
+  store.upsertParticipant(
+    HOME,
+    ACCEPTED,
+    store.participantRecord(WORKER, { harness: 'claude', name: `a2a-${ACCEPTED}-api`, started }),
+  );
   store.upsertParticipant(
     HOME,
     ACCEPTED,

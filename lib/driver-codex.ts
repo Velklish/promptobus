@@ -48,7 +48,7 @@ import {
   wakeAddressOf,
   withTaskLock,
   writeJsonAtomic,
-  writeWake,
+  writeDriverWake,
 } from './store.js';
 import {
   processIdentity,
@@ -1053,7 +1053,7 @@ export function sweepParticipant(participant: CodexParticipant, taskId: string, 
   if (participant?.metadata?.abandoned) return false;
   const proofHome = participant?.metadata?.nativeStop?.home;
   requireNativeTerminal(proofHome, { id: taskId }, participant, env, {
-    registry: { drivers: { [CODEX]: codexDriver }, fallback: null },
+    registry: { drivers: { [CODEX]: codexDriver } },
   });
   if (participant.metadata.nativeUnlaunched === participant.metadata.nativeLaunchId) return false;
   const address = participant?.metadata?.address ?? participant?.address ?? null;
@@ -1484,7 +1484,7 @@ export function registerWake(
         return false;
       }
     }
-    return writeWake(home, at.task, at.address, {
+    return writeDriverWake(home, at.task, at.address, CODEX, env, {
       socket: `${record.rpcSocket}#${Number(record.turns) || 0}`,
       token: null,
       session: id,
@@ -1781,7 +1781,9 @@ export function stallRoute(
       ? `lift the reviewer again: ${review}`
       : address?.startsWith(`${APPROVER}:`)
         ? `lift the approver again: ${review}`
-        : `lift the worker again with the same spawn --harness codex — it will sit in its own worktree`;
+        : address === 'reporter'
+          ? `lift the reporter again: ${review}`
+          : `lift the worker again with the same spawn --harness codex — it will sit in its own worktree`;
   if (kind === 'gone') {
     return (
       `no session record in the registry — nobody to wake. The mechanism dropped it (${done}). ` +

@@ -139,7 +139,11 @@ for (const [name, run] of Object.entries({
 
 test('recorded approver can dismiss worker and reviewer and pass stop, but cannot close', async () => {
   const id = task(OWNER, { api: APPROVER });
-  store.upsertParticipant(HOME, id, store.participantRecord(REVIEWER, { mode: 'attached', name: `rev-${id}` }));
+  store.upsertParticipant(
+    HOME,
+    id,
+    store.participantRecord(REVIEWER, { harness: 'claude', mode: 'attached', name: `rev-${id}` }),
+  );
   as(APPROVER);
   for (const address of [WORKER, REVIEWER]) {
     assert.match(await capture(() => dismiss(ROOT, { task: id, address })), /dismissed from watch/);

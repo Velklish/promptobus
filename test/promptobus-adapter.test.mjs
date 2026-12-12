@@ -34,7 +34,7 @@ const {
 } = await import(path.join(here, '..', 'lib', 'driver-cursor.js'));
 const { CODEX, codexDriver, orderBody: codexOrderBody } = await import(path.join(here, '..', 'lib', 'driver-codex.js'));
 const { OPENCODE, opencodeDriver } = await import(path.join(here, '..', 'lib', 'driver-opencode.js'));
-const { driverByHarness, liftDriver } = await import(path.join(here, '..', 'lib', 'drivers.js'));
+const { driverByHarness } = await import(path.join(here, '..', 'lib', 'drivers.js'));
 
 const home = path.join(SB, 'ws', '.promptobus');
 const HINTS = {
@@ -223,7 +223,7 @@ check(
       p.role === 'worker' &&
       p.metadata.address === 'worker:a' &&
       p.metadata.repo === 'ns/repo' &&
-      p.harness === store.FALLBACK_HARNESS
+      p.harness === 'unknown'
     );
   })(),
 );
@@ -1800,43 +1800,33 @@ for (const [harness, expected] of [
   [CODEX, codexDriver],
   [OPENCODE, opencodeDriver],
 ]) {
-  for (const [name, lookup] of [
-    ['driverByHarness', driverByHarness],
-    ['liftDriver', liftDriver],
-  ]) {
-    const selected = lookup(harness);
-    check(
-      `: ${name} selects the production ${harness} driver by identity and id`,
-      selected === expected && selected.id === harness,
-      selected.id,
-    );
-  }
+  const selected = driverByHarness(harness);
+  check(
+    `: driverByHarness selects the production ${harness} driver by identity and id`,
+    selected === expected && selected.id === harness,
+    selected.id,
+  );
 }
 
-check(
-  ': driverByHarness defaults every falsy harness to Claude',
-  [undefined, null, '', false, 0, NaN].every((harness) => driverByHarness(harness) === claudeDriver),
-);
-check(
-  ': liftDriver defaults an absent or blank harness to Claude',
-  [undefined, null, '', '   '].every((harness) => liftDriver(harness) === claudeDriver),
-);
-check(
-  ': liftDriver trims a named harness before selecting its production driver',
-  liftDriver(' cursor ') === cursorDriver,
-);
-for (const [name, lookup, values] of [
-  ['driverByHarness', driverByHarness, ['unregistered-production-driver', ' cursor ']],
-  ['liftDriver', liftDriver, ['unregistered-production-driver', false, 0]],
+for (const harness of [
+  undefined,
+  null,
+  '',
+  '   ',
+  false,
+  0,
+  NaN,
+  'unregistered-production-driver',
+  ' cursor ',
+  'constructor',
+  '__proto__',
 ]) {
-  for (const harness of values) {
-    const refusal = thrown(() => lookup(harness));
-    check(
-      `: ${name} refuses unknown harness ${JSON.stringify(harness)} through a GateError`,
-      refusal.name === 'GateError' && /\bharness\b/.test(refusal.msg) && /\bunknown\b/.test(refusal.msg),
-      `${refusal.name} · ${refusal.msg}`,
-    );
-  }
+  const refusal = thrown(() => driverByHarness(harness));
+  check(
+    `: driverByHarness refuses ${String(harness)} through a GateError`,
+    refusal.name === 'GateError' && /harness/.test(refusal.msg) && /unknown|not named/.test(refusal.msg),
+    `${refusal.name} · ${refusal.msg}`,
+  );
 }
 
 // Halves of the liftoff no longer stick out of the driver: `spawn.js` and `review.js` used to

@@ -5,14 +5,7 @@ import { existsSync } from 'node:fs';
 import { APPROVER, GateError, PromptobusError, registryOf, roleEntry, roleOf, WORKER } from '../dist/index.js';
 import { writeFileAtomic } from '../dist/fs/atomic.js';
 import { PIPELINE_INVALID, pipelineText } from '../dist/pipeline.js';
-import {
-  adapterOf,
-  driverByHarness,
-  eligibleHarnessesForRole,
-  liftDriver,
-  REGISTRY,
-  roleHarnessRefusal,
-} from './drivers.js';
+import { adapterOf, driverByHarness, eligibleHarnessesForRole, REGISTRY, roleHarnessRefusal } from './drivers.js';
 import { hostOf } from './host.js';
 import { bad, info, ok, warn } from './util.js';
 import {
@@ -231,7 +224,7 @@ async function unratedLift(
     if (!eligible.includes(harness)) throw new GateError(`--harness ${harness} is not eligible for ${step}`);
     lifted = harness;
   }
-  const aliased = liftDriver(lifted).options?.modelAliases?.[model];
+  const aliased = driverByHarness(lifted).options?.modelAliases?.[model];
   const models = [model, ...(Array.isArray(aliased) && aliased.length === 1 ? aliased : [])];
   const rules = rulesForRole(policy.policy, catalogRole, step);
   const flagRule = Boolean(rules.allow.flags || rules.deny.flags);

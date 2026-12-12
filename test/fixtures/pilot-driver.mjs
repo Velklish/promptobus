@@ -107,8 +107,8 @@ function drivers({ ids, reserve, omit, activation = 'pull', wake, managedHttp = 
           launch.servers = servers;
         },
         registerWake: wake
-          ? () => {
-              trace({ event: 'wake', id });
+          ? (_home, _task, address, _env, session, phase = 'spawn') => {
+              trace({ event: 'wake', id, address, session, phase });
               if (wake === 'throw') throw Error('Pilot wake failed');
               return false;
             }

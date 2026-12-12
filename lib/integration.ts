@@ -3,9 +3,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
-import { FALLBACK_HARNESS } from './store.js';
-import { libDriverFor } from './driver-runtime.js';
-import { REGISTRY } from './drivers.js';
+import { driverByHarness, REGISTRY } from './drivers.js';
 import {
   INSTALL_TARGETS,
   SKILL_OWNERSHIP_MARKER,
@@ -16,7 +14,13 @@ import {
 import { MAILBOX_UNREAD_MARK } from './status.js';
 import { BRANCH_CHANGED_MARK, WORKTREE_BRANCH_TEMPLATE, npmCiCommand } from './worktree.js';
 
-import type { DriverCapabilities, DriverOptions, PromptobusHost } from '../dist/index.js';
+import {
+  createRegistry,
+  type DriverCapabilities,
+  type DriverOptions,
+  type PromptobusHost,
+  type Registry,
+} from '../dist/index.js';
 import type { InstallPlan, InstallPlanHost, InstallHarness, InstallPlanOptions } from './install.js';
 import type { AvailabilityWindow } from './model-routing/cache.js';
 export type {
@@ -61,12 +65,7 @@ export interface DriverDeclaration {
   readonly capabilities: Readonly<DriverCapabilities>;
   readonly options: Readonly<DriverOptions>;
 }
-export interface DriverDeclarationsV2 {
-  readonly drivers: Readonly<Record<string, DriverDeclaration>>;
-}
-export interface DriverDeclarations extends DriverDeclarationsV2 {
-  readonly fallback: string;
-}
+export type DriverDeclarations = Registry<DriverDeclaration>;
 export interface RoutingLayer {
   id: string;
   path: string;
@@ -152,22 +151,16 @@ function deepFreeze<T>(value: T): T {
 }
 
 // Data only: a copy of each shipped driver's id, capabilities and options, never the driver itself.
-export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze({
-  fallback: FALLBACK_HARNESS,
-  drivers: Object.fromEntries(
-    Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
-      harness,
-      structuredClone({ id: driver.id, capabilities: driver.capabilities, options: driver.options }),
-    ]),
-  ),
-});
+const declarations = Object.fromEntries(
+  Object.entries(REGISTRY.drivers).map(([harness, { id, capabilities, options }]) => [
+    harness,
+    structuredClone({ id, capabilities, options }),
+  ]),
+);
+export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze(createRegistry({ drivers: declarations }));
 
-export const DRIVER_DECLARATIONS_V2: DriverDeclarationsV2 = Object.freeze({
-  drivers: Object.freeze(Object.setPrototypeOf({ ...DRIVER_DECLARATIONS.drivers }, null)),
-});
-
-export async function checkWake(harness: string | null = null, env = process.env) {
-  const driver = libDriverFor(REGISTRY, harness?.trim() || DRIVER_DECLARATIONS.fallback);
+export async function checkWake(harness: string, env = process.env) {
+  const driver = driverByHarness(harness);
   if (typeof driver.checkWake !== 'function') {
     return { harness: driver.id, endpoint: null, ok: false, error: 'no wake channel declared' };
   }

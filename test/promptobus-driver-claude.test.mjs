@@ -135,10 +135,10 @@ await test('the driver reads the record it was given — a dialog is a permissio
 const TASK = 'held-t20260911-000000';
 store.createTask(HOME, { id: TASK, title: 'a held postcard is not a permission prompt' });
 const NAME = `a2a-${TASK}-api`;
-store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api', { name: NAME }));
+store.upsertParticipant(HOME, TASK, store.participantRecord('worker:api', { harness: 'claude', name: NAME }));
 // The predicate reads the participant RECORD — `address` lives in its metadata,
 // as it does in the task journal the report is built from.
-const P = store.participantRecord('worker:api', { name: NAME });
+const P = store.participantRecord('worker:api', { harness: 'claude', name: NAME });
 const DIALOG = { kind: 'permission', reason: 'permission prompt' };
 
 const at = (offsetMs) => new Date(Date.now() + offsetMs).toISOString();

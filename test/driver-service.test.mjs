@@ -438,8 +438,23 @@ for (const [activation, wake, error] of [
 ]) {
   test(`worker: ${activation} with ${wake ?? 'absent'} registerWake preserves join semantics`, async (t) => {
     const s = stand(t, { ids: [first], id: first, reserve: true, activation, wake });
-    s.spawn();
+    const cli = s.spawn();
     const client = connection(s);
+    const service = readDiscovery(s.paths).process;
+    const wakes = () => s.trace().filter((x) => x.event === 'wake');
+    const expected = wake
+      ? [
+          {
+            pid: cli.pid,
+            event: 'wake',
+            id: client.id,
+            address: 'orchestrator',
+            session: 'pilot-owner',
+            phase: 'spawn',
+          },
+        ]
+      : [];
+    assert.deepEqual(wakes(), expected);
     for (let i = 0; i < 2; i++) {
       const response = await call(client);
       if (error) {
@@ -448,7 +463,16 @@ for (const [activation, wake, error] of [
         assert.equal(result.isError, true);
         assert.match(result.content[0].text, error);
       } else assert.match(content(response), /task pilot-t/);
+      if (wake)
+        expected.push({
+          pid: service.pid,
+          event: 'wake',
+          id: client.id,
+          address: actor,
+          session: client.sessionId,
+          phase: 'join',
+        });
+      assert.deepEqual(wakes(), expected, `after tools/call ${i + 1}`);
     }
-    assert.equal(s.trace().filter((x) => x.event === 'wake').length, wake ? 2 : 0);
   });
 }

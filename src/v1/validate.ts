@@ -156,8 +156,6 @@ function participant(value: unknown, at: string): Verdict | null {
   if (id) return id;
   const role = text(value.role, `${at}.role`, ROLE_RE);
   if (role) return role;
-  // Harness is required and non-empty: v1 has no fallback at all. A record without one is what the
-  // registry fallback was invented for, and in v1 nobody creates one.
   const harness = text(value.harness, `${at}.harness`, HARNESS_RE);
   if (harness) return harness;
   if (value.mode !== 'managed' && value.mode !== 'attached') {

@@ -96,7 +96,7 @@ test('confirmed native Stop retains exact proof for idle done and unchanged repe
   const f = await terminalFixture();
   const { reserved, receiptFile } = f;
   const legacy = { ...store.participantOf(store.readTask(f.home, f.task), 'worker:one'), harness: 'unknown' };
-  assert.equal(provedRecordHarness(legacy), 'codex');
+  assert.equal(provedRecordHarness(legacy), null, 'a retained receipt cannot select a driver');
   assert.equal(provedRecordHarness({ ...legacy, metadata: { ...legacy.metadata, nativeLaunchId: 'later' } }), null);
   const sessionRecord = path.join(f.root, 'conflict.json');
   writeFileSync(sessionRecord, JSON.stringify({ harness: 'codex', threadId: 'foreign' }));

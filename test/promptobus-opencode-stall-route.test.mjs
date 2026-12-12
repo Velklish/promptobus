@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 import { capture } from './console.mjs';
-import { stallRouteOf } from '../lib/drivers.js';
+import { REGISTRY, stallRouteOf } from '../lib/drivers.js';
 import { viewOf } from '../lib/driver-opencode.js';
 import { hostOf } from '../lib/host.js';
 import { blockedParticipants, stallLine, status } from '../lib/status.js';
@@ -92,4 +92,49 @@ test('OpenCode contact point taken by another session is reported through status
   assert.equal(lines.length, 1);
   assert.match(lines[0], /DEAF/);
   assert.match(lines[0], /next bus call/);
+});
+
+test('relift commands stay with the recorded driver for each role', (t) => {
+  const name = 'quartz';
+  REGISTRY.drivers[name] = { id: name, stallRoute: ({ reviewCommand }) => reviewCommand };
+  t.after(() => delete REGISTRY.drivers[name]);
+  for (const harness of [name, 'claude', 'codex', 'opencode', 'cursor']) {
+    const relift = (address) => stallLine({ ...stalled, harness, kind: 'gone', address, repoAbs: '/repo' }, task, host);
+    for (const [address, args] of [
+      ['reviewer:orders', ['review', '"/repo"']],
+      ['approver:orders', ['review', '"/repo"', '--approver']],
+      ...(harness === 'cursor' ? [] : [['reporter', ['report']]]),
+    ]) {
+      const expected = host.busCommand([...args, '--task', task, '--harness', harness]);
+      const line = relift(address);
+      assert.ok(line.includes(expected), `${address} expected ${expected}, received ${line}`);
+    }
+  }
+});
+
+test('unknown driver names cannot produce a relift command', () => {
+  const calls = [];
+  const observer = {
+    busCommand: (args) => {
+      calls.push(args);
+      return args.join(' ');
+    },
+  };
+  for (const harness of ['unknown', 'unregistered', 'constructor', 'claude && echo injected']) {
+    const line = stallLine({ ...stalled, kind: 'gone', harness, address: 'reviewer:orders' }, task, observer);
+    assert.match(line, /participant harness is unknown/);
+  }
+  assert.ok(
+    calls.every(([command]) => command !== 'review'),
+    JSON.stringify(calls),
+  );
+});
+
+test('review and approval retry commands preserve shell metacharacters in one argument', () => {
+  const repoAbs = '/repo with "quotes" and $HOME/`pwd`/it\'s\\here';
+  const quoted = "'/repo with \"quotes\" and $HOME/`pwd`/it'\\''s\\here'";
+  for (const address of ['reviewer:orders', 'approver:orders']) {
+    const line = stallLine({ ...stalled, harness: 'claude', kind: 'gone', address, repoAbs }, task, host);
+    assert.ok(line.includes(`review ${quoted} `), line);
+  }
 });
