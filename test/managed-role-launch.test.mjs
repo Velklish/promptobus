@@ -1413,6 +1413,7 @@ try {
               ...pb204Sel,
             });
             stopAfterTest(t, pb204Worker);
+            await assertCompleted(pb204Worker, pb204Task, 'worker:pb204-ok', pb204Home);
             const preAuth = pb204Trace.find((e) => e.op === 'authorizeLaunch' && e.input.phase === 'preflight');
             const prepCall = pb204Trace.find((e) => e.op === 'prepareLaunch');
             const finalCalls = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
@@ -1650,6 +1651,7 @@ try {
 
             const pb204Worker = await launchRetry();
             stopAfterTest(t, pb204Worker);
+            await assertCompleted(pb204Worker, pb204Task, 'worker:pb204-after-prelim', pb204Home);
             assert.ok(
               pb204Spawns === spawnsBeforeAfterPrep + 1 &&
                 readClientFiles().length === 1 &&
@@ -1670,6 +1672,7 @@ try {
               ...pb204Sel,
             });
             stopAfterTest(t, pb204Lead);
+            await assertCompleted(pb204Lead, pb204Lead.task, 'orchestrator', pb204Home);
             const leadFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
             assert.ok(
               leadFinal.length === 1 &&
