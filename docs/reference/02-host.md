@@ -31,7 +31,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `pluginDir` | `pluginDir(repoDir?: string): string \| null` | Selected Claude plugin directory; `null` means none. |
 | `participantLayoutRoot` | `participantLayoutRoot?(repoDir: string): string \| null` | Native content layout for this repository. Omitted uses `workspaceRoot()`; `null` disables native skill files and visibility settings. Claude plugin delivery is selected separately by `pluginDir`. |
 | `pluginManifestRel` | `pluginManifestRel(repoDir?: string): string` | Never absent; it is the workspace-relative plugin manifest path. |
-| `busHookRel` | `busHookRel(): string` | Never absent. Nothing is written there any more; it is the path by which `install` recognises and removes a feed hook an earlier version left. |
+| `busHookRel` | `busHookRel(): string` | Required cleanup path. `install` uses it to [identify an owned feedback hook](../guides/install.md#4-project-hooks) and remove its runner. |
 | `installManifestRel` | `installManifestRel(): string` | Never absent; it is the workspace-relative install manifest path. |
 | `pluginSkillsRel` | `pluginSkillsRel(): string` | Never absent; it is the workspace-relative plugin-skills path. |
 | `toolsDeclarationMissing` | `toolsDeclarationMissing?: boolean` | Standalone sets this when the configuration omits `tools`. An explicit empty list disables launches. |
@@ -120,7 +120,7 @@ export function pathOutsideRoot(root: string, candidate: string): boolean {
 
 `createStandaloneHost({ routingStateDir })` accepts an absolute directory for `<routingStateDir>/cache.json` and its sibling `telemetry.jsonl`. The standalone `promptobus` executable takes this option from `PROMPTOBUS_ROUTING_STATE_DIR`. A relative or empty value is refused rather than falling back to the user cache. This changes neither overlay path or precedence, nor harness authentication and session-registry paths. Use a directory owned by the run; this is not an account sandbox.
 
-`harnessStateHome(harness)` answers `~/.promptobus/<harness>` — the path the package used to guess — so a single-user checkout sets no variable and notices no change.
+The standalone host returns `~/.promptobus/<harness>` from `harnessStateHome(harness)` for a single-user checkout.
 
 `syncHint()` returns `<commandName> install`.
 
@@ -220,11 +220,19 @@ A consumer host that answers `pipeline()` from a source of its own is checked by
 
 ## Model-routing paths
 
-`routingPaths()` is the only source of routing paths. By default the cache and the `user` overlay are account-scoped — auth, model inventory and the remaining subscription limit belong to the account the harness binary is logged into, not to one workspace — so they do not hang off `promptobusHome()`, which stays the per-workspace task store. `overlays` is a list, ordered lowest precedence first, because a consumer's shipped policy is a layer between the person's two and a list lets the host place it without another change to the interface. `id` names a layer in diagnostics. A path the host names need not exist: a missing overlay is normal.
+Provide [`HostRoutingPaths`](#hostroutingpaths--where-model-routing-keeps-its-files) through `routingPaths()`. Use a separate state directory to isolate learning, cache and telemetry between installations.
 
-`telemetry.jsonl` and `outcomes.json` live beside the availability cache. The first records descriptive measurements. The second stores the last 90 days of attempts and the collection settings.
+`telemetry.jsonl` and `<cache-directory>/outcomes.json` live beside the availability cache. The first records descriptive measurements. The second stores the last 90 days of attempts and the collection settings.
 
-`routingPaths()` is a required member of `PromptobusHost`, not an optional one: an existing host implementation must add it, and `tsc` says so at the call site rather than at the first routed run. Consumers meet that once, at the release that closes the routing series.
+A Host must implement `routingPaths()`. To validate its policy without a launch, use the public package entries with your configured `host`.
+
+```js
+import { routingDiagnosis } from 'promptobus/integration';
+import { runPromptobus } from 'promptobus/cli';
+
+const diagnosis = await routingDiagnosis(host);
+await runPromptobus(['models', 'validate'], { host });
+```
 
 ## The writable layer
 
@@ -234,11 +242,11 @@ The standalone `workspace` layer lives at `<promptobusHome>/model-routing.json`.
 
 `harnessStateHome(harness)` names where the package keeps its own session registry for that harness — the records `inspect`, `stop` and the wake path read and write. Account-scoped for the same reason the routing cache is: a session a harness keeps alive belongs to the account its binary is logged into, not to one workspace.
 
-Precedence at the call site is `PROMPTOBUS_<HARNESS>_HOME` from the environment, then this method, then a refusal that names both. There is no default. The default is what went wrong: the package fell back to `~/.promptobus/<harness>` when the variable was unset, and a consumer that had named its own variables instead had two harness registries writing into the operator's real home while `inspect` read the sandbox — two halves of one test in different directories, with no error anywhere. A named refusal costs one message. The Codex driver's operator-facing `participant threads` phrase resolves this same home when it prints the registry path; if neither source answers, it names the source rather than guessing a default.
+Precedence at the call site is `PROMPTOBUS_<HARNESS>_HOME` from the environment, then this method, then a refusal that names both. There is no default. A silent fallback could split reads and writes between registries. The Codex driver's operator-facing `participant threads` phrase resolves this same home when it prints the registry path; if neither source answers, it names the source rather than guessing a default.
 
 Registry reads propagate that `GateError` rather than answer empty, as do direct driver calls to `inspect`, `stop` and `activate`; `gone`, `null`, `[]` and “no session record in the registry” are reserved for a home that was resolved and then contained no matching readable record. The aggregate `snapshotSessions` path deliberately degrades every driver error to `unknown` so one participant cannot take down `status`, `done` or the supervisor; a `GateError` refusal is carried into that unknown as its reason, so `status` names the variable and `harnessStateHome` instead of dropping the refusal, while other driver errors remain reasonless. The wake-side `registerWake` and `sessionPrefix` paths retain their deliberate safety catches too. Those three exceptions are the current boundary, not an empty-registry answer.
 
-`harnessStateHome()` is a required member of `PromptobusHost`, the second the routing series adds: an existing host implementation must add it, and `tsc` says so. Consumers meet both once, at the release that closes the series.
+`harnessStateHome()` is required on `PromptobusHost`.
 
 The host is bound for the process by `runPromptobus` (and by `hostOf` for the package's own helper), because the registry helpers are called from places with no host in reach — `inspect(ref)` takes a ref and nothing else. Two hosts in one process share that binding and the first one wins — a host bound later cannot move the registries out from under a run already going. The same two doors make a second binding of the same kind, the host's `resolveToolBin` for the calls a driver makes after a lift ([05-drivers § The harness binary after a lift](05-drivers.md#the-harness-binary-after-a-lift-the-lifts-door-not-path)), and the first host wins there too. Those two are the exception to "no process-wide singleton".
 The source is `lib/cli.ts` (`runPromptobus`); the runtime build emits `lib/cli.js`.
@@ -270,7 +278,7 @@ method signatures and the emitted CLI paths are unchanged.
 
 ## Tool binaries
 
-`resolveToolBin(name)` receives the name a driver DECLARES, and that is the name of the binary, not of the harness. For Cursor those differ: the harness is `cursor`, the binary is `cursor-agent`. It said `cursor` until 2026-09-05, and the standalone host — which hands a name back without searching — sent that through `PATH` into an operator's own `~/.local/bin/cursor`. A host that switches on the name meets `cursor-agent` at the release that closes the routing series; `--harness cursor` and the `tools` list are unchanged.
+`resolveToolBin(name)` receives the name a driver DECLARES, and that is the name of the binary, not of the harness. For Cursor those differ: the harness is `cursor`, the binary is `cursor-agent`. Use `--harness cursor` for selection and `cursor-agent` for binary resolution.
 
 When a driver supplies an environment to `run`, that same environment governs command resolution as well as the child process. On Windows, `planRun` reads its `PATH`, `PATHEXT` and `ComSpec`, and the execution trace reads the same `PATH` and `PATHEXT`; `process.env` is only the fallback when the caller supplies no `env`. A host may therefore return a bare binary name without defeating a caller's sealed or deliberately reduced `PATH`.
 
@@ -354,7 +362,7 @@ The flags of `buildCmdLine` are load-bearing: `/v:off` turns off delayed expansi
 
 ## Consumer identity inside a harness
 
-`commandName` is not only what a printed command line says. For Codex it is the namespace the participant's own MCP tools live in: the `config.mcp_servers` override merges with the operator's personal config by field, so one name carrying two transports fails the whole config load, and the package moves its records into a namespace the personal file does not use. That namespace is `<commandName>-`. The tool name the participant is told is the key as Codex exposes it: Codex sanitizes the key, every character outside `[A-Za-z0-9_]` becomes `_`, so under a CLI named `acme-tools` the config key is `acme-tools-promptobus` and the participant reads `mcp__acme_tools_promptobus__promptobus_send` (measured on codex-cli 0.146.0). Told the raw key, a participant calls `tools.mcp__acme-tools-promptobus__promptobus_send(...)` inside Codex's `exec` harness — a subtraction, not a property — and the call fails in 0 ms with no text before any server is reached.
+`commandName` is not only what a printed command line says. For Codex it is the namespace the participant's own MCP tools live in: the `config.mcp_servers` override merges with the operator's personal config by field, so one name carrying two transports fails the whole config load, and the package moves its records into a namespace the personal file does not use. That namespace is `<commandName>-`. The tool name the participant is told is the key as Codex exposes it: Codex sanitizes the key, every character outside `[A-Za-z0-9_]` becomes `_`, so under a CLI named `acme-tools` the config key is `acme-tools-promptobus` and the participant reads `mcp__acme_tools_promptobus__promptobus_send`. Told the raw key, a participant calls `tools.mcp__acme-tools-promptobus__promptobus_send(...)` inside Codex's `exec` harness — a subtraction, not a property — and the call fails in 0 ms with no text before any server is reached.
 
 Two values have to agree: the config key the detached holder writes, and the tool name the prompt tells the participant to call — the second is the first passed through Codex's sanitization. They are one function called twice — the driver builds both from `codexMcpPrefix(host)`, and `codexToolSegment` is the only place the sanitization lives. The prefix reaches the holder through the session record, not through a host: the holder is a separate process handed one record file, and there is no host in it to ask.
 
@@ -387,17 +395,13 @@ environment security boundary ([ADR-029](../adr/adr-029-bb-constrained-codex-rev
 
 **Who a session is comes from its driver, not from one harness's variable.** `DriverOptions.identityVar` names the environment variable a harness uses to name its own session, or `null` when it has none: `CLAUDE_CODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `CODEX_THREAD_ID`. Task ownership, `claim`, the warden's claim and the loop guard all read the answer — 23 call sites across 8 modules — and until [ADR-019](../adr/adr-019-session-address-per-task-lands.md) every one of them read the first of those three directly.
 
-**The member answers for ONE path, and the distinction is measured rather than cautionary.** It answers for a command the session runs. In measured Codex 0.156.1 and `cursor-agent` 2026.09.26-dd393fe MCP children, none of the three command-path identity variables arrived. A generated participant bus entry supplies a separate session-record pointer; an entry without that pointer names no session. On the command path the old reader was worse than empty: a live Codex participant's environment carried its orchestrator's `CLAUDE_CODE_SESSION_ID`, and the reader returned the parent's id as the participant's own.
-
-**A Codex shell command is that command path, and it does carry the variable.** On codex-cli 0.156.1 a shell command inside the session has `CODEX_THREAD_ID` set. With the Claude and Cursor identity variables absent, the resolver returns that id and `status` prints it as `owner`. What a process whose environment carries the variable does at the owner gate is [03-cli § ownership](03-cli.md#ownership--the-owner-gate-of-done-stop-and-dismiss).
-
-**The MCP child path was measured on 2026-09-26, without a model turn.** Codex 0.156.1 started a configured probe server through `app-server --stdio` and `thread/start`; `cursor-agent` 2026.09.26-dd393fe started one through `mcp list-tools`. The Codex child had 17 environment names and the Cursor child 14, including seven names set explicitly in each probe entry. Neither child received the parent's sentinel, `CLAUDE_CODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `CODEX_THREAD_ID`, `PROMPTOBUS_CURSOR_SESSION` or `PROMPTOBUS_CODEX_SESSION`. Each probe entry named a throwaway `PROMPTOBUS_HOME` and task, but no session-record pointer. The probe then called the real `promptobus mcp` under that exact child environment: `promptobus_mailbox` on an owner-bound `orchestrator` address printed the no-identity line and a copy, and the one original remained unread in each store. This measures those two launch paths and this entry shape; a generated participant entry carries its record pointer as described below.
+Command identity and MCP child identity are separate. A shell can expose `CODEX_THREAD_ID` even when the child receives none of the identity variables. See [ownership](03-cli.md#ownership--the-owner-gate-of-done-stop-and-dismiss). Without identity or a generated session-record pointer, a Codex 0.156.1 `thread/start` or Cursor 2026.09.26-dd393fe `mcp list-tools` child can read a copy of owner mail but leaves the original unread.
 
 The manually registered orchestrator MCP entry in [Install § MCP server](../guides/install.md#3-mcp-server-for-the-orchestrator) has that no-pointer shape. The guide names each harness's project file and keeps this identity limit visible when it describes setup; project hook installation does not register the MCP entry.
 
 **Two claimants are refused, never picked.** `resolveSessionIdentity` gives the id when exactly one declared variable is set; `null` when none is; and `null` naming both claimants and their variables when two are — that pair is the leaked shape above, and choosing between them would hand out someone else's id. A silent preference for one variable would be worse than the refusal: it would hand the participant an identity that is not theirs. The contested case is warned once per process so the leak is readable; an environment that names no harness is a legal state and is not warned about, its reason staying on the resolver's `why`.
 
-**The two nulls are different states and carry different names.** `reason` is `resolved` when there is an id, `none` when nothing in the environment names a session, `contested` when more than one variable does, and `contested-records` when more than one MCP session record does. Nothing and too much take opposite repairs. A caller used to have only `why` prose to tell them apart: the direct `worker` ↔ `approver` route refused two variables with the words “the calling harness supplied no session identity”, and its reader went looking for a variable that was there twice over. Both contested reasons now name the variables found and say to clear the environment down to one of them — what is missing is nothing, what is extra is a variable. The `none` wording is unchanged: there, identity really is absent.
+**The two nulls are different states and carry different names.** `reason` is `resolved` when there is an id, `none` when nothing in the environment names a session, `contested` when more than one variable does, and `contested-records` when more than one MCP session record does. Nothing and too much take opposite repairs. For either contested reason, clear competing variables or record pointers until exactly one source remains. Supply an identity for `none`.
 
 **The resolver is injected, not imported, and the registry injects itself.** `lib/drivers.ts` binds it with `bindSessionIdentity` at import — the shape a driver already uses to bind participant-home removal into the session store — so whoever loads the registry can answer. `lib/cli.js` binds it explicitly too, beside `bindHarnessHomes`: its command modules are imported dynamically and not all of them load the registry. Every driver imports `lib/store.js`, so the back edge is a real cycle — with a direct import the package loads when `store.js` is the entry module and dies with `ReferenceError: Cannot access 'CLAUDE' before initialization` when a driver module is. Unbound, the core answers `null` and says once that no registry is bound; it never falls back to reading a variable itself.
 
@@ -438,15 +442,7 @@ printed by `status`. A relift writes the record afresh. A teamlead gets no point
 its ownership of the child `orchestrator` moves with the rebind its lift applies after
 launch; its first bus call after the rebind hands its point over.
 
-**The order the pointer relies on was measured, not assumed.** On Claude Code 2.1.284,
-on 2026-10-04, two background sessions ran with a probe MCP server that only logged.
-The probe received `initialize` 0.96 and 1.12 s before the first turn's
-`UserPromptSubmit` hook; with its reply held for 8 s, the turn started 7 s before the
-reply, so the turn does not wait for the handshake, but the request precedes it. A
-subagent's tool call reached the same probe process with no second `initialize`, and the
-subagent's shell carried the parent's `CLAUDE_CODE_SESSION_ID`: a subagent presents no
-handshake of its own. `claude agents --json` named the session's own full id in
-`sessionId`, the one the post-launch persist checks a handshake binding against
+On Claude Code 2.1.284, `initialize` precedes the first `UserPromptSubmit`, but the turn need not wait for the reply. A subagent can share the parent’s MCP process and `CLAUDE_CODE_SESSION_ID` without a new handshake. The post-launch check uses `sessionId` from `claude agents --json`
 ([03-cli § The session id after a lift](03-cli.md#the-session-id-after-a-lift)).
 
 ## Passing the host
@@ -597,22 +593,14 @@ Where the package keeps its own session registry for one harness, and the refusa
 when nobody says.
 
 The registry holds the records `inspect`, `stop` and the wake path read and write.
-It used to be `PROMPTOBUS_<HARNESS>_HOME` or, failing that, `~/.promptobus/<harness>`
-— and that fallback was the bug. A consumer that had named its own variables instead
-left the package seeing neither, so the Cursor and Codex registries wrote into the
-operator's REAL home while `inspect` read the sandbox: two halves of one test looking
-at different directories, with no error anywhere and nothing in either log to say so.
-Found because a test behaved oddly, not by a gate.
-
-So the answer now comes from one of two places that were ASKED, and otherwise it is a
-refusal that names both of them:
+The package resolves the registry in this order to keep writers and readers in the same home:
 
   1. `PROMPTOBUS_<HARNESS>_HOME` in the environment — how the suite and a person
      point the package at a sandbox, and it wins, because it is the most local thing
      anyone said;
   2. `host.harnessStateHome(<harness>)` — the workspace's answer. The standalone host
-     answers `~/.promptobus/<harness>`, the old fallback, so a single-user checkout
-     needs no variable and notices nothing;
+     answers `~/.promptobus/<harness>`, so a single-user checkout
+     needs no variable;
   3. neither — `GateError`, naming the variable and the method.
 
 Selection resolves existing filesystem aliases in the chosen directory before constructing
@@ -690,7 +678,7 @@ named `claude --version`. A host that already fills `version` from
 
 ### Local model evidence
 
-`routingPaths().cacheFile` locates the state directory. A host that needs isolation should provide a separate directory. `models history --clear` resets evidence without rewriting overlays. A host may import `recordReviewedWork` from `promptobus/integration` after authenticating the producer, reviewed revision and decision. The caller must pass the actual role, harness, model and effort. BB records its own task outcomes this way.
+`models history --clear` resets evidence without rewriting overlays. A host may import `recordReviewedWork` from `promptobus/integration` after authenticating the producer, reviewed revision and decision. The caller must pass the actual role, harness, model and effort. BB records its own task outcomes this way.
 
 ### `harnessStateHome` — the harness session registry, and the refusal when nobody says
 
@@ -702,15 +690,6 @@ like `routingPaths()`, and for the same reason: a session a harness keeps
 alive belongs to the account its binary is logged into, not to one
 workspace. `null` means the host names none, and then a run refuses.
 
-It refuses instead of guessing because the guess was measured. The package
-used to fall back to `~/.promptobus/<harness>` when the per-harness
-environment variable was unset. A consumer that had named its own
-variables instead therefore had two harness registries writing into the
-operator's REAL home while `inspect` read the sandbox — two halves of one
-test looking at different directories, with no error anywhere and nothing
-in either log to say so. A named refusal costs one message; a
-silent guess cost a day.
-
 Precedence at the call site: `PROMPTOBUS_<HARNESS>_HOME` from the
 environment, then this method, then the refusal — which names both, so
 the reader is not left to find out which of the two to set.
@@ -719,26 +698,9 @@ the reader is not left to find out which of the two to set.
 
 Source: `src/host.ts`, `HostRoutingPaths`.
 
-Where model routing keeps its files. The cache and `user` overlay are account-scoped:
-auth, model inventory and the remaining subscription limit belong to the
-account the harness binary is logged into. They do not derive from
-`promptobusHome()`, the task store of one workspace. A per-store cache would
-re-probe three harnesses for every checkout of the same account. Under the
-standalone host, the `workspace` overlay is per-workspace and lives at
-`<promptobusHome>/model-routing.json`; it is the writable layer, independent
-of the account paths (`src/standalone.ts` `routingPaths`).
+The cache and `user` overlay are account-scoped in standalone. They do not derive from `promptobusHome()`. The `workspace` overlay is per-workspace at `<promptobusHome>/model-routing.json`, marked as the writable layer. Selection reads both layers.
 
-`overlays` is ordered LOWEST precedence first, and the order is the host's to
-choose. One method with a list rather than a getter per layer, because a
-consumer will want a layer of its own — its shipped deny lists and defaults —
-between the person's user-wide and workspace-local files: with a list that is
-a host-side choice, with getters it is another change to this interface and a
-repin for every consumer. `id` is what the decision output and `models
-validate` name a layer by, so a refusal reads `denied by overlay "workspace"`
-and not a path the reader has to place themselves.
-
-A missing overlay file is normal. The host names paths; it does not promise
-they exist.
+List `overlays` in order of increasing precedence. Use `id` to identify a layer in diagnostics. A missing file contributes no policy. A consumer may insert its own layer. [Merge rules](../guides/model-routing.md#the-layers) prevent a later layer from relaxing an earlier restriction.
 
 ### The binary version a host read, and what its absence means
 
@@ -767,14 +729,7 @@ Drivers and availability adapters use the declared field for version telemetry.
 Claude's static inventory is independent of its value. Executable identity,
 actual command failures and requested effort validation remain separate checks.
 
-The routing guide keeps the inventory and actual model refusal separate:
-
-<!-- quote:../guides/model-routing.md -->
-```markdown
-default does not establish a client preference. The static inventory is independent of the binary's version label;
-actual CLI/API unavailable-model errors remain authoritative.
-```
-<!-- /quote -->
+See [Claude Code inventory and model availability](../guides/model-routing.md#claude-code-adapter-what-the-probe-reads).
 
 ## Local BB host boundary
 
@@ -814,41 +769,9 @@ through the canonical bus. Parenting and lifecycle ownership stay unchanged.
 ```
 <!-- /quote -->
 
-The [retained run measurements](../evidence/bb-orchestration-2026-10-13.json)
-record 142 trigger requests and 83 coordinator turns on 2026-10-13, including
-80 single completed-child requests and one completed-child batch. Ordered trigger
-metadata classifies 81 completion requests, 17 failure, interruption, or attention
-requests, and 44 explicit inputs without retained content. Canonical bus-message
-availability is absent, so neither request counts nor request chronology measure
-avoidable turns. Repeated child identities also do not establish duplicate
-outcomes without child-turn identity. A synthetic SDK fixture checks the selected
-spawn option and existing bus recovery separately from BB's outcome scheduler.
-One local managed-build measurement on 2026-11-04 used BB 0.48.1, SDK 0.6.104,
-Node 26.13.0 and source `d93294c06456b4317dcb5164f4890126d37bb951`.
-The same child performed one read/status-only turn under each policy; canonical
-status messages do not themselves wake the owner. With `auto`, the owner received
-1 request and started 1 turn in the 18:56:11–18:56:29 UTC window. With `stuck`,
-it received 0 requests and started 0 turns in 18:56:30–18:56:52 UTC. This is one
-bounded comparison, not a general throughput or token-saving estimate.
-
-In the terminal-parent case, the parent grant ended before confirmed Stop.
-The Stop receipt completed at 18:53:14.934 UTC with both runtime confirmation
-and child-notification suppression complete. The child's canonical result arrived
-at 18:53:46.588 UTC. At 18:54:28.034 UTC, 73 seconds after the Stop receipt,
-the parent's last event remained sequence 40: 0 new requests and 0 new turns.
-Explicit fresh-phase Resume restored `stuck`; plugin reload retained the binding.
-These public observations do not establish native process drain or cancellation
-of input already admitted by BB.
-
-A retained BB 0.47.1 / Plugin SDK 0.6.79 observation on
-2026-10-26 recorded parent-grant removal completing at 19:25:51.641Z and
-confirmed parent Stop at 19:25:52.216Z. A senderless system child-interruption
-request followed at 19:25:52.775Z and a parent turn started at 19:25:53.268Z.
-The earlier observation window with no parent request was a bounded negative;
-it does not establish permanent suppression. The cause of the delayed
-notification and its hook/control ordering are not established by that history.
-
-The plugin admission contract is:
+Notification policy does not prove that the parent grant is current or cancel
+input BB has already admitted. Check runtime Stop and `childNotifications.complete`
+independently. A quiet observation window cannot prove process drain.
 
 <!-- quote:../../integrations/bb/README.md -->
 ```markdown
@@ -1439,12 +1362,12 @@ keeps its existing semantics. It is an operator/runtime host call, not a model t
 content nor grants participant identity. [Currency](04-protocol.md#bb-workflow-result-currency)
 records the BB projection and unchanged native semantics.
 
-For the proposed owner-delegated review start, see the [dispatch design and replay plan](../guides/review-dispatch-proposal.md). Its boundary is explicit:
+A worker result alone starts no review. The owner selects the review route.
 
-<!-- quote:../guides/review-dispatch-proposal.md -->
-Native review remains owner-invoked.
-<!-- /quote -->
-
+| Route | Trigger | Entry point | Inputs |
+|---|---|---|---|
+| [Native](03-cli.md#review) | Owner request | `promptobus review <path>` | `--title` to open a task, `--task` to select an existing one explicitly |
+| [BB](#bb-launch-context-admission) | Owner request | `bb promptobus participant add` | Reviewer assignment, `--launch-context` and `--evidence-manifest` alongside the required participant options |
 
 ## BB reviewer compatibility proof
 
@@ -1550,12 +1473,8 @@ substantive work. An existing legacy task cannot acquire a reference through
 resume or a fresh phase. Use an explicitly initialized new task through the
 supported route, preserving the historical task and evidence.
 
-Historical native measurements retain their exact builds and scope:
-
-| Codex build | Measurement | Limit |
-|---|---|---|
-| `0.162.0-alpha.2` | Native sandbox and bounded-read denials measured on 2026-10-08; historical full BB role workflow | Does not establish enforcement on another build or on the current source |
-| `0.162.0-alpha.17.2` | Isolated native permission proof on 2026-10-11, `gpt-6.1-sol` / `high`; effective restrictions verified; actual `apply_patch` refused; outside-root read refused; before/after canary SHA256 equal; app-server exited and scratch removed | Does not establish installed-plugin promotion, BB lifecycle cancellation or a full BB role workflow on this build |
+A native denial on one build does not qualify other builds, installed-plugin
+promotion, lifecycle cancellation or the full BB role workflow.
 
 From the repository root with authenticated Codex available, run the bounded proof:
 

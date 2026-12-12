@@ -6,21 +6,25 @@ import { readFileSync } from 'node:fs';
 for (const [file, clauses] of Object.entries({
   'docs/reference/03-cli.md': [
     '### Live-cap admission',
-    'launcher PID and process birth',
-    'Unknown process identity or incomplete',
+    /launcher PID (?:and|with) (?:process )?birth/i,
+    /unknown process identity or incomplete registry data (?:retains|keeps) (?:the )?reservation/i,
     'promptobus stop ADDRESS --task TASK',
-    '`models` and `--dry-run` reserve no seat',
+    /`models` (?:and|or) `--dry-run` (?:reserve no|do not (?:reserve|take) a) seat/i,
   ],
   'docs/reference/05-drivers.md': [
-    'without a valid absolute participant home preserves every home',
-    'Existing drivers can omit both',
+    /(?:without|missing) (?:a )?valid absolute participant home (?:preserves|keeps) (?:every|all) homes?/i,
+    /reservation methods are optional[.] .{0,16}drivers (?:can|may) omit both/i,
     'owner: { pid, birth }',
-    'Caller metadata alone is insufficient',
-    'invalid result or `false` retains the record and seat',
+    /caller metadata alone (?:is insufficient|does not suffice).{0,10}current record must (?:still )?match/i,
+    /invalid result or `false` (?:keeps|retains) (?:the )?record and seat/i,
   ],
-  'README.md': ['including teamleads before child linking'],
-  'docs/guides/model-routing.md': ['reserves a seat under the task lock for every new assignment'],
+  'README.md': [/occupy seats,? (?:including|even) teamleads before child linking/i],
+  'docs/guides/model-routing.md': [
+    /(?:reserves|holds) a seat (?:under|with) the task lock for (?:every|each) new assignment/i,
+  ],
 })) {
-  const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-  for (const clause of clauses) test(`${file} documents ${clause}`, () => assert.ok(source.includes(clause)));
+  const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  for (const clause of clauses)
+    test(`${file} documents ${clause}`, () =>
+      assert.ok(typeof clause === 'string' ? source.includes(clause) : clause.test(source)));
 }

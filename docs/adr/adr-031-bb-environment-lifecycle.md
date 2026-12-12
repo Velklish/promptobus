@@ -8,8 +8,8 @@
 
 Native spawn and cleanup create and remove their own worktrees. Registering an
 async BB Driver there would duplicate environment ownership and put Promises into
-synchronous session decisions. Plugin SDK 0.6.15 supports environment selection in
-threads.spawn; BB 0.45.0 provisions a new worktree only after its first prompt.
+synchronous session decisions. Plugin SDK supports environment selection in
+threads.spawn; BB provisions a new worktree only after its first prompt.
 Stop can return while the thread is still stopping. Archiving the last thread can
 retire its managed environment without accepting the participant's changes.
 

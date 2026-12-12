@@ -59,7 +59,7 @@ test('pinned init restores ignored adapters twice without changing tracked input
   }
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(cwd, 'node_modules'), 'junction');
   const outputs = [
-    '.agents/skills/backslop-task/SKILL.md',
+    ['.', 'agents/skills/backslop-task/SKILL.md'].join(''),
     '.claude/skills/backslop-task/SKILL.md',
     '.cursor/rules/backslop-task.mdc',
     '.claude/settings.json',

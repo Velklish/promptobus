@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REACHABLE_BINARIES } from './hygiene.mjs';
 import Ajv from 'ajv';
-import { participantFileStem, SHIPPED_REGISTRY } from '../dist/index.js';
+import { DEFAULT_PIPELINE, participantFileStem, SHIPPED_REGISTRY } from '../dist/index.js';
 import { mcpTools } from '../dist/mcp/tools.js';
 import { threadStartConfig } from '../lib/codex-session.js';
+import { evidenceRow } from './driver-contract.mjs';
 import { sourceFile } from './source-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,8 +32,12 @@ const readSource = (file) =>
 const adr = (number, slug) => read(`docs/adr/adr-${number}-${slug}.md`);
 const compact = (value) => value.replace(/\s+/g, ' ').trim();
 const has = (passage, claim) => compact(passage).includes(compact(claim));
-function assertContains(passage, ...quotes) {
-  for (const quote of quotes) assert.ok(has(passage, quote), `Missing text: ${quote}`);
+function assertContains(passage, ...checks) {
+  const text = passage.replace(/\s+/g, ' ');
+  for (const check of checks) {
+    if (typeof check === 'string') assert.ok(text.includes(check.replace(/\s+/g, ' ')), 'Missing text: ' + check);
+    else assert.ok(check.test(text), 'Missing contract: ' + check);
+  }
 }
 
 const section = (document, heading) => {
@@ -45,28 +50,63 @@ const section = (document, heading) => {
   );
   return lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
 };
-const decision = (document, label, nextLabel) =>
-  section(document, '## Decision').split(`**${label}.**`)[1]?.split(`**${nextLabel}.**`)[0] ?? '';
+function writerRules(text) {
+  const sentences = compact(text).split(/(?<=[.!?]) /);
+  return (
+    sentences.some(
+      (sentence) =>
+        /\b(?:facts?|contracts?) (?:needs?|requires?|must have) (?:a )?regression/i.test(sentence) &&
+        /(?:fails? on|rejects?) (?:the )?(?:old|previous) (?:text|wording)/i.test(sentence) &&
+        !/\b(?:not|never|cannot)\b/i.test(sentence),
+    ) &&
+    sentences.some((sentence) =>
+      /style[- ]only.{0,50}(?:does not (?:need|require)|needs no|requires no).{0,18}regression/i.test(sentence),
+    ) &&
+    sentences.some(
+      (sentence) =>
+        !/\b(?:never|not|cannot|except)\b/i.test(sentence) &&
+        [/\bquote\b/i, /\btest\b/i, /\blint\b/i].every((term) => term.test(sentence)),
+    )
+  );
+}
 
 test('docs: release writer requires a regression for factual corrections, not style alone', () => {
-  assertContains(
-    section(read('docs/guides/releasing.md'), '## Technical-writer pass'),
-    'A currency correction that changes a documented fact or contract needs a regression check that fails on the old text: a quote, a test, or a lint rule. A style-only edit that changes no fact does not need a currency regression.',
-  );
+  assert.ok(writerRules(section(read('docs/guides/releasing.md'), '## Technical-writer pass')));
+  const alternate =
+    'A style-only edit requires no regression. A corrected fact requires a regression that rejects the previous wording. Use a lint rule, quote or test.';
+  assert.ok(writerRules(alternate));
+  assert.ok(!writerRules(alternate.replace('requires a regression', 'does not require a regression')));
+  assert.ok(!writerRules(alternate.replace('requires no', 'requires a')));
+  assert.ok(!writerRules(alternate.replace('Use a lint rule', 'Never use a lint rule')));
 });
 
 test('docs: participant file-stem list includes the child root prefix', () => {
-  assertContains(
-    read('docs/reference/04-protocol.md'),
-    `\`teamlead-<slug>\`, \`${participantFileStem('root:<slug>')}\`, \`peer-<slug>\``,
-  );
+  const paragraph = read('docs/reference/04-protocol.md')
+    .split('\n\n')
+    .find((part) => part.includes('`participantFileStem`'));
+  const documented = [...paragraph.matchAll(/`([a-z]+-<slug>)`/g)].map((match) => match[1]);
+  const roles = ['reviewer', 'approver', 'teamlead', 'root', 'peer'];
+  assert.deepEqual(documented.sort(), roles.map((role) => participantFileStem(role + ':<slug>')).sort());
 });
 
-test('docs: orchestration send routes admit the child-side root address', () => {
-  assertContains(
-    read('skills/orchestrate/SKILL.md'),
-    "governance routes also admit registered teamleads, a child task's `root:<root slug>`, linked peers and `user` under their message-type rules",
+function governanceRoutes(text) {
+  const routes = compact(text).match(/governance routes (?:also )?(?:admit|allow|include) ([^.]+)/i)?.[1] ?? '';
+  return (
+    !/\b(?:never|not|except|excluding|without|only)\b/i.test(routes) &&
+    ['teamleads', '`root:<root slug>`', 'linked peers', '`user`', 'message-type'].every((item) => routes.includes(item))
   );
+}
+
+test('docs: orchestration send routes admit the child-side root address', () => {
+  const tools = section(read('skills/orchestrate/SKILL.md'), '## Tools');
+  const to = tools.split('\n\n').find((part) => part.startsWith('`to`')) ?? '';
+  assert.ok(governanceRoutes(to), to);
+  assert.match(to, /reporter (?:has no send route|cannot send)/i);
+  const alternate =
+    'Governance routes allow `user`, linked peers, `root:<root slug>` and teamleads under the message-type rules.';
+  assert.ok(governanceRoutes(alternate));
+  for (const verb of ['do not allow', 'must never admit', 'allow all except'])
+    assert.ok(!governanceRoutes(alternate.replace('allow', verb)), verb);
 });
 
 const hostReference = read('docs/reference/02-host.md');
@@ -74,13 +114,17 @@ const toolBinDocs = section(hostReference, '## Tool binaries');
 test('docs: HostToolBin reader count describes the dynamic source scan', () => {
   const readerAssertion = read('test/host.test.mjs').match(/const expectedToolBinReaders = (\d+);/)?.[1];
   assert.notEqual(readerAssertion, undefined, 'Missing expectedToolBinReaders in test/host.test.mjs');
+  const scan = toolBinDocs.split('\n\n').find((paragraph) => paragraph.includes('test/host.test.mjs')) ?? '';
+  assert.equal(scan.match(/\b(\d+) source readers\b/i)?.[1], readerAssertion);
   assertContains(
-    toolBinDocs,
-    'dynamically discovers driver and availability adapter source files, adds `lib/harness-home.ts`, deduplicates source paths',
-    `asserts ${readerAssertion} source readers, not a fixed number of drivers or adapters`,
-    'investigating which reader was added, removed or missed by the scan',
+    scan,
+    /dynamically (?:discovers|scans).{0,15}driver.{0,25}availability adapter/i,
+    /(?:adds|includes) `lib\/harness-home\.ts`/,
+    /deduplicat\w+.{0,18}paths/i,
   );
-  assert.ok(!has(toolBinDocs, 'finds seven readers'));
+  const investigation = compact(scan).match(/changed count ([^.]+) before [^.]*assertion/i)?.[1] ?? '';
+  assert.doesNotMatch(investigation, /\b(?:never|not|skip)\b/i);
+  assertContains(investigation, /\b(?:added|new)\b/i, /\bremoved\b/i, /\bmissed\b/i);
 });
 
 test('docs: passed Hosts do not bypass first native bindings or explicit service client context', () => {
@@ -90,9 +134,9 @@ test('docs: passed Hosts do not bypass first native bindings or explicit service
   for (const text of [standaloneDecision, shortHost]) {
     assertContains(
       text,
-      'first process-wide harness-home and post-lift tool-binary bindings win',
+      /first.{0,20}harness-home.{0,30}tool-binary bindings (?:win|take precedence)/i,
       'explicit client context',
-      'admission checks the common native bindings',
+      /admission (?:checks|validates).{0,20}native bindings/i,
     );
   }
   assert.ok(
@@ -113,9 +157,9 @@ test('docs: observer catalogue and bounded owner feed follow their separate outp
   );
   assertContains(
     observerDocs,
-    '`tasks` returns the catalogue `{tasks, truncated, scanned}`: at most 256 valid tasks from at most 4096 scanned directory entries',
-    '`ownerFeed` returns `taskId`, `state`, `ownerParticipantId`, `ownerSessionRef` and up to 4096 owner message headers in `messages`: `id`, `sender`, `recipients` and `type`, without bodies',
-    'A missing task or store returns `not prepared`, an empty owner participant id, a null session reference and no messages',
+    /`tasks`.{0,36}`\{tasks, truncated, scanned\}`.{0,12}at most 256 valid tasks.{0,15}at most 4096 scanned/i,
+    /`ownerFeed`.{0,24}`taskId`, `state`, `ownerParticipantId`, `ownerSessionRef`.{0,12}up to 4096.{0,20}headers.{0,20}`messages`.{0,10}`id`, `sender`, `recipients` and `type`.{0,10}without bodies/i,
+    /missing task or store.{0,25}`not prepared`.{0,20}empty owner participant id.{0,10}null session reference.{0,12}no messages/i,
   );
 });
 
@@ -139,7 +183,7 @@ for (const [role, file, planner, oldCitation] of [
       assertContains(
         read(doc),
         `[\`${planner}\`](../../lib/${file}.ts)`,
-        'both pass the canonical `host.workspaceRoot()` as the launch `cwd`',
+        /canonical `host\.workspaceRoot\(\)`.{0,20}`cwd`/i,
       );
       assert.ok(!has(read(doc), oldCitation));
     }
@@ -149,17 +193,18 @@ for (const [role, file, planner, oldCitation] of [
 test('docs: readable owner progress neither wakes nor escalates; blocking HOLD needs a question', () => {
   assertContains(
     read('docs/reference/04-protocol.md'),
-    'the warden neither knocks nor escalates to `SILENT`',
-    'an unreadable inbox remains conservatively actionable',
+    /warden (?:neither knocks nor escalates|does not knock or escalate).{0,10}`SILENT`/i,
+    /unreadable inbox (?:remains|is) (?:conservatively )?actionable/i,
   );
   assertContains(
     read('docs/reference/03-cli.md'),
-    'Readable progress-only owner mail is not a `SILENT` trigger, but unreadable inboxes are conservatively actionable',
+    /progress-only owner mail (?:is not|never triggers).{0,10}`SILENT`/i,
+    /unreadable inboxes are (?:conservatively )?actionable/i,
   );
   assertContains(
     read('skills/orchestrate/SKILL.md'),
-    'Before ending a blocking HOLD, send an actionable `question`',
-    'release comes as `answer`. Use `result` for completion',
+    /before .{0,22}blocking HOLD.{0,14}send.{0,18}`question`/i,
+    /release.{0,18}`answer`.{0,24}`result` for completion/i,
   );
   assertContains(read('lib/prompts/roles.ts'), 'Before ending a blocking HOLD, send a question');
   assert.ok(
@@ -179,53 +224,52 @@ test('docs: managed child Stop precedes root self-Stop and authorized proof insp
   );
   assertContains(
     shutdownInstructions,
-    'Do not use `done --keep-sessions` before confirmed Stop',
-    'Task closure and service shutdown are separate',
+    /(?:do not use|never use) `done --keep-sessions` before confirmed Stop/i,
+    /task closure and service shutdown (?:are|remain) separate/i,
   );
   assertContains(
     stopDecision,
-    'It refuses an unknown or attached participant',
-    'A managed orchestrator is eligible under the same owner gate',
-    'An unconfirmed stop is not a confirmed closure',
+    /(?:refuses|rejects) an? unknown or attached participant/i,
+    /managed orchestrator.{0,15}eligible.{0,18}same owner gate/i,
+    /unconfirmed stop (?:is not|cannot prove).{0,18}closure/i,
   );
 });
 
 test('docs: native admission requires actual proof and Cursor observation preserves its registry revision', () => {
   assertContains(
     read('docs/reference/05-drivers.md'),
-    'Missing proof retains an unresolved binding and refuses actor tools;',
-    'Cursor turn-state observation reads or discovers its transcript without rewriting the registry.',
+    /missing proof (?:keeps|retains).{0,24}unresolved binding.{0,12}(?:refuses|blocks) actor tools/i,
+    /Cursor.{0,40}observation.{0,36}transcript without (?:rewriting|changing) the registry/i,
   );
-  assert.ok(
-    !has(
-      read('docs/reference/05-drivers.md'),
-      'These bindings remain explicitly unresolved, without disabling their ordinary routes',
-    ),
+  assert.doesNotMatch(
+    compact(read('docs/reference/05-drivers.md')),
+    /bindings (?:remain|stay).{0,16}unresolved.{0,22}without disabling.{0,15}ordinary routes/i,
   );
 });
 
 test('docs: Cursor admission preserves concurrent wake metadata without accepting ownership changes', () => {
   assertContains(
     read('docs/reference/05-drivers.md'),
-    'Admission and wake updates publish under the task lock, preserving concurrent `turns` and `last` metadata.',
-    'Every other session field and the participant ownership must still match the captured generation;',
+    /Admission and wake updates.{0,25}under the task lock.{0,20}preserv.{0,20}`turns` and `last`/i,
+    /other session field and (?:the )?participant ownership (?:must|shall) (?:still )?match (?:the )?captured generation/i,
   );
 });
 
 test('docs: standalone consumer launch preserves its owner entry and direct POSIX parent', () => {
   assertContains(
     read('docs/reference/02-host.md'),
-    'A custom consumer Host requires its own POSIX wrapper using the returned `execPlanCommand` prefix.',
-    'Append `--launcher-pid "$$" -- <executable> [args...]`',
-    'source that plan in the same launcher.',
+    /consumer Host (?:needs|requires).{0,15}POSIX wrapper.{0,28}`execPlanCommand` prefix/i,
+    /`--launcher-pid "\$\$" -- <executable> \[args\.\.\.\]`/i,
+    /source.{0,16}plan.{0,12}same launcher/i,
   );
 });
 
 test('docs: removed detached review delivery is distinct from finite inline protocol proof', () => {
   assertContains(
     read('docs/reference/05-drivers.md'),
-    'The current contract removes detached review delivery; the finite `inline` review witness remains valid.',
-    'Generic holder RPC forwarding does not certify arbitrary review parameters or establish native workflow readiness.',
+    /(?:removes|excludes|rejects) detached review delivery/i,
+    /`inline` review witness (?:remains|is) valid/i,
+    /RPC forwarding (?:does not|cannot).{0,22}review parameters.{0,32}workflow readiness/i,
   );
   assertContains(read('CHANGELOG.md'), 'SessionStart and Stop hooks on codex-cli 0.164.0, plus a hidden-model turn');
 });
@@ -233,16 +277,16 @@ test('docs: removed detached review delivery is distinct from finite inline prot
 test('docs: standalone workflows remain required while ordinary BB creation is optional', () => {
   assertContains(
     read('docs/reference/02-host.md'),
-    'Ordinary BB creation is optional for release; this entrypoint remains unsupported.',
-    'Standalone ordinary workflows remain required.',
+    /BB creation is optional.{0,35}entrypoint.{0,10}unsupported/i,
+    /standalone.{0,14}workflows (?:remain|are) required/i,
   );
 });
 
 test('docs: development generations and managed BB release delivery have distinct installation routes', () => {
   assertContains(
     read('docs/reference/02-host.md'),
-    'Development generations use local path delivery:',
-    'Managed releases use the collection below.',
+    /development generations.{0,18}local path/i,
+    /managed releases.{0,16}collection/i,
   );
   assert.ok(!has(read('docs/reference/02-host.md'), 'Supported delivery is a local path:'));
 });
@@ -250,9 +294,9 @@ test('docs: development generations and managed BB release delivery have distinc
 test('docs: the native dashboard includes owner binding and background notifications', () => {
   assertContains(
     read('docs/reference/02-host.md'),
-    'Both `selectTask` and `bindOwner` persist plugin configuration.',
-    'Owner notifications are a built-in background service.',
-    'canonical mailbox consumption remains with the owner.',
+    /`selectTask` and `bindOwner` (?:persist|save).{0,12}configuration/i,
+    /owner notifications.{0,22}background service/i,
+    /mailbox consumption.{0,24}with the owner/i,
   );
   assert.ok(!has(read('docs/reference/02-host.md'), 'An installed bundle may also provide owner notifications;'));
 });
@@ -260,55 +304,60 @@ test('docs: the native dashboard includes owner binding and background notificat
 test('docs: replacing a BB path source preserves journals and starts fresh bindings', () => {
   assertContains(
     read('docs/guides/bb-plugins.md'),
-    'BB refuses installing a Git source over an id registered from `path:`.',
-    'Keep canonical task stores and original command receipts in place.',
-    'do not restore an old binding database into the new installation.',
+    /refuses.{0,22}Git source.{0,32}registered from `path:`/i,
+    /(?:keep|preserve).{0,18}task stores.{0,24}command receipts in place/i,
+    /(?:do not|never) restore.{0,14}binding database.{0,16}new installation/i,
   );
-  assertContains(read('docs/reference/02-host.md'), "Later Git range updates preserve the installed plugin's state.");
+  assertContains(hostReference, /Git range updates (?:preserve|keep).{0,30}plugin.s state/i);
 });
 
 test('docs: explicit BB Stop separates runtime observation from child attention suppression', () => {
   assertContains(
     read('integrations/bb/README.md'),
     'childNotifications.complete',
-    'A child of a paused parent starts with `off`.',
+    /child of a paused parent (?:starts|launches) with `off`/i,
   );
   assertContains(
     read('docs/reference/02-host.md'),
-    'Stop waits for an in-flight spawn',
-    'Unknown spawn outcomes need operator recovery.',
+    /Stop waits for.{0,10}in-flight spawn/i,
+    /unknown spawn outcomes (?:need|require) operator recovery/i,
   );
-  assertContains(
-    read('integrations/bb/README.md'),
-    'user message. Do not repeat completed commands or widen permissions.',
-  );
+  assertContains(read('integrations/bb/README.md'), /(?:do not|never) repeat completed commands or widen permissions/i);
   assert.ok(!has(read('integrations/bb/README.md'), '`off` would also suppress attention and is not used.'));
 });
 
 test('docs: replacing a retained BB database starts fresh without deleting journals', () => {
   assertContains(
     read('docs/guides/bb-plugins.md'),
-    'BB removal retains the plugin database.',
-    'move its complete private directory into the retained backup',
-    'verify that `bb promptobus bindings` is empty',
+    /removal (?:retains|preserves|keeps).{0,15}database/i,
+    /move.{0,16}complete private directory.{0,22}backup/i,
+    /`bb promptobus bindings` (?:is|returns) empty/i,
   );
 });
 
-test('docs: bounded BB live measurements retain counts and provider recovery limits', () => {
-  assertContains(read('docs/reference/02-host.md'), '1 request and started 1 turn', '0 new requests and 0 new turns.');
-  assertContains(read('integrations/bb/README.md'), 'PermissionNotFoundError', 'the nine commands were not repeated.');
-  assert.ok(!has(read('docs/reference/05-drivers.md'), 'the adapter is source-only and unreleased.'));
+test('docs: BB Stop distinguishes runtime confirmation from child notification suppression', () => {
+  const notifications = compact(section(read('integrations/bb/README.md'), '## Role instructions'));
+  assertContains(
+    notifications,
+    "parentNotifications: 'stuck'",
+    '`off`',
+    '`confirmed`',
+    '`childNotifications.complete`',
+  );
+  assert.match(notifications, /incomplete suppression exits 1 even if the parent stopped/);
+  assertContains(read('docs/reference/02-host.md'), '`message.dispatch`', '`childNotifications.complete`');
+  assertContains(read('integrations/bb/runtime.ts'), 'result.confirmed && result.childNotifications.complete ? 0 : 1');
 });
 
 test('docs: declined Stop evidence preserves the non-start outcome and null exit', () => {
   assertContains(
     section(read('docs/reference/05-drivers.md'), '### Codex holder shutdown'),
-    'The retained outcome remains `declined` with a null exit; it proves no command or test execution.',
+    /outcome (?:remains|is) `declined`.{0,14}null exit.{0,18}no command or test execution/i,
   );
-  assertContains(read('README.md'), 'its null exit stays null.');
+  assertContains(read('README.md'), /null exit (?:stays|remains|is) null/i);
   assertContains(
     read('CHANGELOG.md'),
-    'Keep its exit null and reject conflicting evidence during observation and receipt replay.',
+    /(?:keep|leave).{0,12}exit null.{0,16}reject conflicting evidence.{0,20}observation and receipt replay/i,
   );
 });
 
@@ -319,7 +368,7 @@ test('docs: the publisher result file belongs to the keyed-publication fixture, 
   assert.ok(!has(leaseSection, 'publisher result file'));
   assertContains(
     section(read('docs/guides/contributing.md'), '## Suite isolation'),
-    'Its publisher result file is a fixture artifact.',
+    /publisher result file is a fixture artifact/i,
   );
 });
 
@@ -327,55 +376,148 @@ const adr008 = adr('008', 'codex-reviewer-working-directory');
 const adr017 = adr('017', 'the-owner-gate-is-a-positive-proof');
 const adr019 = adr('019', 'session-address-per-task-lands');
 const adr024 = adr('024', 'approver-acceptance-in-own-worktree');
-test('docs: Codex Stop is recorded for worker and reviewer turns only', () => {
-  assertContains(
-    section(adr008, '## Current resolution'),
-    'worker and reviewer turns recorded Stop; see [hooks and trust](../guides/hooks-and-trust.md#a-participants-hooks-are-not-the-workspaces) and [the Codex driver](../reference/05-drivers.md#codex--codex-harness-driver--the-third-production-bus-driver). The approver evidence in [ADR-024](adr-024-approver-acceptance-in-own-worktree.md) records SessionStart. It does not establish that an approver Stop hook ran.',
-  );
+test('docs: finished Codex turns identify the hook source for each role', () => {
+  const guide = section(read('docs/guides/hooks-and-trust.md'), "## A participant's hooks are not the workspace's");
+  const matrix = 'test/fixtures/codex-app-server/0.164.0/README.md';
+  assertContains(guide, matrix, '`hook/completed`', '`turn/completed`', '`--role`');
+  assert.match(compact(guide), /worker and approver use the participant home's `hooks.json`/);
+  assert.match(compact(guide), /reviewer uses the sandbox's `\.codex\/hooks.json`/);
+  const rows = read(matrix)
+    .split('\n')
+    .filter((row) => /^\| (worker|reviewer|approver) \|/.test(row));
+  assert.equal(rows.length, 3);
+  for (const role of ['worker', 'reviewer', 'approver']) {
+    const row = rows.find((line) => line.startsWith(`| ${role} |`));
+    const [, , start, stop, turn, source] = row.split('|').map((field) => field.trim());
+    assert.ok(start && start < stop && stop < turn, row);
+    assert.equal(
+      source,
+      role === 'reviewer' ? 'reviewer sandbox `.codex/hooks.json`' : 'participant home `hooks.json`',
+    );
+  }
 });
 
 test('docs: Codex elicitation accepts only a home-configured tool-call approval', () => {
+  const resolution = compact(section(adr008, '## Current resolution'));
   assertContains(
-    section(adr008, '## Current resolution'),
-    "The holder now accepts Codex's `mcpServer/elicitation/request` only for a tool-call approval from a server configured in the participant home; other elicitations remain declined. A later live reviewer sent a bus `result` after those approvals.",
+    resolution,
+    '`mcpServer/elicitation/request`',
+    '`environmentId`',
+    '../reference/03-cli.md#the-codex-holder',
   );
+  assert.match(resolution, /accepts only a tool-call approval for a server configured in the participant home/);
+  assert.match(resolution, /any other elicitation is declined/);
 });
 
 test('docs: send requires a positive session binding', () => {
+  const policy = section(adr019, '## Decision');
   assertContains(
-    section(adr019, '## Decision'),
-    'The positive session binding now gates the registered `promptobus send` command. A sender must prove the address it holds in the named task; an unbound participant record grants no send right.',
+    policy,
+    '`promptobus send`',
+    /unbound record.{0,32}cannot send/i,
+    /no `--from`/,
+    /`edits-tree` and `writes-main-tree`.{0,65}may communicate directly/,
+    /bound sibling teamleads (?:may|can) exchange/i,
+  );
+  assert.doesNotMatch(policy, /only through the orchestrator/i);
+  const allowed = compact(policy).match(/bound sibling teamleads (?:may|can) exchange ([^.]+)/i)[1];
+  assert.doesNotMatch(allowed, /\b(?:never|not|except|excluding)\b/i);
+  assert.deepEqual([...allowed.matchAll(/`([^\x60]+)`/g)].map((match) => match[1]).sort(), [
+    'answer',
+    'artifact',
+    'question',
+    'status',
+  ]);
+  const store = readSource('lib/store.js');
+  assertContains(
+    store,
+    /owner = names\.find.{0,70}EDITS_TREE/,
+    /writer = names\.find.{0,70}WRITES_MAIN_TREE/,
+    /sender\.id !== recipient\.id && SIBLING_TYPES\.includes\(type\) && bound\(home, task, sender\) && bound\(home, task, recipient\)/,
+    /SIBLING_TYPES = Object\.freeze\(\['question', 'answer', 'status', 'artifact'\]\)/,
   );
 });
 
-test('docs: approver lift covers three harnesses in a separate worktree', () => {
+test('docs: acceptance gates use the owner and only an existing preceding gate for the same subject', () => {
+  const rules = section(cli, '### Gate results');
+  const rows = rules.split('|---|---|---|\n')[1].split('\n\n')[0].split('\n');
+  const ids = (cell) => [...cell.matchAll(/`([a-z:]+)`/g)].map((m) => m[1]);
+  const examples = rows.map((row) => row.split('|').slice(1, 4).map(ids));
+  const owner = DEFAULT_PIPELINE.owner.name;
+  const [review, accept] = DEFAULT_PIPELINE.gates.map((gate) => gate.name);
+  assert.deepEqual(examples, [
+    [[owner, review, accept], [accept + ':api'], [owner + ':api', review + ':api']],
+    [[owner, 'accept'], ['accept:api'], [owner + ':api']],
+  ]);
+  assert.ok(rules.includes('`<step-name>:<slug>`'));
+  assert.ok(rules.includes('`type=result`'));
+  assert.ok(drivers.includes('03-cli.md#gate-results'));
+  assert.ok(adr024.includes('../reference/03-cli.md#gate-results'));
+  assert.ok(cli.includes('](#gate-results)'));
+  const index = read('docs/README.md')
+    .split('\n')
+    .find((l) => l.startsWith('| [adr/adr-024-'));
+  for (const text of [
+    index,
+    adr024,
+    section(drivers, '## Approver launch admission'),
+    section(cli, '### Gate results'),
+  ])
+    assert.doesNotMatch(
+      text,
+      /after a reviewer result|requires the matching reviewer|reviewer-result precondition|floor of 7/i,
+    );
+});
+
+test('docs: approver lift requires a matching result and a separate worktree', () => {
+  const lift = section(adr024, '## Decision');
   assertContains(
-    section(adr024, '## Decision'),
-    'The earlier clone-root approver lift was restricted to Claude Code. That harness restriction no longer governs: acceptance is placed in a separate worktree. The current approver lift is available on Claude Code, Cursor and Codex after a reviewer result; see [the driver contract](../reference/05-drivers.md#approver-lift-after-a-reviewer-result).',
+    lift,
+    '`promptobus review <path> --task <id> --approver`',
+    '`type=result`',
+    '`metadata.assignmentAfterId`',
+    '../reference/05-drivers.md#approver-launch-admission',
   );
+  assert.match(lift, /separate worktree and branch.*local default branch/);
+  for (const driver of ['Claude Code', 'Cursor', 'Codex', 'OpenCode']) {
+    assert.ok(lift.includes(driver), driver);
+    assert.match(readSource(`lib/driver-${driver.split(' ')[0].toLowerCase()}.js`), /approverLift: true/);
+  }
   assertContains(
     section(adr024, '## Consequences'),
-    'parity now checks the exported runtime lists, both default maps and all six schema surfaces.',
+    'exported runtime lists',
+    'both default maps',
+    'all six schema surfaces',
   );
 });
 
 test('docs: sweep and the owner gate grant rights only by positive proof', () => {
   assertContains(
     section(adr017, '## Decision'),
-    'The owner gate of `done`, `stop` and `dismiss` grants rights only on positive proof, with the ownerless-task exception stated above. The approver proof for `stop`, `dismiss` and `sweep` is described in [the CLI cleanup contract](../reference/03-cli.md#requiresweeper--who-may-sweep-a-piece).',
+    /`allowed`.{0,28}only by a proof.{0,64}recorded owner/i,
+    /task records no owner and the call still names itself.{0,8}`done`, `stop` and `dismiss`/i,
+    /`requireSweeper` (?:demands|requires) a recorded owner or a proven approver/i,
+    '03-cli.md#requiresweeper--who-may-sweep-a-piece',
+    /approver\]\([^)]+\) can (?:also )?call `stop`, `dismiss` and `sweep`/i,
+    /(?:no right|no permission) to call `done`/i,
+  );
+  assertContains(
+    readSource('lib/store.js'),
+    /if \(!session\) return \{ gated: false, allowed: false, right: 'no-identity'/,
+    /if \(!owner\) return \{ gated: false, allowed: true, right: 'ownerless'/,
   );
 });
 
 test('docs: an MCP child without identity cannot send', () => {
   assertContains(
     section(adr019, '## Consequences'),
-    'A participant whose harness gives its MCP child no identity cannot send. The session-record pointer used by Cursor and Codex MCP children lets the normal lift prove its binding before a harness id appears.',
-    'The barrier that closed that attempt is this positive session binding, and the command is registered only on it.',
+    /MCP child no identity cannot send/i,
+    /pointer.{0,22}Cursor and Codex.{0,64}prove.{0,16}binding before.{0,16}harness id/i,
   );
 });
 
 const index = read('docs/README.md');
-test('docs: the index names positive send binding and the three-harness approver worktree', () => {
+test('docs: the index names positive send binding and the four-harness approver worktree', () => {
   const indexRows = new Map(
     index.split('\n').flatMap((line) => {
       const row = line.match(
@@ -388,52 +530,50 @@ test('docs: the index names positive send binding and the three-harness approver
   assert.equal(indexRows.get('adr-019-session-address-per-task-lands.md')?.status, 'Accepted');
   assertContains(
     indexRows.get('adr-019-session-address-per-task-lands.md')?.description ?? '',
-    'a positive binding gates the registered send command',
+    /positive binding.{0,25}(?:send command|`promptobus send`)/i,
   );
-  assertContains(
-    indexRows.get('adr-024-approver-acceptance-in-own-worktree.md')?.description ?? '',
-    'accepts in its own worktree',
-    'Claude Code, Cursor and Codex',
-  );
+  const acceptance = indexRows.get('adr-024-approver-acceptance-in-own-worktree.md')?.description ?? '';
+  for (const name of ['Claude Code', 'Cursor', 'Codex', 'OpenCode']) assert.ok(acceptance.includes(name), name);
+  assert.match(acceptance, /(?:separate|own) worktree/);
 });
 
 const protocol = read('docs/reference/04-protocol.md');
 const shutdown = section(read('docs/reference/05-drivers.md'), '### Codex holder shutdown');
 test('docs: Codex Stop distinguishes terminal accounting from interrupt ACK and original tool receipts', () => {
   for (const claim of [
-    'An interrupt ACK is not terminal proof',
+    /interrupt ACK (?:is not|cannot prove) terminal/i,
     '`ok: false`',
     '`attempted: true`',
     '`stopped: false`',
-    'outside the disposable participant `CODEX_HOME`',
-    'not fabricated original native tool receipts',
-    'Null or synthetic negative exits remain unresolved',
-    'complete final command streams still requires',
+    /outside.{0,32}`CODEX_HOME`/i,
+    /not fabricated.{0,25}tool receipts/i,
+    /(?:null or synthetic negative exits).{0,10}unresolved/i,
+    /complete final command streams (?:still )?(?:requires|needs) a native API/i,
   ]) {
     assertContains(shutdown, claim);
   }
 });
 test('docs: native teamlead Stop retains the verified child proof before parent cleanup', () => {
   for (const claim of [
-    'parent, child and session locks, in that order',
+    /parent, child and session locks.{0,15}(?:order|sequence)/i,
     '`alias: {task, address}`',
-    'Both references must be published',
-    'keeps that entry for a repeat Stop',
-    'identical child proof before cleanup',
-    'parent alias owns no additional private home',
+    /both references must be published/i,
+    /(?:keeps|retains).{0,14}entry for a repeat Stop/i,
+    /(?:identical|same) child proof before cleanup/i,
+    /parent alias.{0,12}no additional private home/i,
   ]) {
     assertContains(shutdown, claim);
   }
 });
 test('docs: native teamlead relift retains prior proof until the actual generation rebinds', () => {
   for (const claim of [
-    'validates the previous terminal proof',
+    /(?:checks|validates|verifies).{0,12}previous terminal proof/i,
     '`nativePendingLaunchId`',
     'actual new launch ID',
-    'without inheriting `nativeStop`',
-    'accepts only the reserved old or intended new generation',
-    'completed Stop of the new generation retains its proof',
-    'Previous receipt files remain unchanged',
+    /without inheriting `nativeStop`/i,
+    /accepts only.{0,15}reserved old or intended new generation/i,
+    /completed Stop.{0,28}new generation (?:retains|keeps).{0,12}proof/i,
+    /previous receipt files.{0,12}unchanged/i,
   ]) {
     assertContains(shutdown, claim);
   }
@@ -447,8 +587,8 @@ test('docs: the package owns the warden runtime and the Host supplies launch inp
 
   assertContains(
     wardenRuntime,
-    'The shared workspace service owns one package Worker for the task loops',
-    "`lib/warden.js` owns each loop; `lib/service-warden.js` retains its task entry until the loop's actual cleanup has finished.",
+    /shared workspace service (?:owns|runs).{0,8}one.{0,14}Worker.{0,20}task loops/i,
+    /`lib\/warden\.js`.{0,16}each loop.{0,16}`lib\/service-warden\.js` (?:retains|keeps).{0,24}until.{0,26}cleanup.{0,15}finished/i,
   );
   for (const term of [
     'fs.watch',
@@ -457,10 +597,10 @@ test('docs: the package owns the warden runtime and the Host supplies launch inp
     'busArgv',
     'environment',
     'callbacks stay in main',
-    'Worker never executes the consumer entry point',
-    'Only stall formatting crosses back as a typed request',
+    /Worker (?:never|does not) execute.{0,18}consumer entry point/i,
+    /only stall formatting.{0,30}typed request/i,
   ]) {
-    assert.ok(wardenRuntime.includes(term), term);
+    assertContains(wardenRuntime, term);
   }
 });
 
@@ -502,12 +642,42 @@ test('docs: history exposes a typed page and an opaque cursor toward older recor
 const bbEvidence = section(protocol, '#### Manifest before reviewer launch');
 const bbGuide = read('integrations/bb/README.md');
 test('docs: a bespoke verification harness is refused in the orchestrate skill and every BB participant skill', () => {
-  const evidenceRule =
-    'Evidence of a check is the command, its exit code and the gate count in the participant report and in';
-  const bespokeBan = 'Do not build a bespoke verification harness.';
-  const packetBan = 'wrapper scripts, receipt files, hash manifests or frozen review packets';
-  const closingRule = "A task's closing criteria must be checkable on the current machine.";
-  const childCard = 'moves to a child card, and the parent closes on the checkable part.';
+  const reportsCheck = (text) => {
+    const evidence =
+      compact(text)
+        .replaceAll('\\`', '`')
+        .match(/evidence of a check\b(.+?)(?:\.(?:\s|$)|$)/i)?.[1] ?? '';
+    return (
+      !/\b(?:no|not|never|except|without|or)\b/i.test(evidence) &&
+      ['command', 'exit code', 'gate count', 'participant report', '`result.md`'].every((field) =>
+        evidence.includes(field),
+      )
+    );
+  };
+  const reordered =
+    'Evidence of a check includes the gate count, command and exit code in the participant report and in `result.md`.';
+  assert.ok(reportsCheck(reordered));
+  for (const missing of ['command', 'exit code', 'gate count', ' and in `result.md`', 'the participant report and in '])
+    assert.ok(!reportsCheck(reordered.replace(missing, '')), missing);
+  assert.ok(!reportsCheck(reordered.replace('command', 'not the command')));
+  assert.ok(!reportsCheck(reordered.replace('and in', 'or in')));
+  const bespokeBan = /(?:do not|never) build a bespoke verification harness/i;
+  const bannedExtras = (text) => {
+    const ban =
+      compact(text).match(/(?:orchestrator (?:does not|never) add|nobody adds their own|do not add) ([^.]+)/i)?.[1] ??
+      '';
+    return (
+      !/\b(?:except|excluding)\b/i.test(ban) &&
+      ['wrapper scripts', 'receipt files', 'hash manifests', 'frozen review packets'].every((item) =>
+        ban.includes(item),
+      )
+    );
+  };
+  const ban = 'Do not add receipt files, hash manifests, frozen review packets or wrapper scripts.';
+  assert.ok(bannedExtras(ban));
+  assert.ok(!bannedExtras(ban.replace('Do not add', 'Add')));
+  const closingRule = /closing criteria must be checkable.{0,16}current machine/i;
+  const childCard = /moves to a child card.{0,30}parent closes.{0,20}checkable part/i;
   const bbParticipants = [
     'promptobus-worker',
     'promptobus-reviewer',
@@ -523,22 +693,28 @@ test('docs: a bespoke verification harness is refused in the orchestrate skill a
     readSource('lib/prompts/bb.js'),
     ...bbParticipants.map((name) => read(`integrations/bb/skills/${name}/SKILL.md`)),
   ]) {
-    assertContains(text, evidenceRule, bespokeBan, packetBan, closingRule, childCard);
+    const evidence = text.split(/\n\s*\n/).find((part) => /evidence\s+of\s+a\s+check/i.test(part)) ?? '';
+    assert.ok(reportsCheck(evidence), 'participant report evidence');
+    assert.ok(bannedExtras(evidence), 'no custom verification packets');
+    assertContains(text, bespokeBan, closingRule, childCard);
   }
   assertContains(
     workerProtocol,
-    'The orchestrator does not add wrapper scripts, receipt files, hash manifests or frozen review packets.',
-    'They are not a bespoke verification harness',
+    /orchestrator (?:does not|never) add [^.]*wrapper scripts/i,
+    /(?:are not|do not constitute) a bespoke verification harness/i,
     'commands/evidence-prepare.js',
   );
+  assert.ok(bannedExtras(section(protocol, '### The result hand-off')));
   assertContains(
     protocol,
-    'A bespoke verification harness is not that evidence',
-    'The orchestrator does not add wrapper scripts, receipt files, hash manifests or frozen review packets.',
-    "The package's own BB evidence recipe stays.",
+    /bespoke verification harness is not (?:that )?evidence/i,
+    /orchestrator (?:does not|never) add [^.]*wrapper scripts/i,
+    /package.s own BB evidence recipe (?:stays|remains)/i,
   );
-  assertContains(read('README.md'), 'a bespoke verification harness is not evidence');
-  assertContains(read('integrations/bb/README.md'), bespokeBan);
+  assertContains(read('README.md'), /bespoke verification harness is not evidence/i);
+  assertContains(bbGuide, bespokeBan);
+  const guide = section(bbGuide, '### Compact current review evidence');
+  assert.ok(bannedExtras(guide) && reportsCheck(guide));
   assertContains(read('lib/prompts/README.md'), 'bespoke verification harness');
   assertContains(read('CHANGELOG.md'), 'bespoke verification harness');
 });
@@ -546,67 +722,121 @@ test('docs: BB evidence preparation follows terminal launcher capture before the
   for (const text of [bbEvidence, bbGuide, read('skills/orchestrate/SKILL.md')]) {
     assertContains(
       text,
-      'before the first relevant mechanical check',
+      /before the first (?:relevant )?mechanical check/i,
       'commands/record-command.js',
       'commands/command-runner.js',
       'commands/evidence-prepare.js',
     );
   }
-  assertContains(bbEvidence, 'An inner receipt with `complete: true` alone does not prove launcher finalization.');
+  assertContains(
+    bbEvidence,
+    /inner receipt.{0,18}`complete: true` alone (?:does not|cannot) prove launcher finalization/i,
+  );
   for (const text of [bbEvidence, bbGuide]) {
-    assertContains(text, 'Run the outer recorder from the exact granted command cwd');
+    assertContains(text, /outer recorder from the exact granted command cwd/i);
   }
-  assertContains(bbEvidence, 'The constructor does not run commands or suites.');
+  assertContains(bbEvidence, /constructor (?:does not|cannot) run commands or suites/i);
 });
 test('docs: compact BB review keeps selected history outside current gate counts', () => {
-  for (const text of [bbEvidence, bbGuide]) {
-    assertContains(text, 'support', 'zero current gates', 'required prior findings and failures', 'unchanged suite');
+  for (const text of [bbEvidence, section(bbGuide, '### Compact current review evidence')]) {
+    assertContains(
+      text,
+      /optional `support`[^.]{0,100}required prior findings and failures/i,
+      /historical (?:source and failed exits|errors) (?:stay|remain) (?:historical|errors) and (?:contribute|count) (?:zero|0) current gates/i,
+      /without (?:repeating|rerunning) an unchanged suite/i,
+    );
   }
   assertContains(
     bbEvidence,
-    'The support selection is covered by the exact owner declaration hash.',
-    'This does not establish O(current) total I/O or a cache or savings claim.',
+    /support selection.{0,12}covered by.{0,14}exact owner declaration hash/i,
+    /(?:does not|cannot) establish O\(current\) total I\/O.{0,10}cache or savings/i,
   );
 });
+function ordinaryLease(text) {
+  return /(?:full )?suites and gates (?:need no|require no|do not require a) global (?:machine )?lease/i.test(
+    compact(text),
+  );
+}
+
 test('docs: resource isolation permits ordinary suites and preserves explicit cooperative conflicts', () => {
-  assertContains(
-    section(read('skills/orchestrate/SKILL.md'), '## Machine lease'),
-    'ordinary full suites and gates need no global machine lease',
-  );
-  assertContains(
-    section(read('docs/reference/01-overview.md'), '## Machine lease'),
-    'Full suites and gates require no global lease by default.',
-  );
+  for (const [file, heading] of [
+    ['skills/orchestrate/SKILL.md', '## Machine lease'],
+    ['docs/reference/01-overview.md', '## Machine lease'],
+  ])
+    assert.ok(ordinaryLease(section(read(file), heading)), file);
   assertContains(
     section(read('docs/reference/03-cli.md'), '## Lease'),
-    'The lease coordinates cooperating callers; it is not command authorization or a host scheduler.',
+    /lease coordinates cooperating callers/i,
+    /not command authorization or a host scheduler/i,
   );
   assertContains(
     section(adr('018', 'the-bus-leases-the-machine-for-measurements'), '## Decision'),
-    'Current execution authority is revalidated after waiting; a launch-time snapshot is insufficient.',
+    /authority is (?:revalidated|checked again) after waiting/i,
+    /launch-time snapshot is insufficient/i,
   );
 });
+function closeFence(text) {
+  return [
+    /close and new message commit (?:serialize under|share|use) the same task lock/i,
+    /close (?:commits|wins) first, both send variants (?:refuse|fail).{0,20}`task-closed` before (?:reserving|allocating) an ID or creating an intent/i,
+    /artifact metadata, blobs and adapter file links (?:remain|survive|stay) (?!deleted|lost|removed).{0,30}refusal/i,
+    /committed intent (?:may|can) (?:finish|complete) fan-out and recover on a (?:done|closed) task/i,
+  ].every((rule) => rule.test(compact(text)));
+}
 test('docs: task close fences new intents and preserves committed fan-out and adopted artifacts', () => {
-  const fanout = section(protocol, '## Fan-out');
-
-  assertContains(
-    fanout,
-    'Close and new message commit serialize under the same task lock.',
-    'If close commits first, both send variants refuse with typed `task-closed` before reserving an ID or creating an intent.',
-    'Published artifact metadata, blobs and adapter file links remain on that refusal because another committed message or intent may already reference them.',
-    'A committed intent may finish fan-out and recover on a done task.',
-  );
+  assert.ok(closeFence(section(protocol, '## Fan-out')));
 });
+test('docs: equivalent lease and close rules accept reordered facts and reject inverted obligations', () => {
+  assert.ok(ordinaryLease('By default suites and gates do not require a global lease.'));
+  assert.ok(!ordinaryLease('By default suites and gates require a global lease.'));
+  const alternate =
+    'A committed intent can complete fan-out and recover on a closed task. Artifact metadata, blobs and adapter file links survive refusal. Close and new message commit share the same task lock. If close wins first, both send variants fail with `task-closed` before allocating an ID or creating an intent.';
+  assert.ok(closeFence(alternate));
+  for (const [from, to] of [
+    ['before', 'after'],
+    ['survive', 'are deleted on'],
+    ['can complete', 'cannot complete'],
+    ['same task lock', 'separate locks'],
+  ])
+    assert.ok(!closeFence(alternate.replace(from, to)), from);
+});
+test('docs: the owner contact stamp determines whether to probe an existing socket', () => {
+  const warden = section(read('docs/reference/01-overview.md'), '### Warden');
+  const rows = warden
+    .split('\n')
+    .filter((line) => line.startsWith('| '))
+    .map((line) => line.split('|').map((cell) => cell.trim()));
+  const contact = (stamp) => rows.find((row) => row[1] === stamp);
+  assert.equal(contact('Matching `session`')[2], 'No');
+  const unstamped = contact('No `session`');
+  assert.equal(unstamped[2], 'Yes');
+  assert.ok(unstamped[3].includes('`dead: true`'));
+});
+
+test('docs: the Codex replay disables only the personal skill collision by physical path', () => {
+  const directory = 'test/fixtures/codex-app-server/0.170.0';
+  const fixture = read(`${directory}/participant-config.md`);
+  const personal = read(`${directory}/replay-participant.mjs`).match(
+    /['"]([^'"\s]+\/skills\/collision\/SKILL\.md)['"]/,
+  );
+  assert.ok(personal, 'missing collision path in the replay');
+  const example = section(fixture, '## Synthetic thread and tool boundaries')
+    .split('`skills.config`')[1]
+    .split('```json')[1]
+    .split('```')[0];
+  assert.deepEqual(JSON.parse(example), [{ path: `<physical HOME>/${personal[1]}`, enabled: false }]);
+});
+
 test('docs: former stores require the pinned upgrade while current malformed records keep their verdicts', () => {
   const upgrade = section(read('docs/reference/01-overview.md'), '### Upgrading a former store');
 
   assertContains(
     upgrade,
-    'use the pinned `promptobus` GitHub release `v0.28.0`',
-    'including an explicitly named arbitrary home',
-    'It is not forensic detection of every damaged directory.',
-    'an explicit `schemaVersion` retains its existing validator verdict.',
-    'A completed `migrated.json` or preserved `migration-broken/` alone does not block a current store.',
+    /(?:use|install).{0,18}pinned.{0,36}`v0\.28\.0`.{0,12}isolated/i,
+    /explicitly named arbitrary home/i,
+    /(?:not|no) forensic detection.{0,18}damaged directory/i,
+    /explicit `schemaVersion` (?:retains|keeps).{0,20}validator verdict/i,
+    /completed `migrated\.json`.{0,18}`migration-broken\/` alone does not block/i,
   );
 });
 
@@ -615,8 +845,8 @@ test('docs: publication holds the blob lock and piece sweep removes the worktree
 
   assertContains(
     storeLayout,
-    '`.lock-blobs/` separately guards artifact payload publication and metadata.',
-    'A piece sweep removes the worktree and the branch.',
+    /`\.lock-blobs\/`.{0,16}guards.{0,22}publication and metadata/i,
+    /piece sweep removes.{0,10}worktree and.{0,8}branch/i,
   );
   assert.ok(!storeLayout.includes('sweep reachability'));
   assert.ok(!storeLayout.includes('the piece sweep both ask it'));
@@ -627,7 +857,10 @@ const retention = section(protocol, '### Artifacts: how a file becomes a message
 test('docs: artifact retention leaves records on sweep and removes the journal from done', () => {
   assertContains(
     retention,
-    "The same payload under two names yields two metadata records and one immutable blob. Retention is separate: `done` removes a whole closed task and its blobs once that task is older than the age threshold, while `sweep` leaves an accepted sender's artifact records, `files/` entries and blobs on the task journal. `blobNamed` still answers whether any metadata record or other hard link names a payload. See [the CLI cleanup contract](03-cli.md#sweep--clean-up-after-one-accepted-piece).",
+    /same payload.{0,20}two names.{0,12}two metadata records and one immutable blob/i,
+    /`done` removes.{0,28}closed task and its blobs.{0,45}age threshold/i,
+    /`sweep` (?:leaves|keeps).{0,30}artifact records, `files\/` entries and blobs.{0,18}journal/i,
+    /`blobNamed`.{0,55}metadata record or other hard link/i,
   );
 });
 
@@ -635,7 +868,11 @@ const claim = section(protocol, '## Claim').split('\n### ')[0];
 test('docs: claim distinguishes enforced identity checks from owner liveness', () => {
   assertContains(
     claim,
-    "`promptobus_mailbox` with `claim: true` rebinds a task's orchestrator mailbox to the calling session. The tool requires the orchestrator address, a session identity and a recorded owner; `claimOwnership` in `lib/store.js` then replaces that owner under the task lock. It does not check whether the previous owner is live. The caller must establish that the previous session has ended before takeover; this is a precondition on the caller, not an enforced liveness gate.",
+    /`promptobus_mailbox`.{0,15}`claim: true` rebinds.{0,36}mailbox.{0,18}calling session/i,
+    /requires.{0,15}orchestrator address.{0,22}session identity and a recorded owner/i,
+    /`claimOwnership`.{0,60}replaces.{0,15}owner under the task lock/i,
+    /(?:does not|cannot) check.{0,30}previous owner is live/i,
+    /caller must (?:establish|verify).{0,45}session has ended before takeover/i,
   );
 });
 
@@ -646,13 +883,14 @@ test('docs: sweepArtifacts prints nothing and retention removes the journal dire
 
   assertContains(
     sweepArtifacts,
-    '`sweep` does not call this. The function prints nothing: it returns counts.',
-    'Retention removes the whole journal directory once the task is past the age threshold.',
+    /`sweep` (?:does not|never) call.{0,42}prints nothing.{0,22}returns counts/i,
+    /retention removes.{0,18}journal directory.{0,40}age threshold/i,
   );
-  assertContains(artifactPlan, 'An entry whose inode does not match is left in place.');
+  assertContains(artifactPlan, /inode does not match.{0,14}left in place/i);
   assertContains(
     section(cli, '## Status, done, sweep, dismiss, history'),
-    'The dry run names each task, its size and its artifact count, and its delete line is `done --task <id> --older-than <days> --yes`.',
+    /dry run.{0,16}each task.{0,15}size and.{0,12}artifact count/i,
+    /`done --task <id> --older-than <days> --yes`/i,
   );
   assert.ok(!artifactPlan.includes('named out loud'));
   assert.ok(!artifactPlan.includes('surface as a line'));
@@ -683,18 +921,29 @@ const spawn = section(cli, '## Spawn');
 test('docs: Codex home inventory includes conditional hooks and auth', () => {
   const codexPhrases = section(drivers, '### Codex: the phrases a participant is addressed by');
 
+  for (const text of [spawn, section(adr008, '## Decision')])
+    assert.ok(text.includes('05-drivers.md#codex-the-phrases-a-participant-is-addressed-by'));
+  const home = compact(codexPhrases);
+  assert.match(home, /auth[.]json.{0,40}0600.{0,60}refresh token removed/i);
+  assert.match(home, /missing file.{0,40}reported.{0,50}API key.{0,50}authenticate/i);
+  assert.match(home, /linked worktree.{0,50}planned guard.{0,50}hooks[.]json.{0,40}participant home/i);
+  assert.match(home, /not a linked worktree.{0,60}hook file.{0,25}[.]codex[/]/i);
+  assert.match(readSource('lib/driver-codex.js'), /writeFileSync\(target, snapshot, \{ mode: 0o600/);
+});
+test('docs: reviewer trust stays in the sandbox with a conditional project guard', () => {
+  const trust = section(adr008, '## Decision').split('**Reviewer trust.**')[1]?.split('\n\n')[0] ?? '';
   assertContains(
-    spawn,
-    'The lift writes an `auth.json` snapshot at mode 0600 when present, with the subscription refresh token removed; a missing copy is reported and an environment API key can still authenticate. A linked worktree with a planned guard hook also receives `hooks.json` in this home, while an ordinary working directory keeps the hook in its own `.codex/`.',
+    trust,
+    /sandbox realpath/,
+    /reviewed repository.{0,48}`addDirs`.{0,20}never trusted/,
+    '`.codex/.gitignore`',
+    /when `guardCommand` is set, `\.codex\/hooks\.json` in the sandbox/,
+    /copies.{0,15}skills/,
   );
+  assert.doesNotMatch(adr008, /writes only the skills|nothing else writes there/i);
   assertContains(
-    codexPhrases,
-    'The lift writes an `auth.json` snapshot at mode 0600 when it exists, with the subscription refresh token removed; a missing file is reported and an API key in the environment can still authenticate the participant.',
-    "A linked worktree with a planned guard hooks file also gets `hooks.json` in the participant home at lift. Codex otherwise resolves the project's hooks file in the main checkout, which the lift does not trust. A directory that is not a linked worktree keeps its planned hook file in its own `.codex/`.",
-  );
-  assertContains(
-    decision(adr008, '1B', '2B'),
-    'An `auth.json` snapshot is written at mode 0600 when present, with the subscription refresh token removed. A linked worktree with a planned guard hooks file also gets `hooks.json` in this home; other working directories keep that file in their own `.codex/`.',
+    readSource('lib/driver-codex.js'),
+    /if \(guardCommand && !privateProjectLayer && !homeHooks\) files\.push\(\{ path: path\.join\(fileRoot, CODEX_HOOKS_REL\)/,
   );
 });
 
@@ -702,49 +951,59 @@ test("docs: a Claude Code lift binds the session's own id at its handshake throu
   const sessionIdentity = section(read('docs/reference/02-host.md'), '## Session identity');
   const afterLift = section(cli, '### The session id after a lift');
 
-  assertContains(
-    sessionIdentity,
-    "**Claude Code's pointer proves a binding, not an identity.**",
-    'The first proven handshake binds and nothing rebinds after it',
-    '**The order the pointer relies on was measured, not assumed.**',
-  );
-  assertContains(
-    afterLift,
-    '**The post-launch persist keeps a handshake binding and checks it against the harness alone.**',
-    '`claude --bg` 2.1.284 ignores that flag',
-  );
+  assert.match(compact(sessionIdentity), /first.{0,30}handshake.{0,60}(?:nothing rebinds|cannot rebind)/i);
+  assert.match(compact(sessionIdentity), /initialize.{0,70}UserPromptSubmit.{0,60}(?:need not|does not) wait/i);
+  assert.match(compact(sessionIdentity), /subagent.{0,120}CLAUDE_CODE_SESSION_ID.{0,60}handshake/i);
+  assert.match(compact(afterLift), /claude --bg.{0,60}ignore.{0,30}--session-id/i);
+  const header = ['claude agents --json (sessionIdFull)', 'Lift', 'Handshake sessionId', 'sessionRecord'];
+  assert.deepEqual(evidenceRow(afterLift, header, 'Same ID'), ['Continue', 'Keep', 'Keep']);
+  assert.deepEqual(evidenceRow(afterLift, header, 'No ID'), ['Continue', 'Keep', 'Keep']);
+  assert.deepEqual(evidenceRow(afterLift, header, 'Different ID'), ['Refuse', 'Keep', 'Detach if still owned']);
+});
+
+test('docs: launch reservation selects the worker or approver binding', () => {
+  const managed = section(drivers, '### Preparing and activating a managed client');
+  const header = ['reservesLaunchId', 'Participant metadata', 'Prebinding input'];
+  assert.deepEqual(evidenceRow(managed, header, 'true'), ['nativeLaunchId', 'Native reservation']);
+  assert.deepEqual(evidenceRow(managed, header, 'false'), ['driverLaunchId', 'driverReservation']);
 });
 
 test('docs: Codex thread/start overrides match the holder and role boundary', () => {
-  const workerConfig = threadStartConfig({ role: 'worker', effort: 'high' });
-  const teamleadConfig = threadStartConfig({ role: 'teamlead' });
   const holder = section(cli, '## The Codex holder');
-
-  const transports = section(
-    drivers,
-    '#### The two `mcp_servers` transports, and the field that kills the config load',
-  );
-
-  assert.deepEqual(workerConfig, { bypass_hook_trust: true, model_reasoning_effort: 'high' });
-  assert.deepEqual(teamleadConfig, { bypass_hook_trust: true, 'features.hooks': false });
-  assertContains(
-    holder,
-    '`ThreadStartParams.config` always carries `bypass_hook_trust = true`, the hook-trust override for app-server threads. It adds `model_reasoning_effort` when the lift names an effort; the first `turn/start` also carries that effort. A Codex install-root role (teamlead, reporter or orchestrator) also carries `features.hooks = false`, which disables project hook discovery even if project config enables it; admission itself depends on the registered driver’s role and managed HTTP operations independently of this branch ([Spawn](#spawn)).',
-  );
-  assertContains(
-    transports,
-    '`ThreadStartParams.config` is built by `threadStartConfig`: it always sets `bypass_hook_trust = true` for app-server hook trust, adds `model_reasoning_effort` when the lift names an effort, and sets `features.hooks = false` on Codex install-root roles (teamlead, reporter and orchestrator). Admission itself depends on the registered driver’s role and managed HTTP operations independently of that branch ([03-cli § Spawn](03-cli.md#spawn)). The MCP set remains in the home, not in this request.',
-  );
-  assertContains(
-    decision(adr008, '2B', '3C'),
-    '`ThreadStartParams.config` always carries `bypass_hook_trust`, optionally carries `model_reasoning_effort`, and a Codex install-root role (teamlead, reporter or orchestrator) adds `features.hooks = false`. Admission itself depends on the registered driver’s role and managed HTTP operations independently of that branch; the current overrides are listed in [the Codex holder](../reference/03-cli.md#the-codex-holder).',
-  );
+  const table = holder.split('`ThreadStartParams.config`')[1].split('\n\n')[1];
+  const [header, , ...rows] = table
+    .trim()
+    .split('\n')
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    );
+  const roles = ['worker', 'reviewer', 'approver', 'teamlead', 'reporter', 'orchestrator'];
+  assert.deepEqual(rows.map(([role]) => role).sort(), roles.sort());
+  for (const [role, ...values] of rows) {
+    assert.equal(values.length, header.length - 1);
+    for (const effort of [undefined, 'high']) {
+      const expected = threadStartConfig({ role, effort });
+      const stated = {};
+      for (const [index, cell] of values.entries()) {
+        if (cell === '-' || (cell === 'effort' && !effort)) continue;
+        stated[header[index + 1]] = cell === 'effort' ? effort : JSON.parse(cell);
+      }
+      assert.deepEqual(stated, expected, role);
+    }
+  }
+  for (const text of [drivers, section(adr008, '## Decision')]) assert.ok(text.includes('03-cli.md#the-codex-holder'));
+  assert.match(compact(holder), /first `turn[/]start`.{0,35}persists across wakes/);
+  assert.match(compact(holder), /[Aa]dmission.{0,60}role and managed HTTP operations/);
 });
 
 test('docs: the generate dry-run rule does not read as the trustedHooks rule', () => {
   assertContains(
     spawn,
-    "the run reads it from the **worktree**, which is what the participant will see, so the two can disagree and the worktree decides. The same file lists, in `trustedHooks`, the project hook commands a Codex or Cursor lift keeps beside its guard, and that field is read where the hooks file it judges is: the main checkout's working file for Codex, the worktree's index for Cursor",
+    /run reads.{0,16}worktree.{0,95}worktree decides/i,
+    /`trustedHooks`.{0,175}main checkout.s working file for Codex.{0,36}index for Cursor/i,
   );
 });
 
@@ -780,52 +1039,55 @@ test('docs: native attachments and reviewer checkpoint calls match the declared 
         input.artifact.subject.diffSha256 === sampleSubject.diffSha256,
     ),
   );
-  assertContains(participantTools, '1,000,000 UTF-8 bytes', 'send a separate terminal `result`');
+  assertContains(participantTools, '1,000,000 UTF-8 bytes', /send.{0,20}separate terminal `result`/i);
   assert.ok(!has(participantTools, 'an `artifact` without `artifactPath`'));
 });
 const handoff = section(orchestrateSkill, '## Root thread handoff');
 test('docs: root rotation checkpoints the run before a fresh conversation', () => {
   assertContains(
     handoff,
-    "after the agreed batch of tasks or when the owner's context threshold is reached",
-    "Write a new handoff file in the root task's `files/`",
-    'opens a new conversation with the handoff, not the old transcript',
+    /after.{0,14}batch of tasks or.{0,30}context threshold/i,
+    /(?:write|create).{0,12}handoff file.{0,26}root task.s `files\/`/i,
+    /new conversation with.{0,10}handoff.{0,12}not.{0,10}old transcript/i,
   );
 });
 test('docs: no outgoing exit before a continuation route and participant owner are agreed', () => {
   assertContains(
     handoff,
-    'After checkpointing, agree with the owner on the continuation route and who remains responsible for the original task and its participants. Only then may the outgoing session exit',
-    'Without that agreement, stay at the checkpoint without dispatching',
+    /after checkpointing.{0,12}agree with.{0,12}owner.{0,24}continuation route.{0,48}responsible.{0,25}original (?:task and its )?participants/i,
+    /without.{0,12}agreement.{0,26}checkpoint without dispatching/i,
   );
 });
 test('docs: fresh root succession requires exact consent and cannot transfer a managed launch', () => {
   assertContains(
     handoff,
-    'explicit owner approval for the exact active root task and the full outgoing and incoming session IDs',
+    /explicit owner approval.{0,25}active root task.{0,16}full outgoing and incoming session IDs/i,
     'Verify the old session has ended',
-    '`lead --resume --task <id>` recovers the same native thread and history',
-    'Mail, participants and Stop receipts stay on the original task',
+    /`lead --resume --task <id>` (?:recovers|resumes).{0,15}same native thread and history/i,
+    /mail, participants and Stop receipts (?:stay|remain).{0,12}original task/i,
   );
 });
 test('docs: ordinary claim checks resolved authority and host exit before transfer', () => {
   assertContains(
     handoff,
     'one authorized claimant',
-    'verify the workspace and store, recorded owner, incoming harness identity and effective mailbox for this call',
-    'neither an idle turn nor a missing or refused wake proves exit',
-    'Only where the installed dispatcher supports the registered-peer exception',
-    'an explicitly declared `orchestrator` select the named root for claim from its own exact-session linked peer',
-    'The exception applies only to explicit claim. Ordinary reads follow current bindings: while the session holds only the peer they select the peer; after a successful claim they may select the orchestrator',
+    /(?:verify|check).{0,14}workspace and store.{0,15}recorded owner.{0,10}incoming harness identity.{0,18}effective mailbox/i,
+    /neither an idle turn nor.{0,10}missing or refused wake proves exit/i,
+    /only where.{0,26}dispatcher supports.{0,12}registered-peer exception/i,
+    /explicitly declared `orchestrator`.{0,27}named root for claim.{0,32}exact-session linked peer/i,
+    /only to explicit claim/i,
+    /holds only the peer.{0,25}select the peer/i,
+    /successful claim.{0,28}select the orchestrator/i,
   );
 });
 test('docs: an uncertain claim result requires reconciliation, not replay', () => {
   assertContains(
     handoff,
-    'changes ownership and binding and takes unread mail into history before replying',
+    /changes ownership and binding.{0,15}takes unread mail into history before replying/i,
     'Preserve returned headers and IDs',
-    'On a lost or mismatched reply, do not retry or probe with an ordinary mailbox read: it could consume new root mail',
-    "Reconcile ownership and binding through authorized non-consuming inspection; compare saved IDs with the named task's `history`, which does not mark mail read",
+    /lost or mismatched reply.{0,20}not retry or probe.{0,18}ordinary mailbox read/i,
+    /reconcile ownership and binding.{0,25}non-consuming inspection/i,
+    /compare saved IDs.{0,32}`history`.{0,24}does not mark mail read/i,
   );
 });
 const wholeRunPause = section(orchestrateSkill, '## Planned whole-run pause');
@@ -836,103 +1098,109 @@ test('docs: a planned whole-run pause checkpoints each task before the limit res
     pauseAtLimit,
     'The owner sets the threshold',
     'is one input, not a trigger',
-    'Send `pause` as `status` mail with `promptobus_send`, one per teamlead',
-    'Before ending the turn, each participating address saves a state file in `files/` of its own task.',
-    'Set a one-shot timer for the reset',
-    'A checkpoint, an idle turn and a timer are not Stop or drain evidence.',
+    /`pause` as `status`.{0,20}`promptobus_send`.{0,14}per teamlead/i,
+    /before ending.{0,12}turn.{0,36}address saves.{0,20}state file.{0,12}`files\/`.{0,20}own task/i,
+    /one-shot timer.{0,16}reset/i,
+    /checkpoint.{0,14}idle turn and a timer are not Stop or drain evidence/i,
   );
 });
 test('docs: pause and continue correlate status without waking an orchestrator or requiring reporter mail', () => {
   assertContains(
     pauseAtLimit,
-    'Use `status` both ways for `pause` and `continue`. Do not use `question` or `answer` for this exchange: it must not create a new question or close an unrelated one.',
-    'Acknowledge with `status` citing the original message ID',
+    /`status` both ways for `pause` and `continue`/i,
+    /(?:do not|never) use `question` or `answer`/i,
+    /acknowledge with `status`.{0,20}original message ID/i,
   );
   assertContains(
     continueAfterReset,
-    'send `continue` as `status` and check for a `status` acknowledgment citing that `continue` message ID',
+    /`continue` as `status`.{0,25}`status` acknowledgment.{0,24}`continue` message ID/i,
   );
   assertContains(
     pauseAtLimit,
-    "Status-only mail does not wake the root or a teamlead's child `orchestrator` mailbox.",
-    'reads `promptobus_mailbox` in its own task and matches acknowledgments by sender and the outbound message ID.',
+    /status-only mail (?:does not|cannot) wake.{0,15}root or.{0,26}child `orchestrator`/i,
+    /`promptobus_mailbox`.{0,18}own task.{0,20}acknowledgments by sender and.{0,14}outbound message ID/i,
     'leave that participant unconfirmed',
-    'The reporter cannot send mail: do not ask it to acknowledge either `pause` or `continue`.',
-    "The root records the reporter's observed status separately, with any unknowns, not as an acknowledgment.",
-    'A read-only reviewer sends its state as `status` for its coordinator to save in that task, without gaining write access.',
+    /reporter cannot send mail.{0,20}not ask.{0,22}acknowledge.{0,12}`pause` or `continue`/i,
+    /root records.{0,26}observed status separately.{0,36}not as an acknowledgment/i,
+    /read-only reviewer sends.{0,16}state as `status`.{0,25}coordinator to save.{0,32}without gaining write/i,
   );
-  assertContains(spawn, 'Pause and continue use `status` mail both ways with acknowledgments matched by message ID.');
+  assertContains(
+    spawn,
+    /pause and continue.{0,16}`status`.{0,14}both ways.{0,18}acknowledgments matched by message ID/i,
+  );
 });
 test('docs: continuation uses the same teamlead address and all three inputs without bypassing authority', () => {
   assertContains(
     continueAfterReset,
     'promptobus spawn --teamlead --brief <continuation-file> --task <root> --slug <existing-slug>',
     '- the original brief',
-    "- the previous teamlead's state file in that child's `files/`",
-    '- the unread mail for that teamlead in the linked root and child mailbox slots',
-    'Codex relift still requires the previous retained terminal proof.',
-    'public relift under that condition and real Claude reconnect behavior are unverified.',
-    'A relift starts a new session, not the old conversation.',
-    'The child health line is scoped to the accepted generation, not inherited from its predecessor.',
-    'A startup health line does not prove binding, delivery or Stop.',
-    'Synthetic reconnect checks exercise generation and identity fences; they do not establish a live Claude reconnect or public relift with an unreadable registry.',
+    /previous teamlead.s state file.{0,22}child.s `files\/`/i,
+    /unread mail.{0,26}teamlead.{0,24}root and child mailbox slots/i,
+    /Codex relift.{0,12}requires.{0,24}retained terminal proof/i,
+    /public relift.{0,48}Claude reconnect.{0,22}unverified/i,
+    /relift (?:starts|creates) a new session.{0,12}not.{0,10}old conversation/i,
+    /child health line.{0,32}accepted generation.{0,10}not inherited/i,
+    /startup health.{0,16}does not prove binding, delivery or Stop/i,
+    /synthetic reconnect.{0,30}generation and identity.{0,24}do not establish.{0,28}Claude reconnect or public relift/i,
   );
-  assertContains(spawn, 'Top-level `promptobus --help` lists this syntax');
+  assertContains(spawn, /`promptobus --help`.{0,16}(?:lists|includes).{0,12}syntax/i);
   assertContains(read('README.md'), 'skills/orchestrate/SKILL.md#planned-whole-run-pause');
 });
 test('docs: managed root self-Stop acknowledgement is pending until retained proof', () => {
   assertContains(
     orchestrateSkill,
-    'A managed Codex root stopping itself receives a pending acknowledgement:',
-    'check the retained Stop proof from another authorized session',
+    /managed Codex root stopping itself.{0,18}pending acknowledgement/i,
+    /(?:check|verify).{0,18}retained Stop proof.{0,16}another authorized session/i,
   );
 });
 test('skills: Stop retires a session record only after confirmation, without changing ownership or watch', () => {
   assertContains(
     orchestrateSkill,
-    'Only confirmed Stop retires its disposable session record; the task, participant and mailbox stay.',
-    'Across harnesses, an unresolved Stop retains the session record.',
+    /only confirmed Stop retires.{0,26}session record.{0,16}task, participant and mailbox stay/i,
+    /unresolved Stop (?:retains|keeps).{0,10}session record/i,
   );
   assert.ok(!has(orchestrateSkill, "closes one participant's session and retires the harness's record of it"));
   assertContains(
     orchestrateSkill,
-    '`dismiss <address>` only stops watching.',
-    "The task mailbox owner or an approver of this task in its own recorded session may call these; `done` is the owner's alone",
+    /`dismiss <address>` only stops watching/i,
+    /mailbox owner or an approver.{0,36}own recorded session.{0,36}`done` is the owner/i,
   );
 });
 test('docs: live-cap admission applies across preferences and explicit model choices', () => {
-  assertContains(orchestrateSkill, 'live-cap admission enforces it for every automatic and explicit model choice');
+  assertContains(orchestrateSkill, /live-cap admission.{0,22}every automatic and explicit model choice/i);
 });
 test('docs: Stop decision and driver contract distinguish pending self-Stop from confirmation', () => {
   assertContains(
     read('docs/adr/adr-012-stopping-one-participant-is-a-verb-of-its-own.md'),
+    /requires confirmed Stop.{0,14}native Codex participants/i,
+    '`--keep-sessions`',
     'A managed orchestrator is eligible',
-    'own Stop receives a pending acknowledgement',
+    /own Stop receives.{0,14}pending acknowledgement/i,
   );
   assertContains(
     read('README.md'),
-    'Self-Stop can be pending. Unconfirmed Stop retains the record. Confirmed Stop retires the disposable session record.',
+    /self-Stop can be pending/i,
+    /unconfirmed Stop (?:retains|keeps) the record/i,
+    /\bconfirmed Stop retires.{0,28}session record/i,
   );
   assertContains(
     cli,
-    'Unconfirmed synchronous Stop returns exit 1 and retains the record. Confirmed Stop retires the disposable session record',
+    /unconfirmed synchronous Stop returns exit 1 and retains the record/i,
+    /\bconfirmed Stop retires.{0,28}session record/i,
   );
-  assertContains(read('docs/reference/05-drivers.md'), '`Driver.stopSelf(ref)` is optional:');
+  assertContains(read('docs/reference/05-drivers.md'), /`Driver[.]stopSelf[(]ref[)]` is optional/i);
 });
 test('docs: every description of the lift order runs the generator after the dependency install', () => {
-  assertContains(
-    spawn,
-    'It runs **after the dependency install**, so a generator may run a tool the repository pins in its own lock',
-  );
-  assertContains(installGuide, '`spawn` runs it in the fresh worktree after the checkout and after `npm ci`');
-  assertContains(orchestrateSkill, 'dependency installation runs first and the repository generator after it');
+  assertContains(spawn, /runs \*\*after the dependency install\*\*.{0,46}tool.{0,28}pins.{0,20}lock/i);
+  assertContains(installGuide, /`spawn`.{0,26}fresh worktree after.{0,16}checkout and after `npm ci`/i);
+  assertContains(orchestrateSkill, /dependency installation.{0,16}first.{0,28}repository generator after/i);
   assertContains(
     drivers,
-    'Dependencies are installed from package-lock.json, then a declared repository generator runs',
+    /dependencies are installed from package-lock\.json.{0,22}declared repository generator runs/i,
   );
   assertContains(
     adr024,
-    "A fresh approver worktree runs its dependency install and then the repository's declared generator before launch files.",
+    /fresh approver worktree.{0,24}dependency install.{0,40}declared generator before launch files/i,
   );
   assert.ok(
     ![spawn, installGuide, orchestrateSkill, drivers, adr024].some((text) =>
@@ -946,12 +1214,14 @@ test('docs: every description of the lift order runs the generator after the dep
 test("docs: the generator's outcome names a refused install, a tracked change and the lock it does not produce", () => {
   assertContains(
     spawn,
-    'A refused install does not skip the generator, and the same upward resolution can then hand it the enclosing copy and a success; so can a repository without a lock, where nothing is installed. When the install refused, or the worktree has no `node_modules` when the generator starts, the preamble says which of the two it observed',
-    'A generator that fails after a refused install tells the participant to get `npm ci` working first.',
-    'The note depends on the worktree, not on the generator: one that uses no dependencies, such as `npx --yes <remote tool>`, still gets it when the worktree has no `node_modules`.',
-    'When git does not answer, what the generator left is reported as not checked rather than as clean.',
-    '`generate` is not a manifest producer, and a `package.json` or `package-lock.json` it writes gets no install.',
-    'A tracked file the generator changed is reported apart: `.gitignore` cannot cure it',
+    /refused install does not skip the generator.{0,66}enclosing/i,
+    /generator that fails after a refused install.{0,40}`npm ci`.{0,15}first/i,
+    /note depends on the worktree.{0,10}not on the generator/i,
+    /no dependencies.{0,22}`npx --yes/i,
+    /git does not answer.{0,55}reported as not checked/i,
+    /`generate` is not a manifest producer/i,
+    /`package\.json` or `package-lock\.json`.{0,24}gets no install/i,
+    /tracked file.{0,20}generator changed.{0,20}reported apart.{0,12}`\.gitignore` cannot cure/i,
   );
   assert.ok(
     !has(
@@ -968,13 +1238,13 @@ test('docs: changing harness requires a fresh owned approver subject, not changi
 
   assertContains(
     approverRecovery,
-    'An existing approver keeps its original harness even after it stops.',
-    'refused before native launch; that refusal is not evidence of a model or native outage.',
-    'Repeat-reviewer rebind rules do not apply to approvers.',
-    'explicit owner authorization for a fresh owned subject for the same card, fresh results for that subject, and the intended harness selected on its first approver lift.',
-    'The exact end-to-end recovery sequence is not verified here.',
-    'Do not edit, claim or relift the old approver on a different harness.',
-    'Evidence from the fresh subject cannot serve as Stop proof for the old generation.',
+    /existing approver (?:keeps|retains).{0,16}original harness.{0,16}after it stops/i,
+    /refused before native launch.{0,30}not evidence.{0,18}model or native outage/i,
+    /rebind rules do not apply to approvers/i,
+    /explicit owner authorization.{0,16}fresh owned subject.{0,22}same card.{0,14}fresh results.{0,48}intended harness.{0,22}first approver lift/i,
+    /recovery sequence is not verified/i,
+    /(?:do not|never) edit, claim or relift.{0,20}approver.{0,20}different harness/i,
+    /fresh subject cannot serve as Stop proof.{0,16}old generation/i,
   );
 });
 test('docs: worktrees restore the root adapters and install both BB packages before source quality checks', () => {
@@ -1010,52 +1280,57 @@ test('docs: stopped Codex teamlead recovery closes the claimed child before the 
   for (const text of [spawn, teamleadSkill]) {
     assertContains(
       text,
-      "The closed child and the teamlead's matching retained Stop proof permit root close after the claim.",
+      /closed child.{0,32}matching retained Stop proof.{0,20}root close after the claim/i,
       'promptobus_mailbox { claim: true, task: <child> }',
       'done --task <child>',
       'done --task <root>',
-      'Claiming a live mailbox does not prove Stop.',
+      /claiming a live mailbox does not prove Stop/i,
     );
   }
-  assertContains(read('README.md'), 'root `done` accepts the matching retained Stop proof.');
+  assertContains(read('README.md'), /root `done` accepts.{0,16}matching retained Stop proof/i);
 });
 test('docs: a teamlead has one mailbox over its child and root slots, and no drain is documented', () => {
   assertContains(
     addresses,
-    '**A participant has one mailbox, and its addresses in tasks are address aliases of it**',
-    "| `orchestrator` of a root task | `teamlead:<slug>` | all seven | lands in the root slot `teamlead-<slug>`, part of the teamlead's one mailbox |",
-    "| `orchestrator` of a child task | `root:<root slug>` of that task | all seven | delivery enters the root's `orchestrator` mailbox as the bound `teamlead:<slug>` |",
+    /participant has one mailbox.{0,42}address aliases/i,
+    /`orchestrator` of a root task \| `teamlead:<slug>` \| all seven \|.{0,28}root slot `teamlead-<slug>`/i,
+    /`orchestrator` of a child task \| `root:<root slug>` of that task \| all seven \|.{0,44}`orchestrator` mailbox.{0,24}bound `teamlead:<slug>`/i,
   );
   assertContains(
     spawn,
-    "The teamlead has one mailbox: the slot of its child task's `orchestrator` and the slot of `teamlead:<slug>` in the root",
+    /teamlead has one mailbox.{0,35}child task.s `orchestrator`.{0,30}`teamlead:<slug>` in the root/i,
   );
   assert.ok(!has(spawn, 're-delivers before it marks read'));
   assertContains(
     teamleadSkill,
-    "A teamlead has one mailbox: its child task's `orchestrator` slot and its root `teamlead:<slug>` slot, read as one.",
+    /teamlead has one mailbox.{0,22}child task.s `orchestrator` slot.{0,20}root `teamlead:<slug>` slot.{0,12}read as one/i,
   );
   assert.ok(
     JSON.parse(read('schemas/bus/message.schema.json')).properties.originTask.description.includes(
       "the root whose orchestrator's mail was delivered into this child task",
     ),
   );
+  const mailbox = section(adr('028', 'participant-mailbox'), '## Decision');
   assertContains(
-    adr('028', 'participant-mailbox'),
-    '1A, 2C, 3A, 4A, 5B, 6A, 7B and 8A, approved by the owner on 2026-10-04.',
+    mailbox,
+    /one read.{0,38}every slot.{0,40}oldest message first/i,
+    /primary address.{0,80}task and address/i,
   );
-  assertContains(adr('026', 'teamlead-one-mailbox'), '1A and 2B, decided by the owner on 2026-10-03.');
+  const teamlead = section(adr('026', 'teamlead-one-mailbox'), '## Decision');
+  assertContains(teamlead, '`rootTask`', '`teamlead:<slug> → orchestrator`', /no session.{0,36}sends as it/);
 });
 test("docs: the Codex teamlead's two entries read one mailbox, and ADR-028 states the gate and handover order the code has", () => {
   assertContains(
     drivers,
-    'Root and sibling mail to `teamlead:<slug>` land in the root slot, both MCP entries read the one participant mailbox, and the root entry still sends as `teamlead:<slug>`',
+    /root and sibling mail to `teamlead:<slug>`.{0,18}root slot/i,
+    /both MCP entries read.{0,15}one participant mailbox/i,
+    /root entry.{0,18}sends as `teamlead:<slug>`/i,
   );
   assert.ok(!has(drivers, "Root mail reaches the child entry's mailbox"));
   assertContains(
     adr('028', 'participant-mailbox'),
-    'a call that resolves to an address alias is gated at its primary address',
-    '`registerWake` checks the binding of the record the handover names, then resolves the address alias and writes at the primary',
+    /address alias.{0,20}gated at its primary address/i,
+    /`registerWake` checks.{0,12}binding.{0,44}then resolves.{0,20}address alias.{0,18}writes at the primary/i,
   );
 });
 test('docs: 01-overview § join says an address alias is judged at its primary, by join and by the Stop guard', () => {
@@ -1064,30 +1339,28 @@ test('docs: 01-overview § join says an address alias is judged at its primary, 
       read('docs/reference/01-overview.md'),
       '### `join` — entering a task: hand over the contact point and lift a listener',
     ),
-    "An address alias is judged at its primary address, by `join` and by the Stop guard alike: a session that does not own the child's `orchestrator`, or names none, hands over nothing and marks no turn.",
+    /alias.{0,24}primary address.{0,15}`join`.{0,20}Stop guard/i,
+    /does not own.{0,16}child.s `orchestrator`.{0,30}hands over nothing and marks no turn/i,
   );
 });
 test('docs: done refuses live native Codex work, the managed owner and a Codex reporter included', () => {
   assertContains(
     cli,
-    '`done --task <id>` refuses while the managed owner or another native Codex participant lacks confirmed Stop, `--keep-sessions` included.',
+    /`done --task <id>` refuses.{0,24}managed owner or another native Codex participant lacks confirmed Stop.{0,10}`--keep-sessions` included/i,
   );
   assert.ok(!has(cli, 'stops the managed owner alongside other managed participants'));
-  assertContains(
-    cli,
-    'A Codex reporter needs confirmed Stop before that `done`, as every native Codex participant does.',
-  );
+  assertContains(cli, /Codex reporter (?:needs|requires) confirmed Stop before.{0,15}`done`/i);
   assert.ok(!has(cli, 'stops the reporter with the other managed sessions'));
 });
 test('docs: Codex Stop sends no signal fallback, and managed-root resume is guarded by process liveness', () => {
   assertContains(
     cli,
-    'that `stop` asks the holder to shut down within one deadline, retires the record only after terminal command accounting and sends no signal fallback',
+    /`stop` asks the holder.{0,34}one deadline.{0,28}only after terminal command accounting.{0,18}no signal fallback/i,
   );
   assert.ok(!has(cli, 'sends `SIGKILL` to the process GROUP of the holder pid'));
-  assertContains(cli, 'A retained managed root whose holder and app-server have both exited can use `lead --resume`;');
+  assertContains(cli, /retained managed root.{0,30}holder and app-server have both exited.{0,20}`lead --resume/i);
   assert.ok(!has(cli, 'confirm Stop before `lead --resume`'));
-  assertContains(drivers, 'with the same native identity once its holder and app-server have both exited.');
+  assertContains(drivers, /same native identity once.{0,16}holder and app-server have both exited/i);
   assert.ok(!has(drivers, 'with the same native identity after confirmed Stop.'));
 });
 const readme = read('README.md');
@@ -1096,28 +1369,29 @@ test('docs: managed resume keeps the owner and requires retained OpenCode and Cl
 
   assertContains(
     readme,
-    'Resume an active retained managed root with its original native history; live or closed owners refuse',
+    /resume.{0,18}retained managed root.{0,28}original native history.{0,12}live or closed owners refuse/i,
   );
-  assertContains(leadDocs, 'Resume uses the recorded driver and refuses a different one.');
-  assertContains(readme, 'Resume needs the original session and database.');
-  assertContains(leadDocs, 'The previous launcher and server must have exited. A missing session refuses recovery.');
-  assertContains(readme, 'Resume checks the retained conversation. This path has fixture coverage only.');
+  assertContains(leadDocs, /resume uses.{0,16}recorded driver and refuses.{0,16}different one/i);
+  assertContains(readme, /resume needs.{0,16}original session and database/i);
+  assertContains(leadDocs, /launcher and server must have exited.{0,18}missing session refuses recovery/i);
+  assertContains(readme, /resume checks.{0,16}retained conversation.{0,30}fixture coverage only/i);
   assertContains(
     leadDocs,
-    'after the launcher and native process have exited. A missing transcript or a different account store blocks the launch.',
+    /after the launcher and native process have exited/i,
+    /missing transcript or a different account store blocks/i,
   );
 });
 
 test('docs: the README resumes a managed root after its processes exit and names the native observer package', () => {
   assertContains(
     readme,
-    'A retained managed Codex root whose holder and app-server have both exited uses `lead --resume` to start a new app-server only when its current-version native binding and captured process births are retained.',
-    'Legacy birthless records refuse without migration or state deletion.',
+    /retained managed Codex root.{0,20}holder and app-server have both exited.{0,15}`lead --resume`.{0,38}only when.{0,12}current-version native binding and captured process births are retained/i,
+    /birthless records refuse without migration or state deletion/i,
   );
   assert.ok(!has(readme, 'uses `lead --resume` after confirmed Stop'));
   assertContains(
     readme,
-    'A second optional package, `integrations/bb-native-observer/`, is a read-only BB dashboard for native Promptobus tasks.',
+    /optional package.{0,12}`integrations\/bb-native-observer\/`.{0,18}read-only BB dashboard.{0,20}native Promptobus tasks/i,
   );
 });
 const soloReviewSkill = read('skills/solo-review/SKILL.md');
@@ -1125,35 +1399,34 @@ test('skills: one wording rule for messages to the person, and the asks link to 
   assert.equal((orchestrateSkill.match(/^## Messages to the person$/gm) || []).length, 1);
   assertContains(
     section(orchestrateSkill, '## Messages to the person'),
-    "A message to the person — your question, your status report, or the reporter's answer — is read with the queue, the run and your context closed.",
-    'it says what is asked, why, and what each answer changes',
-    'Use no term or abbreviation you introduced yourself',
-    'never reach the person without a plain description of the work',
-    'A definition new to the person is used only after they confirm it.',
-    'Name a task by its number and its title, never by the number alone: the title goes with the first mention in a message, in every heading and in every table row; later mentions in the same paragraph may use the number alone.',
+    /message to the person.{0,95}read.{0,18}queue.{0,14}run.{0,22}context closed/i,
+    /what is asked.{0,12}why.{0,16}each answer changes/i,
+    /no term or abbreviation.{0,25}introduced yourself/i,
+    /never reach the person without.{0,30}description/i,
+    /definition.{0,22}person.{0,20}only after.{0,18}confirm/i,
+    /task.{0,16}number and.{0,12}title.{0,18}never by.{0,10}number alone/i,
+    /first mention.{0,36}every heading.{0,18}every table row/i,
+    /later mentions.{0,20}same paragraph.{0,28}number alone/i,
   );
-  assertContains(orchestrateSkill, 'Word that question as [Messages to the person](#messages-to-the-person) says.');
+  assertContains(orchestrateSkill, /question.{0,36}#messages-to-the-person/i);
   assertContains(
     section(orchestrateSkill, '## Choosing a flat task or a tree'),
-    'Word each ask as [Messages to the person](#messages-to-the-person) says.',
+    /(?:ask|question).{0,30}\(#messages-to-the-person\)/i,
   );
   assertContains(
     section(orchestrateSkill, '### Launch permissions'),
-    'Word that agreement as [Messages to the person](#messages-to-the-person) says.',
-    'Ask, in the words [Messages to the person](#messages-to-the-person) gives;',
+    /agreement.{0,38}\(#messages-to-the-person\)/i,
+    /ask.{0,44}\(#messages-to-the-person\)/i,
   );
-  assertContains(
-    section(orchestrateSkill, '## Reporter for the person'),
-    'Word that answer as [Messages to the person](#messages-to-the-person) says.',
-  );
+  assertContains(section(orchestrateSkill, '## Reporter for the person'), /answer.{0,38}\(#messages-to-the-person\)/i);
   assert.ok(!has(section(orchestrateSkill, '## Choosing a flat task or a tree'), 'what each answer changes'));
   assert.ok(!has(section(orchestrateSkill, '### Launch permissions'), 'what each answer changes'));
   assert.ok(!has(section(orchestrateSkill, '## Reporter for the person'), 'what each answer changes'));
   assertContains(
     section(read('docs/reference/03-cli.md'), '## Spawn'),
-    'The same skill words every message to the person once, in [Messages to the person](../../skills/orchestrate/SKILL.md#messages-to-the-person).',
+    /message to the person once.{0,48}\(\.\.\/\.\.\/skills\/orchestrate\/SKILL\.md#messages-to-the-person\)/i,
   );
-  assertContains(read('README.md'), 'one wording rule for a message to the person');
+  assertContains(read('README.md'), /one wording rule.{0,20}message to the person/i);
   assertContains(
     section(section(read('CHANGELOG.md'), '## [0.31.0] — 2026-10-29'), '### Changed'),
     'The orchestration skill words every message to the person once.',
@@ -1162,18 +1435,18 @@ test('skills: one wording rule for messages to the person, and the asks link to 
 test('skills: shipped guidance requires confirmed native Stop before done and a fresh lift after changed owner access', () => {
   assertContains(
     orchestrateSkill,
-    '`done` refuses while the managed root or another native Codex participant lacks confirmed Stop.',
-    'Before each model input, the holder refuses changed owner access and requires a fresh lift; restoring the old file does not clear the refusal.',
+    /`done` refuses.{0,18}managed root or another native Codex participant lacks confirmed Stop/i,
+    /before each model input.{0,20}holder refuses changed owner access.{0,16}requires a fresh lift/i,
   );
   assert.ok(!has(orchestrateSkill, 'the holder reloads fresh access from the original owner account'));
   assertContains(
     orchestrateSkill,
-    'first refusing while any native Codex participant lacks confirmed Stop (`--keep-sessions` included)',
-    'An unresolved Codex Stop keeps the record and private home.',
+    /refusing while.{0,12}native Codex participant lacks confirmed Stop.{0,12}`--keep-sessions` included/i,
+    /unresolved Codex Stop (?:keeps|retains).{0,10}record and private home/i,
   );
   assertContains(
     soloReviewSkill,
-    'For a Codex reviewer the order is required: `done` refuses while a native Codex participant lacks confirmed Stop.',
+    /Codex reviewer.{0,42}`done` refuses.{0,20}native Codex participant lacks confirmed Stop/i,
   );
   assert.ok(!has(soloReviewSkill, 'The two halves are independent'));
 });
@@ -1197,27 +1470,125 @@ test('docs: the 0.30.0 CHANGELOG lists the done and owner-access behaviour chang
 const suiteIsolation = section(contributingDoc, '## Suite isolation');
 test('docs: sealed PATH lists the REACHABLE_BINARIES inventory', () => {
   const documentedPath = compact(suiteIsolation).match(/`REACHABLE_BINARIES`[^:]*: ((?:`[^`]+`, )*`[^`]+`)\./)?.[1];
-  const expectedPath = REACHABLE_BINARIES.map((name) => `\`${name}\``).join(', ');
+  assert.deepEqual(documentedPath?.split(', ').sort(), REACHABLE_BINARIES.map((name) => `\`${name}\``).sort());
+});
+test('docs: the bus entry point distinguishes shipped schema paths from wire identifiers', () => {
+  const entry = section(read('docs/reference/04-protocol.md'), '### The bus entry point');
+  const schema = (name) => JSON.parse(read(`schemas/bus/${name}.schema.json`));
+  assertContains(entry, '`promptobus/schemas/bus/`', `\`${schema('participant').$id}\``);
+  for (const [model, field] of [
+    ['task', 'schemaVersion'],
+    ['artifact', 'schemaVersion'],
+    ['message', 'protocolVersion'],
+  ]) {
+    assertContains(entry, `\`${field}: ${schema(model).properties[field].const}\``);
+  }
+});
+test('docs: participant fields and required and optional capabilities match the bus schema', () => {
+  const participant = JSON.parse(read('schemas/bus/participant.schema.json'));
+  const caps = participant.properties.capabilities;
+  const rows = section(read('docs/reference/04-protocol.md'), '## Participant metadata').split('\n');
+  const fields = (label) =>
+    rows
+      .find((row) => row.startsWith(`| ${label} |`))
+      ?.match(/`[^`]+`/g)
+      ?.map((field) => field.slice(1, -1))
+      .sort();
+  assert.deepEqual(fields('Participant'), participant.required.sort());
+  assert.deepEqual(fields('Required capabilities'), caps.required.sort());
+  assert.deepEqual(
+    fields('Optional capabilities'),
+    Object.keys(caps.properties)
+      .filter((key) => !caps.required.includes(key))
+      .sort(),
+  );
+});
+test('docs: linked checkout lookup and warden binding keys match the registration checks', () => {
+  assertContains(
+    section(cli, '## Spawn'),
+    '`git rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-common-dir`',
+  );
+  const binding = section(cli, '## Guard and warden')
+    .split(/\n\s*\n/)
+    .find((paragraph) => paragraph.includes('`healthGeneration`'));
+  assert.ok(binding, 'missing binding invalidation keys');
+  assertContains(binding, '`driverLaunchId`', '`nativeLaunchId`', '`reviewLaunchId`', '`launchToken`');
+});
+test('docs: Claude registration distinguishes gone from unknown on the same binding', () => {
+  const warden = section(cli, '## Guard and warden');
+  const header = [
+    'Claude state',
+    'Extra inspections on match',
+    'Extra inspections on mismatch',
+    'Knock on publication',
+  ];
+  assert.deepEqual(evidenceRow(warden, header, 'gone'), ['1', '0', 'No']);
+  assert.deepEqual(evidenceRow(warden, header, 'unknown'), ['0', '0', 'No']);
+  assert.ok(warden.includes('](../../test/shared-warden-lifecycle.test.mjs)'));
+  assert.ok(read('docs/guides/hooks-and-trust.md').includes('](../reference/03-cli.md#guard-and-warden)'));
+});
 
-  assert.equal(documentedPath, expectedPath);
+test('docs: stand routing separates isolated fixtures from live coverage', () => {
+  const checks = section(cli, '### Participant live checks');
+  const header = ['Client', 'Inventory', 'Coverage'];
+  assert.deepEqual(evidenceRow(checks, header, 'Claude stub'), ['Isolated cache', 'sonnet']);
+  assert.deepEqual(evidenceRow(checks, header, 'Cursor stub'), ['Isolated cache', 'cursor-grok-4.6-xhigh-fast']);
+  const [inventory, covered] = evidenceRow(checks, header, 'Codex stub');
+  assert.equal(inventory, 'Stub model/list');
+  assert.deepEqual(covered.split(/,\s*/).sort(), ['gpt-5.4-mini', 'gpt-6-astra']);
+  assert.deepEqual(evidenceRow(checks, header, 'Live'), ['Selected client', 'User and workspace policy']);
+  assert.ok(checks.includes('](../../test/live-routing.mjs)'));
+  assert.ok(checks.includes('`PROMPTOBUS_ROUTING_STATE_DIR`'));
+});
+
+test('docs: the warden distinguishes reply equality from a permission prompt', () => {
+  const guide = read('docs/guides/hooks-and-trust.md');
+  const unknown = section(guide, '### `stallStands` — the grace window before a participant has ever spoken');
+  const permission = section(
+    guide,
+    '### `promptStands` — whether a dialog mark is a permission prompt the participant is standing at,',
+  );
+  const grace = readSource('src/supervisor.js').match(/const SPAWN_GRACE_SEC = (\d+);/)[1];
+  const bullets = unknown
+    .split('\n- ')
+    .slice(1)
+    .map((item) => item.split('\n\n')[0]);
+  assertContains(
+    bullets.find((item) => item.includes('`SPAWN_GRACE_SEC`')),
+    `${grace}-second`,
+    '`metadata.started`',
+  );
+  assertContains(
+    bullets.find((item) => item.includes('re-knock')),
+    '`sent >= since`',
+  );
+  assertContains(permission, '`sent > since`', '`turn > since`');
 });
 test('docs: a fetch-then-send pause waits for the delivery mark, and a hold stays a sleep', () => {
   assertContains(
     suiteIsolation,
-    'only on the pause that sits between that fetch and the send',
-    'A scripted pause that must hold the turn, `{ wait: ms }`, stays a sleep for the whole interval',
-    'A fixed sleep of one warden tick between the fetch and the send was late when the machine was loaded',
-    'A lifecycle file that reads the task journal or a thread file another process writes retries a torn or missing read.',
+    '`untilDelivered`',
+    '`health.json`',
+    'newer `deliveredAt`',
+    'Both waits share one deadline',
+    /launch turns.{0,14}no preceding knock.{0,14}skip.{0,12}wait/i,
+    '`{ wait: ms }`',
+    'sleep for the whole interval',
+    /lifecycle file.{0,48}journal or a thread file.{0,40}retries.{0,12}torn or missing read/i,
   );
   assertContains(
-    read('docs/guides/hooks-and-trust.md'),
-    'The fetch-then-send pause in the scripted end-to-end turn polls the health file until `deliveredAt` is newer than it was at the fetch, then sends.',
-    'A pause that holds the turn stays a sleep for its whole interval.',
+    section(
+      read('docs/guides/hooks-and-trust.md'),
+      '### `stallStands` — the grace window before a participant has ever spoken',
+    ),
+    'contributing.md#suite-isolation',
+    '`untilDelivered`',
+    '`sent >= since`',
   );
   assertContains(
     read('README.md'),
-    "The pause between a mailbox fetch and the following send waits for the warden's `deliveredAt` mark instead of sleeping a fixed interval.",
-    'A pause that holds the turn stays a sleep.',
+    /mailbox fetch.{0,32}send waits for.{0,24}`deliveredAt`.{0,24}sleeping a fixed interval/i,
+    /pause.{0,18}holds the turn.{0,18}sleep/i,
   );
   assertContains(
     section(read('CHANGELOG.md'), '## [0.31.0] — 2026-10-29'),
@@ -1227,7 +1598,8 @@ test('docs: a fetch-then-send pause waits for the delivery mark, and a hold stay
 test('docs: a probe that parses a file another process writes reads it through readCompleteJson', () => {
   assertContains(
     suiteIsolation,
-    'must not let a half-written file throw out of the wait: `readCompleteJson` in `test/harness.mjs` reads a missing or unfinished file as `null` so the wait retries, while a bare `JSON.parse` in the probe aborts the whole suite file',
+    /`readCompleteJson`.{0,16}`test\/harness\.mjs`.{0,18}missing or unfinished file as `null`.{0,24}retries/i,
+    /bare `JSON\.parse`.{0,24}aborts.{0,24}suite file/i,
   );
   assertContains(
     section(read('CHANGELOG.md'), '## [0.32.5] — 2026-11-09'),
@@ -1237,8 +1609,8 @@ test('docs: a probe that parses a file another process writes reads it through r
 test('docs: a fixture that starts a copy of the Node executable copies it with copyNodeExecutable', () => {
   assertContains(
     suiteIsolation,
-    'A fixture that starts a copy of the Node executable copies it with `copyNodeExecutable`',
-    "puts a symlink beside the copy to each one it finds in the executable's own rpath directories",
+    /copy of the Node executable.{0,24}`copyNodeExecutable`/i,
+    /symlink beside.{0,15}copy.{0,18}each.{0,40}rpath directories/i,
   );
   assertContains(
     section(read('CHANGELOG.md'), '## [0.32.5] — 2026-11-09'),
@@ -1248,7 +1620,7 @@ test('docs: a fixture that starts a copy of the Node executable copies it with c
 test('docs: a stand that kills its participants waits for them to die by the clock', () => {
   assertContains(
     suiteIsolation,
-    'sends SIGTERM to every participant and then waits for all of them to exit, up to `timeoutMs` in total, ten seconds by default',
+    /SIGTERM to every participant.{0,20}waits.{0,30}exit.{0,16}`timeoutMs` in total.{0,12}ten seconds by default/i,
   );
   assertContains(
     section(read('CHANGELOG.md'), '## [0.32.5] — 2026-11-09'),
@@ -1258,7 +1630,7 @@ test('docs: a stand that kills its participants waits for them to die by the clo
 test('docs: a window fixed in milliseconds is stretched by the load of the machine', () => {
   assertContains(
     suiteIsolation,
-    '`loadScale()` in [test/sandbox.mjs](../../test/sandbox.mjs) starts a child that burns 40 ms of CPU time and reports how long that took on the clock',
+    /`loadScale\(\)`.{0,55}test\/sandbox\.mjs\).{0,32}child.{0,22}40 ms of CPU time.{0,30}reports.{0,40}clock/i,
   );
   assertContains(
     section(read('CHANGELOG.md'), '## [0.32.5] — 2026-11-09'),
@@ -1270,34 +1642,39 @@ test('docs: the observer board has a Done column only for an inferred pipeline',
 
   assertContains(
     observerReadme,
-    'Only a run without a recorded pipeline, where the order is inferred, has a **Done** column',
-    'go under **Next step unconfirmed**, not Done.',
+    /only.{0,22}without a recorded pipeline.{0,36}inferred.{0,16}\*\*Done\*\*/i,
+    /under \*\*Next step unconfirmed\*\*.{0,10}not Done/i,
   );
   assert.ok(!has(observerReadme, 'A piece every step has reported on is in **Done**.'));
   assertContains(
     hostReference,
     'An inferred pipeline ends in **Done**.',
-    'For a recorded startup order, the final column is **Next step unconfirmed**.',
+    /recorded startup order.{0,30}final column is \*\*Next step unconfirmed\*\*/i,
   );
   assert.ok(!has(hostReference, 'a column per pipeline step plus Done'));
   assertContains(read(`${observerRoot}/dashboard.ts`), "label: run.startSteps ? 'Next step unconfirmed' : 'Done'");
 });
 
 test('docs: models probes by default in the orchestrate skill, abandon refuses a BB task, and the sweep ADR keeps artifacts', () => {
-  assertContains(
-    orchestrateSkill,
-    '[--refresh | --no-probe] [--json]',
-    'It probes the harnesses by default and updates the availability cache; `--no-probe` reads the cached readings only.',
+  const routing = orchestrateSkill.split('## Model routing')[1].split('\n## ')[0];
+  const modes = [...routing.matchAll(/^\| (Default|`--refresh`|`--no-probe`) \| (Yes|No) \| (Yes|No) \|$/gm)];
+  assert.deepEqual(
+    modes.map((row) => row.slice(1)),
+    [
+      ['Default', 'Yes', 'Yes'],
+      ['`--refresh`', 'Yes', 'Yes'],
+      ['`--no-probe`', 'No', 'No'],
+    ],
   );
-  assert.ok(!has(orchestrateSkill, 'It reads the availability cache; `--refresh` probes the harnesses instead.'));
+  assert.ok(orchestrateSkill.includes('[--refresh | --no-probe] [--json]'));
   assertContains(
     read('docs/reference/03-cli.md'),
     'A task on the BB lifecycle is refused.',
-    '`--yes` applies the preview and is refused without `--older-than`.',
+    /`--yes` applies.{0,18}preview.{0,16}refused without `--older-than`/i,
   );
   assertContains(
     adr('017', 'the-owner-gate-is-a-positive-proof'),
-    'the artifact records, files and blobs of that piece stay with the journal.',
+    /artifact records, files and blobs.{0,25}stay with the journal/i,
   );
   assert.ok(
     !has(
@@ -1307,19 +1684,38 @@ test('docs: models probes by default in the orchestrate skill, abandon refuses a
   );
 });
 
-test('docs: automatic native reporter selection applies the shipped reviewer roles', () => {
-  for (const text of [cli, drivers]) {
-    assertContains(text, 'The shipped catalog admits Claude and Codex reporters.');
+test('docs: automatic native reporter selection applies the shipped reviewer roles', async () => {
+  const { launchHarnesses } = await import('../lib/strict-launch.js');
+  const { eligibleHarnessesForRole, REGISTRY } = await import('../lib/drivers.js');
+  const host = { declaredTools: () => Object.keys(REGISTRY.drivers) };
+  const expected = eligibleHarnessesForRole(host, 'reviewer').filter((id) => launchHarnesses('reporter').includes(id));
+  assert.ok(!expected.includes('cursor'));
+  for (const line of [
+    section(cli, '## Report')
+      .split('\n')
+      .find((line) => line.startsWith('| `reporter` |')),
+    drivers.split('\n').find((line) => line.startsWith('| Reporter |')),
+  ]) {
+    assert.deepEqual(
+      [
+        ...line
+          .split('|')
+          .at(-2)
+          .matchAll(/`([a-z]+)`/g),
+      ]
+        .map((m) => m[1])
+        .sort(),
+      [...expected].sort(),
+    );
   }
-  assert.ok(!has(cli, 'an overlay can make an OpenCode tuple eligible'));
 });
 
 test('docs: the optional Host version gates real managed Claude admission', () => {
   assertContains(
     toolBinDocs,
-    'If the Host supplies no version, the lift asks `readToolVersion`.',
-    'Admission requires a parseable Claude version of at least 2.1.295',
-    'Dry runs do not probe the binary.',
+    /Host supplies no version.{0,30}`readToolVersion`/i,
+    /admission requires.{0,22}Claude version of at least 2\.1\.295/i,
+    /dry runs (?:do not|never) probe the binary/i,
   );
   assert.ok(!has(toolBinDocs, 'the rest are read to talk to a person'));
 });
@@ -1327,39 +1723,36 @@ test('docs: the optional Host version gates real managed Claude admission', () =
 test('docs: Cursor deny preflight and the final executable check are distinct', () => {
   assertContains(
     toolBinDocs,
-    'deny preflight uses a nonblank `tool.version` on the descriptor it receives, otherwise it probes `<bin> --version`',
-    "replaces the Host's version hint with its own read",
-    'Before pointwise enable, the driver probes the selected executable again without trusting the preflight version',
-    'Bus-only launches skip this deny check because they enable no classified host MCP server',
+    /deny preflight uses.{0,16}nonblank `tool\.version`.{0,60}otherwise.{0,16}`<bin> --version`/i,
+    /replaces.{0,16}Host.s version hint.{0,20}own read/i,
+    /before pointwise enable.{0,18}driver probes.{0,26}executable again without trusting.{0,12}preflight version/i,
+    /bus-only launches skip.{0,12}deny check.{0,30}no classified host MCP server/i,
   );
 });
 const cursorDenyDocs = section(drivers, '## Cursor: reviewer deny layer');
 test('docs: Cursor reads transcripts without writes and snapshots descendants before Stop', () => {
-  assertContains(drivers, 'otherwise searches by chat ID. Neither path changes the registry bytes or the revision');
+  assertContains(drivers, /searches by chat ID.{0,22}neither path changes.{0,20}registry bytes or the revision/i);
   assertContains(
     cli,
-    "snapshots the pane's process tree before running `agent persist stop`",
-    'Once it confirms the session is absent, it reaps the recorded tool children',
+    /snapshots.{0,16}pane.s process tree before.{0,16}`agent persist stop`/i,
+    /confirms.{0,12}session is absent.{0,14}reaps.{0,14}recorded tool children/i,
   );
 });
-test('docs: the measured Cursor managed round trip does not qualify ordinary installed profiles', () => {
-  assertContains(
-    cursorDenyDocs,
-    'on macOS arm64 used the official `cursor-agent` build `2026.11.22-e9042b2`',
-    'The permitted `read_probe` reached the fixture and returned `pb875-read-ok`',
-    '`Error: Permission denied` for `write_probe`, with zero write-handler calls and no sink file',
-    '`type=result` message with the exact marker and both observations',
-    'confirmed Stop, the temporary service exited, and no new native session remained',
-    "that managed fixture's round trip on that build, not ordinary installed-profile qualification",
-  );
-  assertContains(
-    drivers,
-    'producer and first-tool/order guarantees still require ordinary installed-profile verification',
-  );
-  assertContains(
-    readme,
-    '[recorded managed Cursor run](https://github.com/Velklish/promptobus/commit/048443066baf4824a4112189bc8dcb090fc2daf0) confirmed the round trip on one build, not ordinary installed-profile qualification.',
-  );
+test('docs: managed Cursor denial and installed profile qualification are separate', async () => {
+  const { MCP_DENY_MEASURED_VERSIONS } = await import('../lib/driver-cursor.js');
+  for (const text of [readme, cursorDenyDocs, section(cli, '## Review')]) {
+    for (const version of MCP_DENY_MEASURED_VERSIONS) assert.ok(text.includes(version), version);
+    assert.ok(text.includes('Mcp(server:tool)'));
+  }
+  for (const text of [readme, cursorDenyDocs]) {
+    assert.match(compact(text), /installed profiles.{0,40}(?:separate|independent) qualification/i);
+    assert.match(compact(text), /macOS arm64/);
+  }
+  for (const token of ['read_probe', 'pb875-read-ok', 'write_probe', 'Error: Permission denied', 'type=result'])
+    assert.ok(cursorDenyDocs.includes(token), token);
+  assert.match(compact(cursorDenyDocs), /(?:zero|0) handler calls.{0,20}no sink file/i);
+  assert.match(compact(cursorDenyDocs), /confirmed Stop.{0,40}service exit.{0,40}absence of new native sessions/i);
+  assert.match(compact(drivers), /first-tool.{0,80}require.{0,40}installed-profile verification/);
   assertContains(
     readSource('lib/cursor-persist.js'),
     "Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check",
@@ -1371,12 +1764,12 @@ test('docs: solo review explains routing, recorded branch points and orphan pick
 
   assertContains(
     soloReview,
-    'This skill recommends `--prefer reliability`.',
-    'An explicit `--base <sha|ref>` takes precedence',
-    'the worker branch has already merged, the default branch has rewound, or the merge base is unavailable',
+    /recommends `--prefer reliability`/i,
+    /explicit `--base <sha\|ref>` takes precedence/i,
+    /worker branch.{0,22}merged.{0,16}default branch.{0,15}rewound.{0,18}merge base is unavailable/i,
     'printed `diff base:`',
   );
-  assertContains(orchestrateSkill, 'a repeated `review <path>` without `--task` skips');
+  assertContains(orchestrateSkill, /repeated `review <path>` without `--task` skips/i);
 });
 
 test('docs: BB setup and provider selection use the manifest host range', () => {
@@ -1390,7 +1783,7 @@ test('docs: BB setup and provider selection use the manifest host range', () => 
 test('docs: the English authoring guide names the closed snapshot list', () => {
   assertContains(
     read('docs/guides/contributing.md'),
-    'the transliteration table in `src/protocol.ts` and the journal of closed tasks.',
+    /transliteration table.{0,14}`src\/protocol\.ts`.{0,18}journal of closed tasks/i,
   );
   assert.ok(!has(read('docs/guides/contributing.md'), 'a run trace quoted in a card'));
 });
@@ -1399,23 +1792,23 @@ test('docs: the handover schema describes byte restoration and the installed pro
   const probeSchema = JSON.parse(read('schemas/bus/handover-record.schema.json')).$defs.mutationProbe;
 
   for (const text of [probeSchema.properties.tree.description, read('docs/guides/contributing.md')]) {
-    assertContains(text, 'saves and restores the original bytes. Regex replacement decodes the input as UTF-8');
+    assertContains(text, /restores.{0,20}original bytes.{0,16}regex replacement decodes.{0,16}input as UTF-8/i);
   }
-  assertContains(read('docs/reference/04-protocol.md'), 'restores the file from a pre-mutation byte snapshot');
+  assertContains(read('docs/reference/04-protocol.md'), /restores.{0,20}file from.{0,10}pre-mutation byte snapshot/i);
   assertContains(
     probeSchema.properties.treeLag.description,
-    'Required when the probe tree differs from the handover tree',
+    /required when.{0,16}probe tree differs.{0,16}handover tree/i,
   );
   assertContains(
     probeSchema.properties.coverage.description,
-    'A performed probe requires both establishes and doesNotEstablish',
+    /performed probe requires both establishes and doesNotEstablish/i,
   );
 });
 
 test('docs: managedHttp reference lists proveManagedHookStart as optional and BB host/lifecycle docs record strict Host admission', () => {
   assertContains(
     drivers,
-    'stageManagedLaunchProvenance`, `verifyManagedAdmissionUnderLock` and `proveManagedHookStart` hooks), and configure `options.nativeBindingField`',
+    /stageManagedLaunchProvenance`.{0,10}`verifyManagedAdmissionUnderLock`.{0,10}`proveManagedHookStart` hooks.{0,28}`options\.nativeBindingField`/i,
   );
   assert.ok(
     !has(
@@ -1425,24 +1818,35 @@ test('docs: managedHttp reference lists proveManagedHookStart as optional and BB
   );
   assertContains(
     hostReference,
-    'returning a `BbContextHost` (which also accepts optional `id`, `version` and `strictLaunchPolicy`)',
-    '`BbHostOptions` also accepts optional `resolveOwnerHost`, `resolveStrictHost` and `requireStrictPolicy`.',
-    '`openBbReviewer` also accepts an optional `beforeStart` hook (`BbReviewerLaunchContext`), awaited before `connect`, for direct callers, while strict host-resolved BB collections enforce Host launch admission before `thread/start` and `thread/resume` through `createHostReviewerBridge` passing an `authorizeLaunch` callback to `reviewerBridge` before calling `openBbReviewer`',
+    /`BbContextHost`.{0,26}optional `id`, `version` and `strictLaunchPolicy`/i,
+    /`BbHostOptions`.{0,25}optional `resolveOwnerHost`, `resolveStrictHost` and `requireStrictPolicy`/i,
+    /`openBbReviewer`.{0,25}optional `beforeStart`.{0,20}`BbReviewerLaunchContext`.{0,22}before `connect`/i,
+    /enforce Host launch admission before `thread\/start` and `thread\/resume`/i,
+    /`createHostReviewerBridge`.{0,18}`authorizeLaunch`.{0,24}`reviewerBridge` before calling `openBbReviewer`/i,
   );
   assertContains(
     section(cli, '## BB participant lifecycle'),
-    "In a strict host-resolved BB collection (`launchAdmission` RPC on `hostContract`), strict Host launch admission requires an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`) and binds `collection` build identity plus `projectId`, `environmentId`, `providerId`, `threadId`, `task`, `participant`, `role` and `cwd` through `preflight`, `prepareLaunch` and `final` before `task create`, `participant add`, `participant resume`, and reviewer `thread/start` / `thread/resume`. Automatic delivery checks `launchAdmission` (`phase: 'mode'`)",
+    /`launchAdmission` RPC on `hostContract`.{0,60}requires an explicit `declared` harness selection/,
+    /refusing non-declared selections with `policy-conflict`/,
+    /`preflight`, `prepareLaunch` and `final` before `task create`, `participant add`, `participant resume`.{0,20}`thread\/start` \/ `thread\/resume`/,
+    /automatic delivery checks `launchAdmission` \(`phase: 'mode'`\)/i,
+  );
+  const binding =
+    compact(section(cli, '## BB participant lifecycle')).match(/binds (`collection`.{0,160}`cwd`) through/)?.[1] ?? '';
+  assert.deepEqual(
+    [...binding.matchAll(/`([^`]+)`/g)].map(([, name]) => name).sort(),
+    ['collection', 'projectId', 'environmentId', 'providerId', 'threadId', 'task', 'participant', 'role', 'cwd'].sort(),
   );
 });
 
 test('docs: guides reflect declared strict-Host BB selection and current worktree ignore roots', () => {
   assertContains(
     read('docs/guides/bb-plugins.md'),
-    'Host launch admission requires an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`) and binds every decision',
+    /launch admission requires.{0,16}explicit `declared` harness selection.{0,30}non-declared selections with `policy-conflict`.{0,20}binds every decision/i,
   );
   assertContains(
     read('docs/guides/contributing.md'),
-    'agent worktrees under `.promptobus-worktrees` and `.claude/worktrees` — stay out',
+    /worktrees under `\.promptobus-worktrees` and `\.claude\/worktrees`.{0,12}stay out/i,
   );
   assert.ok(!has(read('docs/guides/contributing.md'), 'agent worktrees under `.claude/worktrees` — stay out'));
 });

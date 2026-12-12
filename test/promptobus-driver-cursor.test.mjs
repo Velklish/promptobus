@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertDriver,
+  evidenceRow,
   assertTraceCause,
   assertManagedWorker,
   assertSessionBinding,
@@ -1371,8 +1372,14 @@ await test('Cursor docs name the measured MCP deny build and drop the old no-mcp
     cliDoc.replace(/\s+/g, ' ').includes('Missing files are not treated as an old bus-only launch'),
     PHRASES.mcpBoundary,
   );
-  assert.match(String(readme), /full Promptobus round-trip/, PHRASES.mcpBoundary);
-  assert.match(String(readme), /not established by that fixture/, PHRASES.mcpBoundary);
+  const header = ['cursor-agent', 'Denied write', 'Managed round trip (macOS arm64)', 'Ordinary installed profiles'];
+  for (const version of MCP_DENY_MEASURED_VERSIONS) {
+    assert.deepEqual(evidenceRow(readme, header, version), [
+      'Mcp(server:tool)',
+      version === '2026.11.22-e9042b2' ? 'Verified' : 'Unverified',
+      'Unverified',
+    ]);
+  }
   assert.ok(changelog.includes('Mcp(server:tool)'), PHRASES.mcpBoundary);
   assert.ok(changelog.includes(firstMeasuredDenyBuild), PHRASES.mcpBoundary);
   assert.ok(!driversDoc.includes('does not declare `mcpDenyTools`'), PHRASES.mcpBoundary);

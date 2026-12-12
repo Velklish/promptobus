@@ -120,7 +120,7 @@ export function credentialRecord(text: unknown) {
 }
 
 // The usage answer as ADR-005 windows.
-// [guides/model-routing.md#usagewindows--the-usage-answer-as-adr-005-windows](../../docs/guides/model-routing.md#usagewindows--the-usage-answer-as-adr-005-windows)
+// [guides/model-routing.md#usagewindows--claude-usage-windows](../../docs/guides/model-routing.md#usagewindows--claude-usage-windows)
 export function usageWindows(usage: ClaudeDocument | null | undefined, scopeTable?: ScopeTable | null) {
   const rows = Array.isArray(usage?.limits) ? usage.limits : [];
   const out: AvailabilityWindow[] = [];

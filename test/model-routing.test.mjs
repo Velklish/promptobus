@@ -1,5 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -245,17 +246,94 @@ test('golden decision and text reproduce the same explicit selection', async () 
   assert.deepEqual(decision, readJson(path.join(FIXTURES, 'decision.json')));
   assert.equal(render(decision) + '\n', readFileSync(path.join(FIXTURES, 'models.txt'), 'utf8'));
 });
+test('review help: title requirements distinguish new, active and empty reviews', () => {
+  const help = execFileSync(process.execPath, [path.join(ROOT, 'bin/promptobus.js'), '--help'], { encoding: 'utf8' });
+  const review = help.split(/\n\s*promptobus\s+/).find((block) => block.startsWith('review '));
+  assert.ok(review);
+  const text = review.replace(/\s+/g, ' ');
+  for (const flag of ['[--task <id>]', '[--title <name>]']) assert.ok(text.includes(flag), flag);
+  const rows = review.split('\n').filter((line) => line.trimStart().startsWith('|'));
+  const [header, ...cases] = rows.map((row) =>
+    row
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim()),
+  );
+  assert.deepEqual(header, ['Task', 'Changes', '--title']);
+  assert.deepEqual(cases.sort(), [
+    ['active', 'any', 'ignored'],
+    ['new', 'diff', 'required'],
+    ['new', 'untracked only', 'required'],
+    ['none opened', 'none', 'unnecessary'],
+  ]);
+});
+
 test('routing error codes and CLI help match the current interface', async () => {
   const { ERROR_CODES } = await import('../dist/index.js');
-  const { helpText } = await import('../lib/cli.js');
   const doc = readFileSync(path.join(ROOT, 'docs/reference/03-cli.md'), 'utf8')
     .split('### Error codes')[1]
     .split('### Files')[0];
-  const codes = [...doc.matchAll(/^\| `([a-z-]+)`/gm)].map((m) => m[1]);
-  assert.ok(codes.includes('harness-refused'));
+  const table = doc.split('| Code | When |\n|---|---|\n')[1].split('\n\n')[0];
+  const codes = [...table.matchAll(/^\| `([a-z-]+)` \| .+ \|$/gm)].map((m) => m[1]);
+  assert.deepEqual(codes.sort(), [
+    'candidates-empty',
+    'harness-unknown',
+    'limit-hit-at-start',
+    'overlay-invalid',
+    'pipeline-invalid',
+    'role-unknown',
+  ]);
+  assert.ok(ERROR_CODES.includes('harness-refused'));
+  assert.match(doc, /reserves `harness-refused`/);
+  assert.match(table, /^\| `harness-unknown` \| .*--clear-exhausted/m);
   for (const code of codes) assert.ok(ERROR_CODES.includes(code), code);
-  const help = helpText({ kind: 'promptobus-host', commandName: 'promptobus', version: '0.0.0' });
-  for (const flag of ['--allow-payg', '--prefer', 'models feedback', '--complexity'])
-    assert.ok(help.includes(flag), flag);
+  const help = execFileSync(process.execPath, [path.join(ROOT, 'bin/promptobus.js'), '--help'], { encoding: 'utf8' });
+  const commands = help.split(/\n\s*promptobus\s+/);
+  const variants = commands.filter((line) => /^models\b/.test(line));
+  const signature = (cmd, required = '', optional = '') => [
+    cmd,
+    required.split(' ').filter(Boolean).sort(),
+    optional.split(' ').filter(Boolean).sort(),
+  ];
+  const flags = (text) => [...text.matchAll(/--([a-z-]+)/g)].map((m) => m[1]).join(' ');
+  const options = (command, usage) =>
+    signature(command, flags(usage.replace(/\[[^\]]+\]/g, '')), flags(usage.match(/\[[^\]]+\]/g)?.join(' ') ?? ''));
+  const leads = commands
+    .filter((line) => /^lead\b/.test(line))
+    .map((line) => {
+      const usage = line.match(/^lead(?:\s+(?:\[[^\]]+\]|--[a-z-]+|<[^>]+>))+/)?.[0] ?? '';
+      return options('lead', usage);
+    });
+  const common = 'harness model effort permission-mode prefer complexity allow-payg refresh dry-run';
+  assert.deepEqual(
+    leads.sort(),
+    [signature('lead', 'brief', 'task title ' + common), signature('lead', 'resume task', 'brief ' + common)].sort(),
+  );
+  const actual = variants.map((line) => {
+    const usage = line.split(/\n\s*\n/)[0].replace(/\s+/g, ' ');
+    const command = usage.match(/^models(?:\s+([a-z]+))?/)?.[1] ?? '';
+    return options(command, usage);
+  });
+  assert.deepEqual(
+    actual.sort(),
+    [
+      signature('', '', 'role harness model effort allow-payg prefer complexity refresh no-probe json'),
+      signature('validate'),
+      signature('initial', 'harness model', 'role effort no-probe'),
+      signature('decline', 'harness model', 'effort no-probe'),
+      signature('connect', 'source'),
+      signature('disconnect', 'source'),
+      signature('history', '', 'no-probe'),
+      signature('history', 'clear'),
+      signature('forget'),
+      signature('feedback', 'attempt work revision outcome', 'previous role complexity'),
+      signature('feedback', 'task participant work revision outcome', 'previous complexity'),
+      signature('', 'clear-exhausted'),
+    ].sort(),
+  );
+  assert.match(
+    variants.find((line) => line.includes('--prefer')),
+    /\[--(?:refresh\s*\|\s*--no-probe|no-probe\s*\|\s*--refresh)\]/,
+  );
   assert.doesNotMatch(help, /--strategy/);
 });

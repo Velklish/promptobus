@@ -68,10 +68,7 @@ Cursor server availability is verified; authenticated calls under a genuine user
 turn with **Allow once** remain unverified. BB denies approval escalation on
 agent-initiated turns before publishing an interaction.
 Explicit provider choices must match the role; no provider fallback
-or native strategy substitution occurs. Account windows belong to that provider
-on its host; absent reviewer usage remains unknown. The six-role runtime was observed together on the local source profile: macOS
-27.0, Node 25.2.1, `gpt-6.1-sol` with `low`, and the shipped worker/reviewer/approver
-pipeline. Worker and approver tested the actual committed candidate; reviewer and
-reporter write denials preceded callbacks. Explicit operator queued inputs may
+or automatic model substitution occurs. Account windows belong to that provider
+on its host; absent reviewer usage remains unknown. Explicit operator queued inputs may
 run while automatic delivery is paused. See README for setup, release delivery
 and measured limits; custom profiles carry no full support claim.

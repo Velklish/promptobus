@@ -1,6 +1,8 @@
 # BB participant transitions: Stop, resume, fresh phase and archive
 
-Proposed internal interface; owner review pending. Source: `791d9bdd7b1b28cba8bb121ea3cdf3825d70763f`. The strongest reason for one module is a race: by the time a queued resume reaches the front, the operator may already have stopped the participant again. Reading the epoch there instead of at command entry would give the *older* resume permission to undo the newer Stop.
+Proposed internal interface, pending owner review. An asynchronous Stop can
+race a resume or child registration. Keep transition ordering in the runtime
+that owns the queue. This proposal does not define the public API.
 
 ## Interface and ownership
 
@@ -10,7 +12,7 @@ The concrete BB module owns transition ordering. Keep fresh-grant validation, pr
 
 The per-thread promise queue is local to the plugin instance, not a durable lock. Retain one shared queue for transitions, child launch/registration under the parent and paused-notification reconciliation in `recovery run`. Offer those two collaborators concrete parent operations; do not hand command handlers a general `withTransition` primitive. On reload only persisted bindings, intent, delivery/epoch and SDK observations survive. The host journal remains canonical and BB owns the environment.
 
-## Current ordering on the source revision
+## Transition constraints
 
 The source for these paths is the registered commands and `withParticipantTransition`, `stopWithChildNotifications`, `syncChildNotifications`, `resumeDelivery` and `sendPhaseAssignment` in [`runtime.ts`](../../integrations/bb/runtime.ts).
 

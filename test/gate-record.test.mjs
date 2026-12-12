@@ -264,18 +264,48 @@ test('entries on another tree are history, and the line counts the tree it is ab
 const protocol = readFileSync(path.join(ROOT, 'docs/reference/04-protocol.md'), 'utf8');
 const glossary = readFileSync(path.join(ROOT, 'docs/GLOSSARY.md'), 'utf8');
 const handoffDoc = readFileSync(path.join(ROOT, 'docs/reference/03-cli.md'), 'utf8');
-test("the protocol, the glossary and the hand-off section state the count in the preamble's words", () => {
+test('the gate record example counts the latest exit per command and reports verification separately', () => {
+  const section = protocol.split('### The gate record\n')[1].split('\n### ')[0];
+  const example = JSON.parse(section.split('```json\n')[1].split('\n```')[0]);
+  const records = example.map((entry) => ({ ...ABOUT, by: 'worker:example', ...entry }));
+  assertRecord(doc(...records), true);
+  const gates = gateAggregate(records, ABOUT);
+  const checks = records.filter((entry) => entry.kind === 'verification');
+  assert.ok(gates.agrees);
+  assert.ok(checks.length && gates.gates && gates.green < gates.gates);
+  assert.ok(new Set(records.map((entry) => entry.command)).size < records.length, 'repeated command');
+  const output =
+    section
+      .split('```')[2]
+      .split('\n\n')
+      .find((part) => part.includes('`gates ')) ?? '';
+  assert.doesNotMatch(output, /\b(?:not|never|incorrect)\b/i);
+  assert.ok(output.includes(`gates ${gates.gates}, green ${gates.green}`));
   assert.ok(
-    protocol.split(GATE_LINE_COUNTS).length - 1 === 2 &&
-      protocol.split(GATE_LINE_VERIFICATION).length - 1 === 2 &&
-      glossary.includes(GATE_LINE_COUNTS) &&
-      glossary.includes(GATE_LINE_VERIFICATION) &&
-      handoffDoc.includes(GATE_LINE_COUNTS) &&
-      handoffDoc.includes(GATE_LINE_VERIFICATION) &&
-      schema.$defs.record.properties.kind.description.includes(GATE_LINE_COUNTS) &&
-      schema.$defs.record.properties.kind.description.includes(GATE_LINE_VERIFICATION),
-    `protocol ${protocol.split(GATE_LINE_COUNTS).length - 1}`,
+    output.includes(`verification ${checks.length}, green ${checks.filter((entry) => entry.exit === 0).length}`),
   );
+  assert.match(section.replace(/\s+/g, ' '), /(?:missing|absent) `kind` (?:means|defaults to) `gate`/i);
+});
+
+test('the hand-off and glossary point to the gate rule shared by the schema and preambles', () => {
+  const definition = glossary.split('\n').find((line) => line.startsWith('| kind |'));
+  assert.match(definition, /reference\/04-protocol\.md#the-gate-record/);
+  assert.match(definition, /[.] (?:defaults to|omission means) `gate`/i);
+  assert.match(definition, /`verification` (?:entry )?(?:reports|lists) [^|.]*separately/i);
+  const handoff = handoffDoc.split(/\n\s*\n/).find((part) => part.includes('`gates-<worker slug>.json`'));
+  assert.ok(handoff.includes('04-protocol.md#the-gate-record'));
+  assert.ok(handoff.includes('04-protocol.md#the-handover-record'));
+  assert.ok(
+    protocol.split('### The result hand-off')[1].split('### The gate record')[0].includes('](#the-gate-record)'),
+  );
+  const kind = schema.$defs.record.properties.kind;
+  assert.deepEqual(kind.oneOf.map((branch) => branch.const).sort(), ['gate', 'verification']);
+  assert.ok(!schema.$defs.record.required.includes('kind'));
+  const description = kind.description;
+  for (const field of ['gates N, green M', '`tree`', '`dirty`', '`command`', '`verification`']) {
+    assert.ok(description.includes(field) && GATE_LINE_COUNTS.includes(field), field);
+  }
+  for (const summary of [GATE_LINE_VERIFICATION, description]) assert.ok(summary.includes('verification K, green L'));
 });
 
 // The size bound is the whole answer to "small enough to read", and nothing else in the

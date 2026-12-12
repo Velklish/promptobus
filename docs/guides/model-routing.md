@@ -2,11 +2,9 @@
 
 Run `promptobus models --role worker --refresh` to see the inventory, exclusions and evidence before a launch. Add `--json` for the decision document. Use `--no-probe` to read cached data without contacting clients or importing history. BB continues to require explicit selection.
 
-<a id="the-catalog-file"></a>
-
 ## The overlay to copy
 
-Save a policy in `~/.promptobus/model-routing.json` or the workspace's `.promptobus/model-routing.json`. Replace the example ID with a model your subscription covers. Run `promptobus models validate`.
+Save a policy in `~/.promptobus/model-routing.json` or the workspace's `<promptobusHome>/model-routing.json`. Replace the example ID with a model your subscription covers. Run `promptobus models validate`.
 
 ```json
 {
@@ -30,15 +28,13 @@ Allow lists intersect and deny lists accumulate. For each limit threshold the lo
 
 Each client has its own `account` settings. Coverage lists intersect. OpenCode combines `denySuffixes` across layers and accepts a positive integer `allowance.monthlyTokens`. Relative `capacity` values merge by window kind (session, weekly, monthly). Each multiplier must be positive and at most one billion. The smallest live cap for each harness applies. Each fresh launch reserves a seat under the task lock for every new assignment with a configured cap. The default `nearLimit.usedPercent` warns at 80 and `nearLimit.excludeAtUsedPercent` blocks at 90.
 
-Validate a policy layer through the host. Import `routingDiagnosis` from `promptobus/integration` and call `await routingDiagnosis(host)`, or import `runPromptobus` from `promptobus/cli` and call `await runPromptobus(['models', 'validate'], { host })`. The package does not export a pure validator.
-
-<a id="re-rating-a-row"></a>
+See the [Host example](../reference/02-host.md#model-routing-paths) to diagnose a policy or validate it from a consumer.
 
 ## Starting and learning
 
-A permitted client default starts the first assignment. When several clients qualify or the default is missing, choose once with `promptobus models initial --harness codex --model example --effort high`. The CLI remembers the starting choice per project and step. Explicit choices apply to one launch. For an explicitly named Claude or OpenCode model without a per-model list, you may request a driver-supported effort. OpenCode also verifies the variant with the holder before sending a prompt. Automatic selection can reuse that explicit initial choice. Without one it never fills in an unreported level. A selection alone carries no quality evidence.
+Automatic selection tries confirmed evidence, a saved starting choice and then a unique eligible client default, in that order. If none resolves the choice, choose once with `promptobus models initial --harness codex --model example --effort high`. The CLI remembers the starting choice per project and step. Explicit choices apply to one launch. For an explicitly named Claude or OpenCode model without a per-model list, you may request a driver-supported effort. OpenCode also verifies the variant with the holder before sending a prompt. Automatic selection can reuse that explicit initial choice. Without one it never fills in an unreported level. A selection alone carries no quality evidence.
 
-The first successful inventory establishes a baseline. Later discoveries appear first in the offer. Reordering, outages and additional efforts do not reset it. Accept on a terminal to use that choice once. Silence and unattended runs keep the known choice. Decline with `promptobus models decline --harness codex --model example`. The CLI never launches an extra trial.
+The first successful inventory establishes a baseline per harness. Later discoveries appear first in the offer. Reordering, outages and additional efforts do not reset it. Accept on a terminal to use that choice once. Silence, the five-second timeout and unattended runs keep the known choice. An explicit no suppresses further offers of that model. A decline also removes it from automatic selection. An explicit `models initial` can restore it. Use a model ID from your inventory in both commands. Decline with `promptobus models decline --harness codex --model example`. The CLI never launches an extra trial.
 
 Use `promptobus models history` to inspect attempts. `done` records participant generations automatically. Record a confirmed decision for a task with the participant address, work ID and reviewed revision.
 
@@ -47,19 +43,24 @@ promptobus models feedback --task example --participant worker:edit --work chang
 promptobus models feedback --attempt ID --work change --revision b --outcome corrected --previous EARLIER_ID
 ```
 
-Use `first` for acceptance on the first attempt, `rejected` for a quality refusal and `unknown` to withdraw a judgement. Use the original `--attempt` to correct a decision. A second turn by the same performer cannot add another vote for that work, revision and role in the same project and task. Feedback retains the step and the role it performed. A linked correction credits the performer of the new revision. BB logical acceptance records verified changes and acceptance for a bound producer. A result, delivery, cancellation or infrastructure failure alone leaves quality unknown. Assess reviews only from a separate decision about the review.
-
-<a id="the-resolver-one-decision-and-the-three-rules-that-shape-it"></a>
+Use `first` for acceptance on the first attempt, `rejected` for a quality refusal and `unknown` to withdraw a judgement. Use the original `--attempt` to correct a decision. A second turn by the same performer cannot add another vote for that work, revision and role in the same project and task. Feedback retains the step and the role it performed. A linked correction credits the performer of the new revision. Supply the earlier `changes` attempt for the same project, task, work, step and role with a distinct revision. Withdrawing the earlier verdict unlinks its correction. BB logical acceptance records verified changes and acceptance for a bound producer. A result, delivery, cancellation or infrastructure failure alone leaves quality unknown. Assess reviews only from a separate decision about the review.
 
 ## Comparing candidates
 
 The CLI matches the exact harness, model, effort and step, plus `--complexity low|medium|high` when supplied. Within 90 days each 30 days halves the influence of a result. Five confirmed local observations for a candidate switch its comparison to this project. Ranking requires at least three confirmed observations and more evidence of first-pass success than of changes and refusals. First-pass acceptance counts more than a correction. Changes and quality refusals count against the attempt. The resolver adds two neutral observations to reduce the influence of small samples. It prints counts and scope instead of a predicted probability.
 
-`--prefer reliability` keeps the strongest evidence first. The default compares completion time then allowance among reliable near ties. `--prefer speed` prefers shorter completion and `--prefer economy` considers remaining allowance until reset first. The internal comparison includes peers at or above 0.6 within 0.05 of the leader. Time and tokens use medians through linked corrections. Missing measurements stay unknown. Token comparisons require the same labelled subscription. A shared account delta cannot measure a participant's spend.
+`--prefer reliability` keeps the strongest evidence first. The default compares completion time then allowance among reliable near ties. `--prefer speed` prefers shorter completion and `--prefer economy` considers remaining allowance until reset first. The internal comparison includes peers at or above 0.6 within 0.05 of the leader. Time and tokens use medians for accepted work, including each earlier `changes` attempt in the chain. A missing component makes that total unknown. Compare time only when all peers have it. For cost, compare remaining capacity per day until reset when every peer has a pace. Otherwise, or on equal pace, compare tokens only if all peers have totals on the same labelled subscription. The subscription key includes the harness. A change of subscription within a correction chain invalidates its token total. A shared account delta cannot measure a participant's spend.
+
+| Account evidence | End percentage for the recorded window | Token comparison |
+|---|---|---|
+| Same label, fresh matching window | Measured | Requires complete totals |
+| Same label, stale window | Unknown | Requires complete totals |
+| Different label | Unknown | Unavailable |
+| No label at either end, fresh matching window | Measured | Unavailable |
 
 ## Connecting local sources
 
-Run `promptobus models connect --source codex` once per machine for each source you choose. Use `disconnect` with the same flag to stop reading it. Routing and history commands collect increments locally. No daemon reads conversations. The readers parse structured records, ignore prose and code and retain opaque project and session keys. No learned data is uploaded.
+Connect only with the user’s permission. Run `promptobus models connect --source codex` once per machine for each source you choose. Use `disconnect` with the same flag to stop reading it. Disconnecting leaves existing observations in place. Routing and history commands collect increments locally. Attempts and import cursors older than 90 days expire. A write persists the cleanup. No daemon reads conversations. The readers parse structured records, ignore prose and code and retain opaque project and session keys. No learned data is uploaded.
 
 | Source | Local input | Evidence boundary |
 |---|---|---|
@@ -77,217 +78,23 @@ With no environment override the readers use the client's standard home. Existin
 
 Source: `lib/model-routing/adapter-claude.ts`.
 
-Claude Code availability adapter: what the account can do with the `claude`
-binary on this machine, right now. The verdict shape and the rules it answers
-under are the contract ([model-routing.ts](../../src/model-routing.ts)); this
-file is only the harness half of it.
-
-The probe takes two reads and no model turn. Binary and version come from the host
-(`resolveToolBin`) — ADR-005 says an adapter reports `binary_missing` from its
-verdict rather than searching `PATH` itself — and auth comes from `claude auth
-status --json`, the one non-interactive check the binary offers today.
-Measured 2026-09-05 on `claude` 2.1.251: three runs, 0.86 / 1.17 / 1.36 s wall,
-exit 0, a JSON object whose `loggedIn` boolean is the one field the adapter reads.
-
-**The auth check is spawned asynchronously.**
-The preflight runs the adapters together and holds ONE budget beside them, as a
-timer racing their promises. A `spawnSync` here would block the event loop for
-its whole run, so that timer could not fire while this adapter worked and each
-blocking adapter would get the full budget again after its neighbours — the
-ceiling of the run would become their sum, which is the opposite of what
-`timeoutMs` promises. So: `spawn`, a deadline taken as the first line of the
-probe, and a kill of our own when it passes. The suite watches this with a
-check that a timer scheduled beside the probe still fires while it runs.
-
-**Nothing here runs `claude` with a bare word.** An unrecognised word after the
-binary name is not an unknown subcommand — it is taken as a PROMPT, and a probe
-that guessed at one would start a paid turn on the person's plan. So the argv is
-a subcommand `claude --help` lists with flags `claude auth status --help` lists,
-and a probe that wants a new fact reads those helps first.
-
-**The inventory is not a binary listing.** The binary publishes no model list at
-all: no `models` subcommand and no `--list-models` (measured 2026-09-05 by the
-catalog track on the same build). Its help text publishes `--model` aliases;
-the driver supplies the full model IDs it accepts and those aliases. Its lift
-default does not establish a client preference. The static inventory is independent of the binary's version label;
-actual CLI/API unavailable-model errors remain authoritative.
-These facts arrive as an argument because the driver owns them beside its
-lift default; the adapter cannot import the private driver through the registry
-([promptobus-adapter.test.mjs](../../test/promptobus-adapter.test.mjs)).
-
-The host's version field has the same telemetry boundary:
-
-<!-- quote:../reference/02-host.md -->
-```markdown
-The version label is telemetry; it does not filter Claude's static inventory or admit requested effort.
-```
-<!-- /quote -->
-
-**Where the tier and the windows come from, measured 2026-09-06 on 2.1.251.**
-[ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md): the
-source Claude Code's own `/usage` command reads is reachable with the
-credentials the CLI already holds, and costs no turn. Measured 2026-09-06.
-
-  • **the tier is offline.** The credential record — a keychain generic
-    password on macOS, `~/.claude/.credentials.json` elsewhere — carries
-    `rateLimitTier` beside the token, so `{ name, source: 'credentials' }` needs
-    no request at all. `/api/oauth/profile` is asked for it ONLY when the record
-    names none, and then the source is `probe`;
-  • **the windows are one GET.** `/api/oauth/usage` answers `limits[]`, whose
-    rows are `session`, `weekly_all` and `weekly_scoped` — the last one a
-    per-model weekly row that names its model by DISPLAY name. The lengths are
-    the kinds' own (five hours, seven days) and `percent` is the used share.
-
-So `available` is reachable now, and the word keeps its meaning: auth, model AND
-limit confirmed. A logged-in account whose limit could not be read is still
-`unknown` / `quota_unknown`, which leaves the remaining allowance unknown. An unreadable login check returns `probe_failed`. Cached inventory cannot confirm a login.
-
-**The token is read, used once as a header, and never written or refreshed.**
-`refreshToken` is not even parsed out of the record — `credentialRecord` below
-picks three fields and no more — and a token past its `expiresAt` answers
-`quota_unknown` with the tier still
-reported — never a refresh, because refreshing rotates the person's credentials
-under Claude Code's feet. Nothing token-shaped reaches a verdict, a message or
-the cache.
-
-**The keychain read and the HTTP call arrive as parameters**, the way the Codex
-adapter takes its launch context: `claudeAvailability` defaults them to the live
-implementations, and the suite hands in its own — so no test touches the network
-or the person's keychain, and the seam is the same one the binaries already use.
-
-What of the auth answer reaches the verdict is ONE boolean. The same JSON also
-carries an email address, an organisation id and its name, and none of them may
-travel: `message` is the only free-text field that reaches disk, and the cache
-promises to hold no email and no open account id.
+The [Claude probe](../reference/03-cli.md#claude-code-what-its-adapter-asks) checks authentication and usage without a turn. See the [inventory rules](#claudeavailability--the-adapter-a-driver-declares-as-availability) for the distinction between a listed model and one the client accepts.
 
 ### Cursor adapter: what the probe reads
 
 Source: `lib/model-routing/adapter-cursor.ts`.
 
-Cursor availability adapter: what the locally logged-in Cursor account can do
-right now. The driver ([driver-cursor.ts](../../lib/driver-cursor.ts)) declares it as
-`availability`, the preflight ([preflight.ts](../../lib/model-routing/preflight.ts)) runs it, and the
-verdict it answers is one harness entry of the availability snapshot.
-
-Two binary calls and nothing else: `status` for auth, `models` for the
-inventory. Neither starts a session, neither writes, and neither touches the
-availability cache — the cache is read and written around this module.
-Everything about a RUNNING Cursor participant — the tmux pane, `persist`, the
-transcript — lives one floor below in [cursor-persist.ts](../../lib/cursor-persist.ts)
-and is none of this file's business: an adapter answers about the ACCOUNT,
-before any session exists.
-
-**The quota source is not the binary — it is the dashboard's own call.** The
-binary names no limit. A spike on 2026-09-06, recorded in
-[ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md), showed
-`POST <backendUrl>/aiserver.v1.DashboardService/GetCurrentPeriodUsage`
-answers the account's billing cycle with the CLI's own token, and costs no turn.
-So a successful probe is `available` now — auth, model AND limit confirmed — and
-every path where the limit could not be read is still `unknown` /
-`quota_unknown`, which leaves the remaining allowance unknown.
-
-**One cycle, two pools, and that is the shape the harness has.** The answer
-carries ONE window — `billingCycleStart` to `billingCycleEnd` — and two
-percentages inside it: `autoPercentUsed` for Cursor's own models, which the
-answer lists in `autoBucketModels`, and `apiPercentUsed` for named third-party
-models. ADR-005 writes that as two windows of the same length with a pool
-scope each: the `auto` pool names the ids it covers, and the `api` pool names
-none because it is the complement and a list of everything else is not a fact
-any harness stated.
-
-**`autoBucketModels` is not the only place Cursor says which pool a model is
-billed to, and it is not the current one.** Measured on the owner's account on
-2026-09-06: one turn on `cursor-grok-4.6-medium` moved `autoPercentUsed` and
-not `apiPercentUsed`, while the bucket list named `grok-4.5` and no `grok-4.6`
-before or after. `POST <backendUrl>/aiserver.v1.DashboardService/GetAggregatedUsageEvents`
-states the same thing per model — `tier: 2` is the Auto bucket, `tier: 1` the
-api pool — for every model with an event this cycle, so the `auto` scope is the
-UNION of the two, and a model with neither a row nor a bucket entry stays in
-`api`. That third call is optional in the way the policy call is: without it
-the bucket list is the whole answer, which is what this adapter did before —
-though a live hang on it drains the shared budget and costs the policy call's
-note as well.
-
-**The token is read and never written.** `cursor-access-token` in the keychain
-FIRST — that is the credential the spike measured this call answering — and
-`CURSOR_API_KEY` in the environment only as a fallback, because nothing
-measured says DashboardService accepts an API key at all. Which of the two was
-used travels with the token, and it decides what a refusal means.
-`cursor-refresh-token` is never asked for. `~/.cursor/cli-config.json` is read for ONE field, the backend URL — the
-same file carries the account's address and ids, and nothing here parses them.
-The token reaches one `Authorization` header and no verdict, message or cache
-file.
-
-**The keychain read and the POSTs arrive as parameters**, the way the Codex
-adapter takes its launch context: `cursorAvailability` defaults them to the live
-implementations, and the suite hands in its own, so no test touches the network
-or the person's keychain.
-
-Both commands print ANSI colour even when stdout is not a terminal (measured
-2026-09-05 on `cursor-agent` 2026.09.02-c22c1a3), so everything is stripped
-before it is looked at.
-
-**Nothing read here reaches `message`.** `status` prints the account address
-on success; the adapter counts and classifies, and writes its own diagnosis.
-The verdict `message` is the only free-text field that reaches the cache file.
+Check [Cursor status and usage](../reference/03-cli.md#cursor) separately. A successful login can leave quota unknown. Inspect the model's pool before concluding that a spent window rules it out.
 
 ### Codex adapter: what the probe reads
 
 Source: `lib/model-routing/adapter-codex.ts`.
 
-Codex availability adapter: what the account can do with `codex` right now,
-answered from a fresh `codex app-server --stdio` that is closed again without a
-thread and without a turn.
-
-**Why a second gate at all.** The start path in [codex-session.ts](../../lib/codex-session.ts)
-already refuses a lift on a spent limit, but it refuses INSIDE the lift, after
-the holder process, the socket and the thread are being set up. The resolver
-needs the same fact BEFORE it picks a harness, and it must be able to ask about
-three harnesses at once for less than the price of one lift. So the two gates
-stay two, and what they share is the reading of the protocol
-(`rateLimitReached`, `listedModels`), not a copy of it.
-
-**Where the limit comes from, measured on codex-cli 0.146.0.** The
-`account/rateLimits/updated` notification the start path waits for does NOT
-arrive after `initialize` alone — waits of 10 s and 30 s on a live account saw
-only `remoteControl/status/changed`. It is a request that answers:
-`account/rateLimits/read` is in the binary's own method list and replies at once
-with the same snapshot. So the request is the source, and the bounded wait for
-the notification stays as the path for a binary that does not have the method —
-the shape the brief for this task described, kept where it still applies.
-
-When the fallback notification does arrive, the holder's debug journal records `debug event account/rateLimits/updated payload=<full JSON>`, while the session record keeps the latest payload as `rateLimits`. A live 0.164.0 worker notification carried nested `rateLimits.primary.windowDurationMins: 10080` ([captured payload](../../test/fixtures/codex-app-server/0.164.0/README.md)); the missing-method fallback itself remains unmeasured because this binary supports `account/rateLimits/read`.
-
-**Two neighbouring methods this file must never call.** `getAuthStatus` answers
-`{ authMethod, authToken, requiresOpenaiAuth }` — it would be a crisper auth
-signal and it hands back a TOKEN, and this module's `message` is the one free
-text that reaches disk. `account/read` answers the account E-MAIL beside the
-plan. The verdict is built from limits and model names, and neither of those
-two is asked.
-
-**That is why the tier is read where it is.**
-`account/read` would name `planType`, but the same
-field is already inside the answer to `account/rateLimits/read`, which this
-probe makes anyway (measured on codex-cli 0.146.0, and the spike document has
-the shape). So the tier is taken from the call already being made, and the call
-that would hand over an address is still not made at all: one fewer request,
-one fewer thing that could put an identity in front of a module whose whole job
-is to keep one off the disk. A snapshot that names no `planType` reports no
-tier, which is what "the harness names no plan" means.
-
-**Stderr is not a channel here.** app-server writes
-`ERROR codex_models_manager::cache: failed to load models cache: missing field
-'base_instructions'` on a perfectly good run, so a probe that read stderr as a
-verdict would call a working account broken. The child gets no stderr pipe at
-all: what is not connected cannot be misread.
+The [Codex probe](../reference/03-cli.md#codex-availability) requests limits and models without starting a thread. Check the duration of a window before interpreting its label. The [0.164.0 fixture](../../test/fixtures/codex-app-server/0.164.0/README.md) documents a hidden-model turn. Hidden rows remain excluded by the resolver.
 
 ### OpenCode adapter: what the probe reads
 
-`opencodeAvailability` (`lib/model-routing/adapter-opencode.js`) reads the binary, the model list, and local usage. It does not start a session, and it does not read a server quota. Auth stays with the lift: a version line still means the binary answered.
-
-**The windows are a local estimate against an allowance you declare.** `opencode stats` has no 5-hour flag. The probe asks `--days 0` for today and `--days 7` for the week, both with `--models --json`. The text table truncates ids (measured on opencode 2.0.20, 2026-10-29), so JSON is the parse. Token totals are input, output, reasoning, and both cache fields, which matches the tokens column of the text table. A named row with a missing or non-numeric part fails the parse. Each model gets a `session` window of 18000 seconds and a `weekly` window of 604800 seconds. Used percent is the period's tokens over 20 percent of `account.opencode.allowance.monthlyTokens` for the short window, and over 50 percent for the week. There is no default allowance. Missing percentages remain unknown. A local-estimate window has no confirmed reset, so it cannot enter pace comparisons.
-
-**Free and contributor ids are excluded even when named.** A model id ending in `-free` or `-contributor` carries `off-allowance`. The resolver denies that flag even when the overlay does not name it. `account.opencode.denySuffixes` adds further suffixes.
+[OpenCode](../reference/03-cli.md#opencode-what-its-adapter-asks) marks local usage windows with `local-estimate`. Set `account.opencode.allowance.monthlyTokens` for percentages. A binary version confirms neither login nor quota.
 
 ### Participant telemetry: the collecting half
 
@@ -319,13 +126,9 @@ those retained percentages as a new end measurement.
 
 The Codex rollout is not a throughput-sidecar producer. At close, telemetry reads usage only from the exact recorded session log: Codex cumulative `event_msg.token_count.info.total_token_usage`, or Claude's distinct `assistant.message.usage` records. A Codex teamlead's root address uses its child orchestrator's registry entry after reciprocal journal and exact session ownership checks. Same-harness relifts preserve distinct session identities in private telemetry history, including both linked teamlead records; a reviewer rebind freezes that history on its own generation. Missing identities, logs or boundaries leave counts null with a sanitized reason. See [Participant telemetry](../reference/03-cli.md#participant-telemetry) for the token fields and `stats` report.
 
-The normalized Codex usage records are fixtures of [0.146.0](../../test/fixtures/codex-app-server/0.146.0/TokenUsage-0.146.0-2026-09-12.json) and [0.156.1](../../test/fixtures/codex-app-server/0.156.1/TokenUsage-0.156.1-2026-09-25.json). On codex-cli 0.156.1, `token_usage_record` also carries output tokens and `task_complete` carries `duration_ms` and `time_to_first_token_ms`. A fresh one-response turn on 2026-09-25 had 10 output tokens, 4717 ms duration and 4329 ms to first token. A second fresh turn had 39 output tokens, 12142 ms duration and 3850 ms to first token; the 8292 ms difference included a measured 2881 ms wait for a `sleep 3` command and a later model response. Neither the full duration nor the difference is model-active generation time, so usage logs remain excluded as throughput evidence. Claude's usage records have the same gap; Cursor supplies output tokens without a generation duration. A rate computed from turn wall time is not a model-active throughput observation. No stable bus-facing observation supplies model-active time or a direct rate.
+The normalized Codex usage records are fixtures of [0.146.0](../../test/fixtures/codex-app-server/0.146.0/TokenUsage-0.146.0-2026-09-12.json) and [0.156.1](../../test/fixtures/codex-app-server/0.156.1/TokenUsage-0.156.1-2026-09-25.json). On codex-cli 0.156.1, `token_usage_record` also carries output tokens and `task_complete` carries `duration_ms` and `time_to_first_token_ms`. Turn duration includes tool waits. Neither subtracting time to first token nor dividing output tokens by wall time establishes model-active throughput. Claude lacks that timing too, and Cursor supplies output tokens without generation duration.
 
-At close, `telemetryRecords` projects the journal-only timing before cleanup: `idleSec` covers mailbox wait intervals and `deliveryLatencySec` covers canonical message timestamp to mailbox-taken delivery. The typed `promptobus/telemetry` entry exposes `telemetryStats(host).summary`, which groups persisted rows by opaque task key and role, reports wall-clock time and bus traffic as `busMessages`, and names the role with the largest wall-clock total as `bottleneckRole`. Run-wide quota deltas stay in `quotaEvidence` with harness/window coverage; `quotaCostPercent` remains null for every role, with `ambiguous`/`unavailable` state when overlap or incomplete evidence prevents attribution, and `ambiguous` is derived only from validated measured quota coverage; a same-harness record without a matching window counts as unavailable, malformed windows contribute no quota evidence, and an absent or invalid scope is never treated as account-wide. Per-role numeric fields require complete record coverage, and an incomplete wall-clock field leaves `bottleneckRole` null.
-
-Each new record names the step beside its catalog role. A saved routed role survives a later change to the step's kind. Older records without `step` use the recorded role.
-
-These fields are descriptive run evidence, not model-active time or money. Missing timing or quota evidence is `null`/`unavailable`, and the summary does not invent a model-turn count or attached-session spend; rows survive task-journal pruning.
+See [Participant telemetry](../reference/03-cli.md#participant-telemetry) for timing coverage, subscription matching and the limits of account data. A record retains the step and its role at launch. Readers use the recorded role when the step is absent.
 
 Task and participant keys are opaque digests, not session identities. The task key exists so
 records of one run can be told from records of another, and the slug a
@@ -424,7 +227,7 @@ with a known reset time, so a plan upgrade can restore availability before that
 time. A failed recheck keeps the exhaustion. A reset-less exhaustion is sticky
 ([cache.ts](../../lib/model-routing/cache.ts)).
 
-**`--dry-run` without `--refresh` never probes.** It keeps a live timed
+**`--dry-run` never probes, even with `--refresh`.** It keeps a live timed
 exhaustion from the cache even when a routed lift would recheck that exhaustion.
 A dry run answers without starting harness binaries or waiting on probes.
 A harness with no live entry then reports `unknown` /
@@ -435,26 +238,7 @@ and knows nothing about argv.
 
 #### Killing a probe's child: why three lines and not one
 
-The Claude Code, Cursor and Codex adapters end a timed-out launch the same way.
-**The kill alone does not end the wait.** `close` fires when the last
-stdio pipe closes, not when the child dies, so a grandchild holding the inherited
-pipe keeps the probe pending long after the signal. Measured live on 2026-09-05
-against a `#!/bin/sh` wrapper whose `sleep 5` held the pipe: a 300 ms deadline gave
-the right verdict 5.2 s late — exactly the overshoot the deadline exists to prevent.
-
-So each adapter does three things, and they are three different jobs. It ANSWERS at
-the deadline, which is the timing the check is about. It `destroy`s the pipes and
-`unref`s the child handle, so a process the harness left behind cannot hold the
-event loop open after the run is over. And the signal is `SIGKILL`, not `SIGTERM`:
-the budget is already spent by the time the timer fires, and a child that ignores a
-polite signal would spend the rest of the run's ceiling on top of it. Either of the
-first two would incidentally unstick the other's symptom, which is why deleting one
-as redundant reads as safe and is not.
-
-A signal the mechanism did not send is a different fact again: a crash or a person's
-`kill`, never the budget. Reporting it as `probe_timeout` would hide a harness that
-dies on every probe behind a code that reads as "the machine was busy", so the
-adapters carry their own `timedOut` flag, set by their own timer and by nothing else.
+A descendant can keep inherited stdio open after the child exits. At the deadline the Claude Code, Cursor and Codex adapters settle the probe, destroy the pipes, unref the child and send `SIGKILL`. Only the adapter's own timer sets `timedOut`. An external signal does not count as a timeout.
 
 <!-- quote:../reference/03-cli.md -->
 The Codex and Cursor timeout fixtures require a descendant's readiness receipt
@@ -477,44 +261,26 @@ Source: `lib/model-routing/cache.ts`.
 The availability cache keeps the last snapshot between commands so that a routed
 `spawn` does not have to re-probe every harness each time.
 
-**This file is the disk boundary of routing, and it is the one new file that can
-leak.** Two rules hold it, and both are gates rather than intentions:
+Writes use mode `0600` and atomic rename. `snapshotEntry` projects the fields in [the snapshot schema](../../schemas/model-routing/snapshot.schema.json), excluding credentials and open account identifiers.
 
-  • mode `0600` and a temp-file-plus-rename write — a parallel reader never sees
-    a truncated file, and a process that dies mid-write leaves the previous one;
-  • a verdict is PROJECTED onto the closed snapshot shape before it reaches
-    disk. `snapshotEntry` copies the declared fields and nothing else, so a
-    token, an email or an open account id an adapter put beside them does not
-    travel. The shape is not this file's invention — it is
-    `schemas/model-routing/snapshot.schema.json`, whose every object is closed
-    precisely so that a document carrying such a field stops validating.
+The Host selects the cache with `routingPaths().cacheFile`. The standalone default is `~/.promptobus/model-routing/cache.json`. Within a harness, `accountEntry` matches the opaque subscription key, including its absence. `replaceAccount` preserves live entries for other subscriptions under `otherAccounts`. See [account policy](#the-overlay-to-copy) before switching logins.
 
-The file is named by the host (`routingPaths().cacheFile`) and is account-scoped:
-auth, model inventory and the remaining limit belong to the account the harness
-binary is logged into, and the same account is reached from every checkout on
-the machine. `promptobusHome()` — the per-workspace task store — is not used
-here at all.
+After expiry, a cache-only read cannot confirm availability. The resolver can still use the last measured percentage. Check the timestamps on the inventory and each window in the cache. A failed probe can leave those readings older than the harness entry. Run `promptobus models --refresh` to probe again.
 
-It carries no account key. v1 assumes ONE locally authenticated account per
-harness (ADR-005), so there is nothing to tell apart; the snapshot schema keeps
-a `fingerprint` slot for the day that changes, and the rule that comes with it
-is that the key must be opaque and one-way.
+This example compares one stored harness entry with the result of reading it after expiry without a probe.
 
-**Expiry makes availability unknown but preserves the readings.** If the cache
-entry expires and no probe runs, preflight returns `unknown` / `stale_cache`.
-It retains the last model inventory and window readings, where present, with
-their original `checkedAt` timestamps (and thus their original age), and labels
-their source `cache`, not `probe`. The resolver can still use a retained measured
-percentage; it is a last-known reading, not fresh telemetry or confirmation of
-current availability.
-
-To check the age of a reading, inspect the harness entry’s `checkedAt` in
-`cache.json`. Run `models --refresh` to request a new reading. If the probe
-fails, check the timestamp before relying on any retained usage data.
-
-
-
-
+| Field | Stored entry | Expired, no probe |
+| --- | --- | --- |
+| `state` | `available` | `unknown` |
+| `reason` | `null` | `stale_cache` |
+| `source` | `probe` | `cache` |
+| `checkedAt` | `2025-01-01T10:00:00.000Z` | `2025-01-01T10:00:00.000Z` |
+| `models[0].model` | `example` | `example` |
+| `inventorySource` | `probe` | `cache` |
+| `inventoryCheckedAt` | `2025-01-01T09:55:00.000Z` | `2025-01-01T09:55:00.000Z` |
+| `windows[0].usedPercent` | `40` | `40` |
+| `windows[0].source` | `probe` | `cache` |
+| `windows[0].checkedAt` | `2025-01-01T09:58:00.000Z` | `2025-01-01T09:58:00.000Z` |
 
 ### The routing contract types
 
@@ -589,7 +355,7 @@ of that harness.
 A model scope may arrive without `models`: the adapter holds the driver's
 dictionary and could not resolve the harness's display name to ids. That
 window stays — it is printed for a person and binds nothing — and the resolver
-matches by exact id, so it never guesses a family (ADR-005). An `auto` pool
+matches by exact id, so it never guesses a family. An `auto` pool
 without its list is the other way round: the harness publishes that list, so
 its absence is an adapter fault and the window goes. An `api` pool carries no
 list at all, being the complement, and one attached to it is dropped with the
@@ -608,10 +374,7 @@ The inventory ids the `auto` pool covers.
 
 `autoBucketModels` names FAMILIES — `composer-2.5`, `cursor-grok-4.6` — while
 the inventory names ids with the effort level and the speed tier baked into
-them (`cursor-grok-4.6-xhigh-fast`). ADR-005 requires a scope that covers
-models to name them by id, because the resolver matches exactly and infers
-no family; so the family inference happens here, in the module that holds both
-lists, and what travels is ids.
+them (`cursor-grok-4.6-xhigh-fast`). The adapter expands families to exact inventory IDs before the resolver compares them.
 
 Two ways an id joins the pool through the bucket list, and the rule says
 which: the id is a bucket name, or it starts with a bucket
@@ -619,12 +382,7 @@ name followed by a hyphen. The hyphen is the whole of the second rule — withou
 it `vega` would claim `vegabond-3` — and a bucket name that matches no id
 contributes nothing rather than being carried as a guess.
 
-**And a third way, because the bucket list lags Cursor's own billing.**
-`tiered` is the set `autoTierModels` read off the aggregation, and an id in it
-joins the pool whatever the bucket list says. It is a UNION and never a
-subtraction: a model the bucket list names stays in the pool even with no event
-this cycle, because that list is the harness's own statement about the pool and
-an absent row is an absent measurement rather than a denial.
+The pool also includes exact IDs from [usage events](#autotiermodels--the-ids-cursor-billed-to-the-auto-pool-this-cycle-off-getaggregatedusageevents). Missing events never remove an ID supplied by the bucket list.
 
 An empty answer means no `auto` window at all: the schema requires the list on
 that pool, the harness publishes it, and its absence is this adapter's fault
@@ -642,7 +400,7 @@ A window whose `usedPercent` is not a number is left out.
 The length determines `kind`: seven days or longer is `weekly`; a shorter
 positive length is `session`. The `primary` and `secondary` names are retained as
 ids, not used to override a supplied duration. A window without a usable duration is left out of the snapshot:
-ADR-005 requires `lengthSec` for pace, and the adapter does not invent it.
+The snapshot requires `lengthSec` and the adapter does not invent it.
 Neither kind binds a model, so `scope` is `null`, the account.
 
 A snapshot that names no window at all but carries the numbers at its own top
@@ -657,29 +415,19 @@ from `windows`, while `reachedResetAt` still carries the exhaustion's reset.
 
 Source: `lib/model-routing/adapter-claude.ts`, `spentWindow`.
 
-The account-wide row that is spent, or `null` when none is.
+Only `session` and `weekly_all` can exhaust the account. A nonblank `locked_reason` suffices even on an inactive row. Otherwise the percentage must reach 100 and `is_active` must not be `false`. A `weekly_scoped` window applies only to matching models.
 
-**Account-wide only**, and that is a reading of ADR-005 rather than of the sentence "a window at 100 %". `exhausted` is a statement about the
-HARNESS — it takes every tuple on it out of routing — and a `weekly_scoped` row
-at 100 % says one model family is spent while the rest of the account runs. A
-spent scope travels as the window's own `usedPercent`, which is where the
-resolver reads it per tuple; a spent session or weekly-all window is the
-account, and that is this verdict.
+Each example supplies one row to `usageWindows` and `spentWindow`. The scoped example names Opus. A null result in the last column means no account exhaustion.
 
-**`is_active: false` on a percentage is not an exhaustion**, and this is the one
-place the flag is read. The paragraph above says the flag adds nothing to a
-WINDOW, and it does not — every window is carried and the pace is computed per
-tuple. It says something here: a row the harness marks inactive is one that is
-not binding the account right now, and reading a spent inactive row as
-`exhausted` would take every Claude tuple out of routing on a limit that is not
-being enforced. So a percentage exhausts only a row the harness has not marked
-inactive.
+| `kind` | `percent` | `is_active` | `locked_reason` | `usedPercent` | `spentWindow.id` |
+|---|---|---|---|---|---|
+| `session` | 100 | false | null | 100 | null |
+| `session` | 3 | false | plan_paused | 3 | session |
+| `weekly_all` | 100 | true | null | 100 | weekly |
+| `weekly_all` | 100 | absent | null | 100 | weekly |
+| `weekly_scoped` | 100 | true | null | 100 | null |
 
-`locked_reason` is a separate fact and is NOT qualified by the flag: it is the
-endpoint saying the account may not spend that row at all, which is a state
-rather than a moment, and an inactive locked row is still locked.
-
-### `usageWindows` — the usage answer as ADR-005 windows
+### `usageWindows` — Claude usage windows
 
 Source: `lib/model-routing/adapter-claude.ts`, `usageWindows`.
 
@@ -697,12 +445,7 @@ A `weekly_scoped` row takes its id from the model's display name, because two
 scoped rows would otherwise collide on `weekly` and the second would be dropped
 as a duplicate.
 
-**`is_active` is read by nothing here, and that is not an oversight.** It marks
-the row that binds RIGHT NOW, which is a question the snapshot does not ask an
-adapter: every window is carried. ADR-005 takes `remaining` as the largest
-`usedPercent` over the applicable windows and names the binding window per
-candidate tuple. A flag saying which row binds the account as a whole would be a
-second, coarser answer to a question two consumers already answer per tuple.
+The resolver compares the highest applicable unexpired percentage with the exclusion threshold, even for an inactive row. A projected window can therefore exclude a candidate without marking the account `exhausted`.
 
 ### `resolveBins` — resolve the binary of every harness about to be probed, BEFORE any adapter
 
@@ -746,23 +489,21 @@ Source: `lib/model-routing/adapter-claude.ts`, `claudeAvailability`.
 
 The adapter a driver declares as `availability`.
 
-`inventoryOf` returns the driver's static dictionary when the account is logged
-in. It lists full IDs and aliases independent of the binary's version
-label. The adapter passes the resolved version as an argument, but the shipped
-dictionary does not filter on it. Actual CLI/API unavailable-model errors remain
-authoritative. The driver supplies the function so the lift and probe read one
-dictionary.
+After login the adapter calls `inventoryOf` with the binary version. The probe and lift share the driver's dictionary.
+
+| Claude inventory | Source or effect |
+|---|---|
+| Static entries | `MODEL_IDS`, `MODEL_ALIASES`, `DEFAULT_MODEL` |
+| Version filter | No |
+| `DEFAULT_MODEL` implies client preference | No |
+| Unavailable-model conflict | CLI/API refusal wins |
 
 `scopeIds` is the second half of that dictionary: the display names the harness
 prints on a model-scoped limit row, and the ids each resolves to. It travels the
 same way and for the same reason — a copy inside this file would outlive a
 repin of the driver's own tables and go on naming an id nobody points at.
 
-`deps` is the seam for everything that leaves this process without being the
-harness binary: the keychain read and the two GETs. It defaults to the live
-implementations, so the driver declares the adapter exactly as it did; the suite
-passes its own, which is what lets every branch above be checked without a
-network or a person's keychain.
+`deps` supplies credential and HTTP access. Tests inject both to avoid the network and the user's keychain. See the [request examples](../reference/03-cli.md#claude-code-what-its-adapter-asks).
 
 ### `scopeModels` — resolving a scope display name to model ids
 
@@ -771,17 +512,7 @@ Source: `lib/model-routing/adapter-claude.ts`, `scopeModels`.
 The model ids a scope's display name resolves to, or `null` when it resolves to
 none.
 
-A `weekly_scoped` row names its model the way a person reads it — "Fable" — and
-ADR-005 asks the adapter to resolve that into ids, because the resolver matches
-by exact id and infers no family. The table is the driver's and arrives as
-an argument, beside the inventory and for the same reason: it is one more
-reading of the dictionary the driver owns, and a copy of it here would go on
-naming an id nobody points at after a repin — silently, because a scope
-resolving to a stale id binds no row and prints no complaint.
-
-A name the table does not carry resolves to `null`: the window then stays in
-the snapshot, is printed for a person, and binds nothing, which is ADR-005's
-own rule and why the table may be short without being wrong.
+The driver maps a `weekly_scoped` display name to exact inventory IDs. If the mapping is absent, the adapter returns `null`. The snapshot retains the window for display and it binds no candidate.
 
 The answer is a fresh array on every call: it travels into a verdict, and a
 shared one would let a caller edit the driver's table.
@@ -811,39 +542,11 @@ which sends the next run back to the adapter.
 
 Source: `lib/model-routing/adapter-cursor.ts`, `events`.
 
-The pool a model is billed to is a fact the harness states, and the bucket
-list is not the only place it states it — measured 2026-09-06, that list lags
-Cursor's own billing by a model family. The aggregation states it per model
-for every model with an event this cycle, so it is asked BEFORE the windows
-are built: the ids it names join the `auto` scope. It is optional in the way
-the policy call is — a refusal, a non-200, an unparsable body or an empty
-budget costs the second route and leaves the bucket list as the whole answer,
-which is the behaviour this adapter had before.
+The adapter requests `GetAggregatedUsageEvents` with `{}` for the current cycle before constructing windows. A missing or unreadable response leaves only bucket membership. A timeout can consume the remaining preflight budget and prevent the optional policy request. The usage answer still supplies the windows.
 
-A TIMEOUT here costs more than the route, and the shared budget is why: the
-call is aborted at `left()`, so an endpoint that hangs drains what remains of
-the preflight and the policy call below is never made — the tier route and the
-near-limit note go together. The windows are unaffected: they are built from
-the usage answer already in hand. Nothing caps this call below `left()`,
-because a cap invented here would be a budget nobody measured.
-The body is the same empty object every method here
-is asked with: measured 2026-09-06, `{}` answers 200 and the `aggregations`
-it returns cover the current billing cycle, so no date range is sent.
 
 ### `autoTierModels` — the ids Cursor BILLED to the auto pool this cycle, off `GetAggregatedUsageEvents`
 
 Source: `lib/model-routing/adapter-cursor.ts`, `autoTierModels`.
 
-The bucket list is a list Cursor maintains and it lags Cursor's own billing:
-measured on the owner's account on 2026-09-06, one turn on
-`cursor-grok-4.6-medium` moved `autoPercentUsed` (86.1025 → 86.105) and left
-`apiPercentUsed` untouched, while `autoBucketModels` named no `grok-4.6` before
-or after. The aggregation is where the same answer is stated per model:
-`tier: 2` is the Auto bucket and `tier: 1` is the api pool, and a row is a fact
-the harness published about a turn that was really billed.
-
-A row names a WHOLE id (`cursor-grok-4.6-medium`), which is the id the
-inventory prints, so this route matches exactly and infers no family — the rule
-ADR-005 fixed for the resolver. A model with no row is not in the pool: no
-events this cycle and no bucket entry leaves it in `api`, which is the
-conservative reading, the api pool being the fuller one.
+Each aggregation row names a complete model ID. Tier 2 adds that exact ID to the auto pool, without inferring a family. Tier 1 denotes API usage. An ID in neither the expanded bucket list nor the tier 2 set belongs to the API pool.

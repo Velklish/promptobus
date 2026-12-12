@@ -1,0 +1,7 @@
+{
+  "evidenceDeliveryObservation": {
+    "sourceFindings": 0,
+    "evidenceMajor": 1,
+    "observed": "Reviewer completed source review but reported missing accessible canonical raw/receipt/handover/inventory IDs. Root had delivered steer messages; the precise reason the reviewer did not consume that context remains unestablished."
+  }
+}

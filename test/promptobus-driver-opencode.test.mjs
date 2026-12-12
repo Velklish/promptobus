@@ -1,6 +1,6 @@
 import './home.mjs';
 import test from 'node:test';
-import { assertDriver } from './driver-contract.mjs';
+import { assertDriver, evidenceRow } from './driver-contract.mjs';
 
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -1030,15 +1030,20 @@ await test('source-identical verification of published OpenCode 2.0.20 is not ru
   assert.ok(driversDoc.includes('Source-identical verification against Git commit `84c9be93` is not run'), context);
   assert.ok(driversDoc.includes('carries no `gitHead`'), context);
 });
+const observation = (key) => evidenceRow(driversDoc, ['OpenCode 2.0.20', 'Observation'], key);
 await test('the drivers reference states the measured wake boundary — no hook channel in serve holders', () => {
-  const context = '05-drivers.md lacks the serve-holder hook boundary';
-  assert.ok(driversDoc.includes('never under `serve`'), context);
-  assert.ok(driversDoc.includes('no hook channel at all'), context);
+  assert.deepEqual(observation('run marker plugin'), ['Loaded']);
+  for (const dir of ['custom', 'project']) {
+    assert.deepEqual(observation(`serve marker plugin (${dir} directory)`), ['Not loaded']);
+  }
+  assert.deepEqual(observation('serve hook channel'), ['None']);
 });
 await test('the drivers reference claims clean teamlead delivery with its proof', () => {
-  const context = '05-drivers.md lacks the clean-delivery claim';
-  assert.ok(driversDoc.includes('opencode-teamlead-proof.json'), context);
-  assert.ok(driversDoc.includes('by the clean bus route'), context);
+  const proof = JSON.parse(readFileSync(path.join(here, 'fixtures', 'opencode-teamlead-proof.json'), 'utf8'));
+  assert.equal(proof.binary, 'opencode 2.0.20');
+  assert.equal(proof.role, 'teamlead');
+  const key = `[${proof.role}](../../test/fixtures/opencode-teamlead-proof.json) bus delivery`;
+  assert.deepEqual(observation(key), [`${proof.delivery} (${proof.messages.map((m) => m.type).join(', ')})`]);
 });
 
 await test('classified MCP writes become both opencode permission spellings', () => {

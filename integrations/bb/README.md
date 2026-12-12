@@ -9,7 +9,7 @@ The native Promptobus CLI and harness registry keep their existing entry points.
 Use BB 0.50.1 or newer with Plugin SDK 0.6.157 or newer and Node 26 or newer on
 one local host. The manifest declares BB `>=0.50.1` with no upper bound. These
 declarations do not establish live loading on every admitted version. The build
-pins SDK 0.6.157 exactly. Older live profiles below remain historical observations.
+pins SDK 0.6.157 exactly.
 The runtime schema dependency is pinned to patched Zod 4.6.7; the SDK's declared
 range uses that same resolved version. Security auditing remains a separate
 `npm audit` check from source compatibility and the package publicity audit.
@@ -114,7 +114,7 @@ metadata never grants another thread access. An effective sandbox, approval or
 model mismatch refuses startup before the first model turn. Missing or widened
 runtime restrictions refuse startup regardless of the reported Codex version.
 See the [compatibility proof](../../docs/reference/02-host.md#bb-reviewer-compatibility-proof)
-for the measured versions, native denials and reproducible test. The test matches
+for the native denial checks and their limits. The test matches
 the entire reviewed exec source, call/output identity and turn, and independent
 router stderr from the isolated child. The nested patch has no separate native
 target event; its target is attributed through that exact exec source. Historical
@@ -140,8 +140,7 @@ acceptance workspace and the orchestrator lifecycle owner. Raw metadata reparent
 of an already bound thread is refused by authentication. The
 [display contract](../../docs/reference/02-host.md#bb-display-names-and-acceptance-placement)
 describes defaults, inheritance, ownership checks and the SDK fixture evidence
-boundary. The current-profile workflow below records the separately measured
-model, sidebar and lifecycle scope.
+boundary. Verify sidebar rendering and lifecycle behaviour on the target build.
 
 ## Role instructions
 
@@ -155,8 +154,7 @@ turns do not wake their parent; failures, interruptions, and approval or questio
 blockers retain BB's notifications. Children send final results and questions
 through the canonical bus. Parenting and lifecycle ownership stay unchanged.
 
-The public `bb guide threads` documents this policy for the BB 0.48.1 / Plugin
-SDK 0.6.104 profile. A child of a paused parent starts with `off`. The
+A child of a paused parent starts with `off`. The
 adapter confirms the spawn response; a child whose policy is not confirmed is
 retained as an orphan and stopped. Explicit Stop disables attention on existing
 owned children; a successful explicit Resume restores `stuck`. These operations
@@ -170,11 +168,7 @@ provider permissions, parenting and lifecycle ownership remain unchanged.
 Under `stuck`, unassigning a child also does not notify its former parent.
 Canonical mailbox reads remain the only acknowledgement. Stop, current-grant
 validation, predecessor checks, and active-session limits retain their existing
-guards. A retained BB 0.47.1 / Plugin SDK 0.6.79 observation on 2026-10-26
-recorded a system child-interruption request 559 ms after confirmed parent Stop,
-then a new parent turn. The policy itself establishes no stopped-grant guarantee.
-See the [host boundary](../../docs/reference/02-host.md#local-bb-host-boundary)
-for the measurement limits.
+guards. Notification policy alone cannot enforce a stopped grant.
 
 Paused plugin-owned threads refuse automatic system dispatch at the public
 `message.dispatch` hook, including senderless start and join attempts. Every
@@ -199,10 +193,7 @@ It does not serialize its final decision with BB's later provider start or join.
 Public `threads.update` supports `parentNotifications: 'off'`, but changing that
 policy does not establish cancellation of an already admitted notification.
 With an unpaused current grant, failure,
-interruption, approval and question attention still reach the parent. This hook
-fix has a bounded BB 0.48.1 live check in the
-[Host reference](../../docs/reference/02-host.md#local-bb-host-boundary); it does
-not certify every terminal-parent race after the hook has returned.
+interruption, approval and question attention still reach the parent.
 
 When `accept-edits` refuses a command before an approval request appears, open
 the bound BB thread, enter the authorized continuation in its message composer
@@ -242,19 +233,23 @@ engine-backed participant binding is supplied by this package.
 
 ## Provider session preparation
 
-Reused Cursor and OpenCode environments use the same preparation sequence as
-new worktrees and existing-path registration: a bounded turn without assignment
-or plugin tools, confirmed Stop, cleared preparation context, canonical binding,
-then the assignment. The reused environment id must remain unchanged. This uses
-the owning participant, without an extra helper thread, and retains `accept-edits`.
+Use the participant's own bounded turn without assignment or plugin tools.
+Confirm Stop, clear the preparation context, bind the participant and then send
+the assignment. Keep `accept-edits` and preserve the ID of any reused environment.
 
-BB tool-set changes apply on the next provider session start. An early session
-configuration during spawn can precede the recorded thread id and ready binding;
+| Preparation | Contract |
+|---|---|
+| New worktree or existing path | Participant bootstrap |
+| Reused `acp-cursor` or `acp-opencode` | Participant bootstrap |
+| Helper threads | 0 |
+| Tool catalog refresh | Next provider session start |
+| Live bridge recovery | Unverified |
+
+An early session configuration during spawn can precede the recorded thread id and ready binding;
 holding message dispatch alone does not refresh that session's tool catalog.
 Stop releases the loaded runtime and Clear context discards the preparation
 session before assignment. Configuration remains ready-only and each tool call
-rechecks authenticated identity. These ordering fixtures do not prove live bridge recovery;
-a provisioned session that still lacks the bridge needs separate runtime evidence.
+rechecks authenticated identity. A provisioned session that still lacks the bridge needs separate runtime evidence.
 
 Every bound participant dispatch rechecks owner-published current control before
 a model turn, including user input and anonymous assignment delivery. Pausing automatic
@@ -268,18 +263,15 @@ Every selected tool exports an MCP input schema with root `type: "object"`.
 `promptobus_host_context` retains its strict inspect/read union and validation;
 its root object metadata supplies the type required by MCP clients.
 
-A measured OpenCode session completed authenticated task, mailbox and send calls.
-A measured Cursor session exposed the MCP server, but an agent-initiated turn
-received `User rejected` without a user interaction. BB sets
+An agent-initiated Cursor turn can receive `User rejected` without a user
+interaction even if the MCP server is visible. BB sets
 `permissionEscalation: "deny"` for non-user turns and rejects approval requests
 before publishing an interaction. BB `accept-edits` and an agent-origin form
 answer do not change that turn's eligibility. A genuine user turn uses `"ask"`.
 When this route is available, give the person the actual bound thread and exact
 bounded command: open that thread, use **Send** for that scope, then select
 **Allow once** on the actual request for that command. Approval covers only that
-request. On 2026-11-04, the selected Cursor approver completed the previously
-refused fast-forward, final test and clean-status checks after the actual user
-used Send and Allow once. The earlier baseline was retained without a rerun.
+request.
 
 Choose the supported gate checkout and actual permission route before dispatch,
 including process visibility required by native tests. A supplied grant or local
@@ -355,15 +347,17 @@ contract; an empty prompt does not establish one.
 Declare the exact task-owned coordinator, current-control, command output and
 source paths in each actor's plan. Verify that the actual native provider already
 permits writes to those paths. The shared thread-storage layout uses existing
-provider permissions; `ownedRoots`, `readRoots` and a successful preflight add no
-sandbox permission. The checked launcher writes single-use admission/completion
+provider permissions.
+
+[Workspace limits](#workspace-limits) apply even after a successful preflight.
+
+The checked launcher writes single-use admission/completion
 records to the coordinator. A sibling journal outside the worker's writable roots
 can therefore refuse before spawning the child. Keep source work in the worker's
-separate environment and execute commands through that worker's native provider.
-Host does not execute worker commands.
+separate environment.
 
-Prepare the Git layout before the first provider session. For the historically
-measured Codex Git-write profile, use a BB-managed worktree or a valid linked
+Prepare the Git layout before the first provider session. For Codex Git writes,
+use a BB-managed worktree or a valid linked
 worktree whose regular `.git` file points into the task-owned common repository's
 `worktrees` directory with a matching backpointer. `--environment-path` registers
 an existing checkout; it does not convert a plain clone. Keep all affected common
@@ -372,15 +366,9 @@ to Host to bypass a refusal. After a denied single-use command, retain its origi
 receipt and stop that stage. A separately authorized attempt needs a fresh bounded
 grant and correctly prepared provider session.
 
-The 2026-10-23 plain-checkout attempt failed at native `git add` with exit 128 and
-`index.lock: Operation not permitted`; commit and final tests did not run. A
-separate linked-worktree attempt completed checked native add, commit, final test
-and approver fast-forward. Commit and merge each retained a `packed-refs.lock:
-Operation not permitted` diagnostic with exit 0. Preserve stderr and independently
-check HEAD, refs, parent, tree and clean status. That attempt reached logical
-acceptance 32.35754 seconds after its original deadline and did not establish
-physical task closure. These historical observations do not certify a new build
-or the complete readiness matrix.
+Keep stderr even on exit 0. A `packed-refs.lock` diagnostic warrants an independent
+check of HEAD, refs, parent, tree and clean status. Logical acceptance does not
+establish physical task closure.
 
 ### Message-order maintenance
 
@@ -396,13 +384,14 @@ The command selects the exact SDK environment on the primary local host and
 requires its existing local, canonical, unmanaged coordinator directory and
 non-symlink `.promptobus` store. Relative paths, filesystem roots, remote or
 managed environments and missing stores refuse before engine writes. The Host
-calls the existing strict core rebuild with recovery disabled and message routing
-denied. It returns `root`, `home`, `head`, retained `messages`/`intents`/`fences`
+uses the strict core rebuild under the [workspace limits](#workspace-limits).
+It returns `root`, `home`, `head`, retained `messages`/`intents`/`fences`
 counts and executing Host `identity`. It starts no thread, reserves no task and
 leaves canonical records unchanged. Invalid retained records refuse; do not replace
 those records or manufacture a head to obtain success.
 
-Keep writers quiescent through backup, rebuild and canonical byte/ID/order checks.
+Verify the canonical bytes, IDs and order against the backup.
+Keep writers stopped until verification finishes.
 Restore the coherent backup only before new writes: restoring an older head after
 new writes can reuse ordering positions. This command does not acquire writer
 quiescence or authorize repeating maintenance on a live store. See
@@ -479,8 +468,7 @@ All argument objects are strict. Sender, task and address are derived from the
 binding, and cannot be supplied. Body size is capped at 2400 characters; attachment
 text at 1 million characters and artifact reads at 1 MB. Reporter bindings omit
 send. Routing currently goes through the task orchestrator; worker lateral sends
-are refused. New role threads use their selected provider under the role policy
-below; reviewers use the constrained Codex provider. Bus writes do not grant
+are refused. New threads follow the [provider policy](#provider-and-model-selection). Bus writes do not grant
 reviewer source or shell writes.
 
 Reviewers send every body within the 2400-character cap. A long review uses
@@ -496,17 +484,14 @@ check; the bus does not assemble or validate parts. Reviewers need no artifact,
 shell or filesystem write. See [bounded reviewer reports](../../docs/reference/04-protocol.md#bb-bounded-reviewer-reports).
 
 The six role skills, model-catalog selection and recipient wake/recovery are delivered.
-The measured six-role workflow and its profile limits are recorded below.
+See [approver admission and workflow support](#approver-admission-and-workflow-support).
 BB queued first prompts are admission state, not the canonical Promptobus mailbox.
 
 ## Provider and model selection
 
-`task create` and `participant add` require `--model`. The default provider is
-`codex` for the owner, worker, approver, teamlead and reporter, and
-`promptobus-codex-reviewer` for reviewer. Workers also admit explicit
-`--provider acp-cursor` or `--provider acp-opencode`; approvers also admit
-`--provider acp-cursor`. Other role/provider pairs refuse. There is no fallback
-between providers. Every selected provider must support `accept-edits`.
+`task create` and `participant add` require `--model`. Use `--provider` to select
+an admitted alternative, for example `--provider acp-cursor` for a worker.
+The provider must support `accept-edits`.
 Optional `--reasoning-level` must be supported by that model; omission selects the
 SDK catalog's default, which can differ from the native Promptobus defaults.
 When that advertised default is the literal `default`, omission leaves
@@ -552,23 +537,37 @@ normal Codex thread's settings. The constrained reviewer requires a fresh sessio
 for model/effort changes. `recovery inspect` reports the persisted launch
 `reasoningLevel`; a legacy intent without it reports `null`.
 
-This BB facade does not apply native `--strategy`, `--harness` or `--effort`
-flags or native routing overlays; its CLI rejects them. Use the native Promptobus
-CLI when those constraints are required. The native catalog, strategy resolution,
-account caches and defaults are unchanged.
+Use the native Promptobus CLI for native harness constraints, account overlays and automatic selection. BB requires a model and uses the role default when you omit `--provider`.
 
-| Provider | Supported roles | Usage |
-| --- | --- | --- |
-| `codex` | orchestrator, worker, approver, teamlead, reporter | SDK host/provider account windows, or unknown |
-| `promptobus-codex-reviewer` | reviewer | Unknown; no usage API |
-| `acp-cursor` | worker, approver | SDK host/provider account windows, or unknown |
-| `acp-opencode` | worker | SDK host/provider account windows, or unknown |
+| Provider | Supported roles | Selection | Usage | ACP evidence |
+|---|---|---|---|---|
+| `codex` | orchestrator, worker, approver, teamlead, reporter | Default | SDK host/provider account windows, or unknown | — |
+| `promptobus-codex-reviewer` | reviewer | Default | Unknown, no usage API | — |
+| `acp-cursor` | worker, approver | Explicit | SDK host/provider account windows, or unknown | SDK fixtures |
+| `acp-opencode` | worker | Explicit | SDK host/provider account windows, or unknown | SDK fixtures |
 
-The manifest requires BB `>=0.50.1` with Plugin SDK 0.6.157 or newer. The historical native
-permission proof measured Codex CLI 0.162.0-alpha.17.2. Cursor/OpenCode selection,
-worker provisioning, authenticated tools and recovery, and Cursor acceptance
-predecessors have SDK fixture coverage. This is separate from a measured live
-model workflow. Other BB providers are not admitted.
+Provider selection requires BB `>=0.50.1` and Plugin SDK `>=0.6.157` on a [local host](#setup).
+SDK fixtures cover ACP selection, worker provisioning, authenticated tools,
+recovery and Cursor approver predecessors.
+
+### Workspace limits
+
+| Operation or evidence | Rule |
+|---|---|
+| Explicit `--provider` | No substitution |
+| Unlisted role/provider pair | Refuse |
+| Remote environment | Refuse |
+| Worker commands | Worker's native provider |
+| Host execution of worker commands | No |
+| Sandbox grants from `ownedRoots`, `readRoots` or preflight | None |
+| Rebuild backup | Operator |
+| Writer quiescence | Operator |
+| Byte/ID/order verification | Operator |
+| Rebuild recovery | Disabled |
+| Rebuild routing | Denied |
+| Rebuild actor starts | 0 |
+| Live acceptance from SDK fixtures | No |
+| Live acceptance from public SDK type compatibility | No |
 
 ## Wake and recovery
 
@@ -645,10 +644,8 @@ interactions remain protected; an ended grant needs the fresh-phase protocol
 below. Do not clear all pauses or repeat diagnostic turns to obtain an ACK.
 
 An active BB `Stop` is also observed through the interruption history and remains
-paused after reload. **An ordinary BB `Stop` on an already-idle thread is not a
-durable pause through SDK0.6.15:** on the measured BB0.45.0 test, it changed neither
-the public thread state nor its event log. Use the plugin stop command for this
-case. Direct BB Send now can bypass the dispatch hook by design; an explicit BB
+paused after reload. The adapter cannot observe ordinary BB Stop on an
+already-idle thread. Use the plugin stop command for this case. Direct BB Send now can bypass the dispatch hook by design; an explicit BB
 send can run a turn, but automatic continuation remains paused until plugin resume.
 Archive/deletion and participant binding phases also prevent automatic revival.
 
@@ -681,10 +678,16 @@ thread as both `parentThreadId` and `lifecycleOwnerThreadId`. Returned actual
 environment id, path, branch, host and HEAD SHA are retained in plugin storage and
 canonical participant metadata.
 
-BB 0.45.0 provisions an unmanaged path or new managed worktree after the first
-prompt, not when it creates the thread row. Deferred spawn also defers provisioning;
-a null environment id is not a successful launch. Both routes use the participant's
-own bounded bootstrap, without an extra helper thread. A bound `provisioning` phase admits only the exact nonce-bearing
+| Existing path registration | Result |
+|---|---|
+| Provisioning trigger | First prompt |
+| Deferred spawn | Deferred provisioning |
+| Null environment ID | Launch refused |
+| `environmentOwner` | `existing` |
+| Live registration | Unverified |
+
+Both creation routes provision on the first prompt and use [participant preparation](#provider-session-preparation).
+A bound `provisioning` phase admits only the exact nonce-bearing
 preparation prompt, with no assignment, plugin tools or role skill selection.
 Other prompts and every bus call wait or fail. After preparation ends, the adapter
 records the actual workspace and confirms Stop, clears the preparation model context,
@@ -700,9 +703,8 @@ mode and actual Git HEAD. Preparation waits at most 120 seconds. Missing paths,
 non-Git workspaces, unavailable HEADs and mismatched or ambiguous replies refuse
 assignment. `recovery inspect` retains the requested path and launch attempt;
 it never retries spawn or treats a candidate as an authenticated participant.
-Existing paths retain `environmentOwner: existing`; BB never acquires workspace
-deletion ownership through this option. SDK fixtures cover these cases; live
-existing-path registration has not been measured on this source change.
+BB never acquires deletion rights over an existing path. Existing-path
+registration has SDK fixture coverage only.
 
 `participant get --task <id> --participant <id>` awaits SDK observations before
 returning a plain `SessionView` and the original BB status. Active/starting is busy;
@@ -934,11 +936,8 @@ Never hand-edit generated adapters or assume reload changes an existing session.
 
 This selection controls the Promptobus-rendered payload. BB user/workspace
 instructions, provider-native discovery and inherited conversation context are
-separate layers. The inspected BB 0.46.1 guide and installed SDK 0.6.15 do not
-document a per-thread removal policy for those ambient instructions; the saved
-official BB source uses SDK 0.6.49, whose parity was not established. Until a
-supported ambient contract is available, selected payload tests do not prove
-complete worker-context isolation. Selected bytes are not measured tokens.
+separate layers. Selected payload tests do not prove complete worker-context
+isolation. Selected bytes are not measured tokens.
 
 ## Minimal owner and reviewer workflow
 
@@ -1488,58 +1487,26 @@ schemas. A complete mutation probe still carries `coverage`: `establishes` and
 `doesNotEstablish`. The validator requires both and does not treat `reddened`
 as proof of the excluded claim. The worker skill requires both and does not
 tell the author to omit them. The admission, original-part transport and retained failure replay have
-SDK fixture coverage. The current-profile live workflow below separately records
-original receipts and independent review; neither layer substitutes for the other.
+SDK fixture coverage. A live result needs original receipts and independent review.
 Current control guards existing Promptobus entry points. Native commands outside
 those points, physical Stop of running calls and provider permission enforcement
 remain separate; a revoked grant alone does not prove task-owned call terminality.
 
-The 2026-10-08 live workflow established the following source profile. It used
-actual canonical messages, committed source and retained artifacts; SDK fixtures
-alone are not this support claim.
+SDK fixtures cannot certify provider permissions, process drain, sidebar rendering
+or custom profiles. Verify the executing build, environment, roles, models and
+efforts on the actual host. For native reviewer enforcement see the
+[compatibility proof](../../docs/reference/02-host.md#bb-reviewer-compatibility-proof).
 
-| Profile | Status | Boundary |
-| --- | --- | --- |
-| One primary local host; BB 0.45.0, SDK 0.6.15, Codex CLI 0.162.0-alpha.2; macOS 27.0, Node 25.2.1; `gpt-6.1-sol`, `low` | Historical full six-role runtime observed on 2026-10-08 | Built-in Codex for orchestrator, worker, approver, teamlead and reporter; constrained Codex provider for reviewer; shipped worker/reviewer/approver pipeline |
-| Codex CLI 0.162.0-alpha.17.2; `gpt-6.1-sol`, `high`; isolated native reviewer transport on 2026-10-11 | Permission proof measured | Effective `readOnly` / `never`, private home, disabled features and no MCP; bounded read, outside-root refusal and actual patch sandbox denial; matching canary hashes and child cleanup. Installed-plugin reload and full BB workflow on this version remain unmeasured. |
-| Mixed native reviewer and BB workers | Partial | Does not establish the full BB profile |
-| Cursor and OpenCode ACP workers; Cursor ACP approver | SDK fixtures | Selection, provisioning, authenticated tools, recovery and current predecessors; separate from a live model workflow |
-| BB 0.48.1 / SDK 0.6.104; local Node 26.13.0; 2026-11-04; development candidate `0.2.0-rc.2` | Bounded live workflows | Codex owner, worker, constrained reviewer and owned-worktree approver; Cursor worker `gpt-5.6-sol` / `medium` and approver `grok-4.7` / `high`; OpenCode worker `opencode-go/gpt-6-luna` / `medium`. Each source passed independent constrained review and disposable publication. Teamlead and reporter were not repeated on this profile. |
-| Managed Git candidate `0.2.0-rc.3`, source `d93294c0` | Bounded install and lifecycle check | Matching executing server/Host identity; actual fresh task, child completion after ended-grant parent Stop, explicit Resume and reload. Unavailable model, unsupported role/provider and unsupported reasoning refused without changed bindings. |
-| Other providers, versions, hosts, models/efforts or custom pipeline shapes | Unverified or unsupported | No full support claim; Unadmitted providers and remote environments refuse |
-| Package delivery | Versioned Git collection | Frozen bundles and command dependencies ship in their release collection; the root package tarball excludes the optional plugins |
+If a provider cannot read a receipt after the commands completed, preserve the
+failure. Deliver the complete original outputs to the same authorized phase
+without repeating those commands. Recovery does not prove the provider can
+read the files or that Stop completed.
 
-The OpenCode run completed its nine commands before a parallel receipt-file read
-failed in the provider with `PermissionNotFoundError`. The same valid phase then
-received the complete original outputs inline and sent its canonical result;
-the nine commands were not repeated. Independent source/evidence review and
-disposable publication followed. The original failure and initially unconfirmed
-Stop remain evidence; this report recovery does not fix the provider's parallel
-read failure. Cursor approval eligibility retains the direct-user boundary above.
-Native process drain and additional OS/remote profiles were not established.
-
-The representative fixture retained current worker and reviewer results for the
-same actual managed environment. Approver admission refused before those results.
-Worker made one commit; worker and approver independently executed four assertions
-on that HEAD, and approver fast-forwarded only the disposable local main. Teamlead
-supplied a plan; reporter read the retained facts. Reviewer execution and reporter
-canonical writes were mechanically denied before callback dispatch. Their source
-and verdict evidence remains distinct from tests the operator ran.
-
-Replacement preserved the first worker before archive. Durable Stop retained an
-unread assignment across plugin reload; explicit resume executed the work once.
-A manually queued BB input ran as an explicit operator turn while automatic
-delivery stayed paused. Queue persistence is not promised by this adapter.
-All seven bound test participants and the bootstrap thread were archived; child
-snapshots preceded owner archive. The canonical test journal remains active and
-unaccepted: lifecycle preservation does not accept source or reported facts.
-
-These fixture artifacts demonstrate runtime behavior, not a consumer release
-certificate or standardized gate/handover schema validation. Consumers retain
-those records and judge their own source, review and real gates. SDK limits remain:
-already-idle BB Stop is unobservable and the constrained provider has no usage
-API. Native dynamic tool notifications now produce correlated BB timeline rows
-with arguments, completion and results; stale or stopped turns cannot add rows. No remote push or release publication was part of the proof.
+Consumers retain gate and handover records and judge their own source, review
+and actual gates. Already-idle BB Stop is unobservable and the constrained
+provider has no usage API. Native dynamic tool notifications produce correlated
+BB timeline rows with arguments, completion and results. Stale or stopped turns
+cannot add rows.
 
 
 Dispatch validation shares one 5000 ms abort budget across SDK identity reads,

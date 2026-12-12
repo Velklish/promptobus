@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shorter agent guide links directly to the worker and approver procedures and survives repeated adapter setup.
 - Import `Task`, `Participant`, `Message`, `Artifact` and `MESSAGE_TYPES` from `promptobus` and load schemas from `promptobus/schemas/bus/`. Driver options no longer expose the empty `effortMinVersion` map. Record versions and schema IDs stay unchanged. Resume requires recorded worktree ownership. Cleanup preserves Git locks even without a reason. Session publication and rollback check launch ownership. BB observation requires a negotiated native protocol and skips unsupported histories.
 
-- The warden checks new and rebound sessions between heartbeats. A replacement launch gets a fresh check even if it reuses the same session ID. An unavailable heartbeat snapshot preserves the retry delay on the same socket. Recovery restores the last delivery result in `status` and accounts for mail that arrived during the outage. Each worktree registration check reads the three checkout paths in one Git invocation and rejects ambiguous output.
+- The warden checks new and rebound sessions between heartbeats. A replacement launch gets a fresh check even if it reuses the same session ID. If a reserved Claude session initially reports `gone`, its matching short ID prompts one fresh check. An unavailable heartbeat snapshot preserves the retry delay on the same socket. Recovery restores the last delivery result in `status` and accounts for mail that arrived during the outage. Each worktree registration check reads the three checkout paths in one Git invocation and rejects ambiguous output.
+- Keep working guides focused on current requirements, consolidate BB and Codex constraints, and check installation commands against the package manifest.
+- [Stub stands](docs/reference/03-cli.md#participant-live-checks) isolate model inventory and coverage. Live launches still check the selected client and the user and workspace policies.
 - Worker and reviewer launch tests now report each scenario through Node's test runner.
   A mismatch in the ordered rules names the role, the plan or command output,
   the rule position and both paths.
@@ -29,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After `done` closes a task, a late Cursor turn hook leaves `turns` and the registry revision checked by Stop unchanged.
 - Keep checking for OpenCode holder exit when its identity briefly becomes unreadable during shutdown.
 - Keep the first parent message deliverable after a refused OpenCode teamlead launch by retiring its empty child directory.
 - Publish the parent address with the child task so a teamlead can reply to its root on the first tool call.
@@ -1552,8 +1555,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the strategy routed nothing. The allow and deny lists in force still apply, to the
   typed id and to the id a driver alias resolves to. Flag rules read the model's availability
   snapshot row, and a missing row leaves `deny.flags` unchecked with a warning. `allow.tuples`
-  refuses such a lift as `candidates-empty`. [03-cli § An explicit model the catalog does not rate](docs/reference/03-cli.md#an-explicit-model-the-catalog-does-not-rate),
-  [ADR-005](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md).
+  refuses such a lift as `candidates-empty`. [03-cli § An explicit model the catalog does not rate](docs/reference/03-cli.md#resolver),
+  [ADR-005](docs/adr/adr-005-local-evidence-for-native-model-selection.md).
 
 ## [0.20.0] — 2026-09-27
 
@@ -1589,7 +1592,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Codex pair that Terminal-Bench 4.0 does not have. An ownerless task
   admits a self-naming session on `done`, `stop` and `dismiss`; `sweep` still
   demands an owner or an approver.
-  [ADR-005](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md), [ADR-017](docs/adr/adr-017-the-owner-gate-is-a-positive-proof.md).
+  [ADR-005](docs/adr/adr-005-local-evidence-for-native-model-selection.md), [ADR-017](docs/adr/adr-017-the-owner-gate-is-a-positive-proof.md).
 
 - **Published documentation stands without task records** (PB-294). Consumer
   guides, the reference, the roadmap, the skills, the project skill tree and
@@ -1635,7 +1638,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads the snapshot row. One decision names both `remaining` and the per-tuple
   binding window. Claude `available` is the state returned when a usage response
   places a window; an adapter that cannot read a limit still answers `unknown`.
-  [Model routing guide](docs/guides/model-routing.md#the-resolver-one-decision-and-the-three-rules-that-shape-it),
+  [Model routing guide](docs/guides/model-routing.md#comparing-candidates),
   [03-cli § Claude Code](docs/reference/03-cli.md#claude-code-what-its-adapter-asks).
 
 - **The hooks guide states feed-hook removal in the present** (PB-305). Install removes
@@ -1778,7 +1781,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sweep removes their files and blobs while protecting the owner tree, including a physical-path
   alias. Spawn reserves active step prefixes and refuses an occupied former prefix. Both record
   schemas admit step-shaped `by`; send checks it against the registry.
-  [03-cli § Status, done, sweep, dismiss, history, prune](docs/reference/03-cli.md#status-done-sweep-dismiss-history-prune), [04-protocol § The gate record](docs/reference/04-protocol.md#the-gate-record).
+  [03-cli § Status, done, sweep, dismiss, history, prune](docs/reference/03-cli.md#status-done-sweep-dismiss-history), [04-protocol § The gate record](docs/reference/04-protocol.md#the-gate-record).
 
 - **The declared owner is lifted under its own name** (PB-274.1). `spawn --worker <slug>` records
   `<owner name>:<slug>` and routes with that step name while retaining `edits-tree` worktree and rights.
@@ -1845,7 +1848,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cites `claude-sonnet-xhigh`: its effort is unstated and Claude Code's baked default is `high`. GPT-5.5's Terminal-Bench
   2.1 Codex CLI figure now cites `codex-gpt55-medium`, whose default is `medium` in both no-turn metadata reads.
   The mini row remains a hypothesis; no quality band moved.
-  [Model routing guide](docs/guides/model-routing.md#re-rating-a-row).
+  [Model routing guide](docs/guides/model-routing.md#starting-and-learning).
 
 ### Fixed
 
@@ -1853,7 +1856,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes the contact point of a sessionless `user` without deriving a participant
   file name for it, then continues to remove the files of dead participants later
   in the task journal. The question and answer remain in the journal.
-  [03-cli § Status, done, sweep, dismiss, history, prune](docs/reference/03-cli.md#status-done-sweep-dismiss-history-prune).
+  [03-cli § Status, done, sweep, dismiss, history, prune](docs/reference/03-cli.md#status-done-sweep-dismiss-history).
 
 ### Documentation
 
@@ -1952,7 +1955,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps the catalog's `max` convention; one without `max` needs a measured model-specific harness default before
   citing the figure. Codex CLI 0.156.1 reports `medium` for GPT-5.5, while GPT-5.4 mini is absent from its model
   data. The guide and ADR name every current no-`max` base and the outstanding catalog citations; no ratings move.
-  [Model routing guide](docs/guides/model-routing.md#re-rating-a-row), [ADR-004](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md).
+  [Model routing guide](docs/guides/model-routing.md#starting-and-learning), [ADR-004](docs/adr/adr-005-local-evidence-for-native-model-selection.md).
 
 - **`done` and `sweep` recognise an edited squash by the acceptance trailer** (PB-284). The acceptance commit carries
   `Squash-of: <full sha of the worker head that was squashed>` (`git commit -F <draft> --trailer "Squash-of: <sha>"`),
@@ -2008,7 +2011,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   account is past the threshold the lift refuses as `candidates-empty` and names the waiver.
   `unknown-remaining` on a harness whose cached windows expired now says `window entries expired <N> s ago` instead of
   `exposes no limit source`, with the same penalty.
-  [03-cli § Model routing](docs/reference/03-cli.md#model-routing), [ADR-004](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md).
+  [03-cli § Model routing](docs/reference/03-cli.md#model-routing), [ADR-004](docs/adr/adr-005-local-evidence-for-native-model-selection.md).
 
 - **A tmux `list-sessions` failure other than no server is no longer read as an empty server** (PB-264, PB-239.5).
   `readTmuxSessions` matched every non-zero exit to a missing tmux server; only the two wordings measured on
@@ -2186,7 +2189,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Artificial Analysis at 52.4 tokens/s (band 1) and `quotaCost` the xAI list price of $2 / $6 (band 1), while the Grok 4.6
   rows keep their `quotaCost` hypothesis of 10 — so under every weight set but `speed` a routed pick now puts 4.7 above
   4.6. The `-fast` twins stay unrated. The Cursor listing fixture is recaptured from 2026.09.23: 241 ids, 30 new and none
-  gone. [guides/model-routing](docs/guides/model-routing.md#the-catalog-file).
+  gone. [guides/model-routing](docs/guides/model-routing.md#the-overlay-to-copy).
 
 ### Changed
 
@@ -2797,7 +2800,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   `PROVEN_CLAUDE_VERSION` is 2.1.263. It is still a **measurement and not a floor** — no lift is refused on it — and what it records is that warden delivery by injection into a live session's messaging socket was observed to work on that build. Re-measured live on 2026-09-06 in a throwaway standalone workspace: a participant on `idle`/`done`, a bus message out at 07:56:26.508Z, the session back on `busy`/`working` and its reply in the orchestrator mailbox at 07:56:32.744Z — 6.2 s, nothing else touching it — and the `claude agents --json` record form unchanged from 2.1.251. `promptobus status` and `doctor` now print `injection proven on claude 2.1.263`. The reference records how the proven version is chosen, what a lag costs, and the lift-and-knock procedure for re-proving it.
 
-- **Ratings move to a 1–10 scale with absolute bands, and every overlay that carries `ratings` must be rewritten.** [ADR-005](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) records the owner's decisions of 2026-09-06 and closes the five defects PB-29.1 found in ADR-004 § Catalog ratings. Five ranks cut over a changing field could not discriminate at the top — Opus 5 at 96.0 and Fable 5 at 95.0 necessarily shared the highest band — and a row moved when a neighbour was added or removed. So a band is now absolute: `clamp(1 + roundHalfUp((x − floor) / (ceiling − floor) × 9), 1, 10)` against a **dated anchor pair** per benchmark, version and agent harness, fixed in the ADR and revisited at every catalog update. There is no field any more, and a figure without its version and its harness is not a figure — the same Grok 4.6 was published at 88.4 on Terminal-Bench 2.1 and 26 on 3.0.
+- **Ratings move to a 1–10 scale with absolute bands, and every overlay that carries `ratings` must be rewritten.** [ADR-005](docs/adr/adr-005-local-evidence-for-native-model-selection.md) records the owner's decisions of 2026-09-06 and closes the five defects PB-29.1 found in ADR-004 § Catalog ratings. Five ranks cut over a changing field could not discriminate at the top — Opus 5 at 96.0 and Fable 5 at 95.0 necessarily shared the highest band — and a row moved when a neighbour was added or removed. So a band is now absolute: `clamp(1 + roundHalfUp((x − floor) / (ceiling − floor) × 9), 1, 10)` against a **dated anchor pair** per benchmark, version and agent harness, fixed in the ADR and revisited at every catalog update. There is no field any more, and a figure without its version and its harness is not a figure — the same Grok 4.6 was published at 88.4 on Terminal-Bench 2.1 and 26 on 3.0.
 
   **Migration, in one line: rewrite `ratings` on the 1–10 scale and set `schemaVersion: 2`.** An overlay on version 1 that carries any value on the rating scale is refused by the load and by `models validate` with that sentence, which names the keys it found. Three keys are on that scale: `ratings`, `qualityFloor` and `reviewerQualityFloor` — the floors included because `reviewerQualityFloor: 5` meant the top band of five and reads here as half way up ten, so a file read unchanged would lower a person's reviewer floor from the new default of 9 to 5 in silence. Nothing is scaled for them, because a 3 was a middle of five and is a low third of ten and a value on a replaced scale is indistinguishable from one on the new scale. An overlay on version 1 carrying **none** of the three — a deny or allow list, weights, a strategy default, an account answer, a consumer's policy layer — is read exactly as before: none of those changed shape, and nobody has to edit a file whose meaning did not move. The catalog is `schemaVersion` 2 and a catalog on any other version is refused, as it always was.
 
@@ -2820,7 +2823,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Subscription balance: the CLI now knows what each account has left, and `--strategy balance` spends the three of them evenly.** Three subscriptions pay for three harnesses, and routing by rating sent work to the best-rated tuple until one account was out while the other two sat idle — which is what the owner was correcting by hand. A spike on 2026-09-06 disproved the assumption [ADR-003](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) recorded, that no harness but Codex exposes a remaining limit: all three answer from local credentials with no paid turn. [ADR-004](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) records the owner's nine decisions of that date, supersedes ADR-003 section by section — the replace-by-selector-kind merge, the reviewer floor of 4, the four values of `--strategy`, "`promptobusHome()` is not used for routing", and "a call with no `--strategy` routes nothing" where a default is set — and PB-24…PB-33 with PB-36 implement it.
+- **Subscription balance: the CLI now knows what each account has left, and `--strategy balance` spends the three of them evenly.** Three subscriptions pay for three harnesses, and routing by rating sent work to the best-rated tuple until one account was out while the other two sat idle — which is what the owner was correcting by hand. A spike on 2026-09-06 disproved the assumption [ADR-003](docs/adr/adr-005-local-evidence-for-native-model-selection.md) recorded, that no harness but Codex exposes a remaining limit: all three answer from local credentials with no paid turn. [ADR-004](docs/adr/adr-005-local-evidence-for-native-model-selection.md) records the owner's nine decisions of that date, supersedes ADR-003 section by section — the replace-by-selector-kind merge, the reviewer floor of 4, the four values of `--strategy`, "`promptobusHome()` is not used for routing", and "a call with no `--strategy` routes nothing" where a default is set — and PB-24…PB-33 with PB-36 implement it.
 
   **What `promptobus models` shows now.** Under the candidates comes an `availability:` block: one line per harness with its state and its tier, and under it one line per limit window — the window's id, its `kind` (`session`, `weekly` or `monthly`), the percentage used, its `lengthSec`, what it binds, and its reset time. A `kind` is a **name** and `lengthSec` is the **number**, and neither is derived from the other: a billing cycle is `monthly` and is not thirty days. All three harnesses can reach `available` for the first time — the word still means auth, model **and** limit confirmed. Claude Code reads its tier out of the local credential record and its session, account-wide weekly and per-model-family windows out of one `GET /api/oauth/usage`; Cursor reads its billing cycle as **two pools of the same length**, `monthly-auto` and `monthly-api`, and one spent pool does not exhaust the harness, because the resolver reads a scope per tuple; Codex reports its plan, whether it has credits, how many "Full reset" credits are waiting and whether a spend control was reached, all off the call it was already making. Every harness that could not be read stays `unknown` / `quota_unknown` and is penalised, never blocked. Beside the decision the command prints one line about the telemetry file — how many records it holds and its size — and, where no plan name has been recorded, the one question no harness method answers.
 
@@ -2868,7 +2871,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Model routing: name an intent, get a tuple.** `promptobus models [--strategy quality|balanced|speed|economy] [--role worker|reviewer] [--refresh] [--json]` prints what the resolver would pick right now — the chosen `role + harness + model + effort` tuple, every candidate it considered with its four score components or the reason it was excluded, the models the account exposes that the catalog does not rate, and the warnings — as text, or with `--json` as the document `schemas/model-routing/decision.schema.json` describes. The command has no `--dry-run` because it is one: it reads the availability cache and asks no harness anything, and `--refresh` is the only flag that probes and therefore the only one that writes a cache entry. A decision is aged from the OLDEST availability entry's own `checkedAt` rather than from the moment the command ran, so "12 s old" says how old the facts are, and a snapshot nothing in which was ever checked prints as `never checked` instead of an age counted from the epoch. `models validate` checks the shipped catalog and every overlay layer and names, for each finding, the layer that wrote the key it is about. The decision the whole surface implements is [ADR-003](docs/adr/adr-005-ten-point-scale-absolute-bands-calibrate.md), fixed with its schemas and golden fixtures before any of the code (PB-11, PB-12, PB-18, PB-21). The text form prints at most eight unrated rows per harness and counts the rest; `--json` keeps every row.
+- **Model routing: name an intent, get a tuple.** `promptobus models [--strategy quality|balanced|speed|economy] [--role worker|reviewer] [--refresh] [--json]` prints what the resolver would pick right now — the chosen `role + harness + model + effort` tuple, every candidate it considered with its four score components or the reason it was excluded, the models the account exposes that the catalog does not rate, and the warnings — as text, or with `--json` as the document `schemas/model-routing/decision.schema.json` describes. The command has no `--dry-run` because it is one: it reads the availability cache and asks no harness anything, and `--refresh` is the only flag that probes and therefore the only one that writes a cache entry. A decision is aged from the OLDEST availability entry's own `checkedAt` rather than from the moment the command ran, so "12 s old" says how old the facts are, and a snapshot nothing in which was ever checked prints as `never checked` instead of an age counted from the epoch. `models validate` checks the shipped catalog and every overlay layer and names, for each finding, the layer that wrote the key it is about. The decision the whole surface implements is [ADR-003](docs/adr/adr-005-local-evidence-for-native-model-selection.md), fixed with its schemas and golden fixtures before any of the code (PB-11, PB-12, PB-18, PB-21). The text form prints at most eight unrated rows per harness and counts the rest; `--json` keeps every row.
 
 - **`--strategy`, `--allow-payg` and `--refresh` on `spawn` and `review`.** The resolver picks the harness, the model and the effort, and an explicit `--harness`, `--model` or `--effort` becomes a **constraint** on that choice rather than a value — a named value is never replaced by a neighbouring one, and a named combination that is unavailable or exhausted ends the command with diagnostics instead of a substitution. `auto` is not a CLI value: the orchestrating agent turns a task into one concrete strategy before the call. Routing joins the gate order those commands already state — everything before the first disk write — so a strategy with no candidate ends with the rendered decision and leaves no task, no worktree and no participant behind; explicit constraints are checked against the merged catalog and the workspace tool manifest before the resolver is asked, because the resolver cannot tell a harness this workspace never declared from nothing surviving. `--dry-run` reads the cache and writes neither a cache entry nor task state, and `--refresh --dry-run` probes and still writes nothing. Without `--strategy` the command takes its previous path down to the driver's own defaults (PB-21).
 

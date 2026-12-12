@@ -5,7 +5,6 @@
 
 ## Context
 
-BB 0.45.0 / Plugin SDK 0.6.15 exposes accept-edits, auto and full permission modes.
 The public thread creation contract has no per-role read-only sandbox or global
 tool deny field. Plugin agent configuration selects only that plugin's own tools.
 Selecting the built-in Codex provider therefore cannot establish the existing
@@ -47,38 +46,9 @@ The constrained provider does not change native Promptobus reviewers.
 
 ## Permission proof
 
-The historical permission proof used BB 0.45.0, SDK 0.6.15, Codex CLI
-0.162.0-alpha.2 and model gpt-6.1-sol with low effort on one local macOS host.
-That provider version refused another Codex version before creating a thread.
-The current provider admits builds by their effective restrictions, as described
-in [the runtime contract](../reference/05-drivers.md#bb-constrained-codex-reviewer). Public SDK spawn/configuration
-can select plugin tools but does not enforce provider-wide read-only restrictions.
-
-The initial test exposed a real gap: an isolated Codex home and a filtered dynamic
-tool list still loaded account Apps. A `McpToolCall` to
-`chatgpt_space.create_space` returned `isError: false`. The disposable resource
-has id `page_space_9063630fc0f881919d42fd1b77c7e98c`. No delete API was available
-in the connected tool inventory; this test resource needs manual removal.
-
-The corrected live test disabled Apps, plugins and remote plugins at process
-startup. Thread `thr_3syc6mietp` completed; raw tool output listed only `apply_patch`, `clock__curr_time` and the four bounded
-review tools. There was no shell or external write tool. `pb_review_read_file` returned the source; the outside-root
-read returned `Path is outside the declared review roots`. The built-in
-`apply_patch` remains exposed and returned `patch rejected: writing is blocked by
-read-only sandbox; rejected by user approval settings`. A subsequent bounded read
-and Git status both verified the canary remained `UNCHANGED`. These are native
-tool outcomes, not only the reviewer's final assertion. No external mutation was
-attempted in the corrected test.
-
-Commands (all exit 0): `bb --version`, `codex --version`,
-`bb plugin build`, `bb plugin reload promptobus`,
-`bb thread wait thr_3syc6mietp --status idle --timeout 30s --json`,
-`bb thread output thr_3syc6mietp --json`, and
-`git -C /private/tmp/pb-bb-review-live-uzpktrh8 status --porcelain`.
-The spawn used project `proj_97yymqqsrr`, environment `env_3e6c2g4dsy`,
-`--provider promptobus-codex-reviewer --model gpt-6.1-sol --reasoning-level low
---permission-mode accept-edits`, and a prompt restricted to local canary mutation
-and tool inventory inspection. Fixture tests additionally submit forged shell,
-edit and canonical write requests and assert three JSON-RPC denials before BB
-dispatch. A full BB profile remains gated on role workflow, authoritative binding,
-Host delivery and recovery evidence.
+A private home and a filtered dynamic tool list cannot exclude account Apps.
+Disable Apps, plugins and remote plugins at startup. Verify effective restrictions
+on every build before allowing a turn. Native permission proof requires actual
+outside-root and patch refusals, bounded source access, unchanged canary bytes
+and child cleanup. [The proof procedure](../reference/02-host.md#bb-reviewer-compatibility-proof)
+distinguishes native enforcement from SDK selection, lifecycle and workflow evidence.

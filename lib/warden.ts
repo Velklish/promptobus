@@ -389,6 +389,7 @@ export async function runTaskWarden({
     watcher = watchInboxes(home, task, addrsOf(), signal);
     let lastBeat = Date.now(),
       failures = 0;
+    // [hooks-and-trust.md § wardenRound](../docs/guides/hooks-and-trust.md#wardenround--one-watch-round)
     let bindings = new Map<string, Participant>();
     const refresh = () => {
       const participants = readTask(home, task).participants;

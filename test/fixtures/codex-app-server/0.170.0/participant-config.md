@@ -51,13 +51,20 @@ Both requests included `bypass_hook_trust=true`, and the reviewer included
 not establish hook trust or shell suppression. The install-root `features.hooks=false`
 thread override was not exercised. No model reasoning was measured.
 
-`skills/list` returned physical paths under `/private/var` while the canonical directory
-was supplied under `/var`. Before the fix neither request included `skills.config`.
-Afterwards each sent exactly `[{path: <physical HOME>/.agents/skills/collision/SKILL.md,
-enabled: false}]`. This establishes override construction and an accepted start, not
-the effective model-visible skill list or content. This was a direct app-server stand
-using the production config builders, not an end-to-end participant lift. Other MCP
-sources and full worker/reviewer model turns were not qualified. Outside, worker and
+`skills/list` reports physical paths under `/private/var` for the canonical
+directory supplied under `/var`. The [replay](replay-participant.mjs) checks
+that each worker and reviewer `thread/start` request sets `skills.config` to
+the following array.
+
+```json
+[{"path":"<physical HOME>/.agents/skills/collision/SKILL.md","enabled":false}]
+```
+
+This verifies override construction and an accepted start with the production
+config builders. The direct app-server check does not establish which skills or
+content a model sees, other MCP sources or full worker and reviewer turns.
+
+Outside, worker and
 outside-after app-servers exited 0; reviewer replies completed before teardown needed
 SIGKILL at the 2 s EOF deadline.
 
@@ -102,9 +109,11 @@ trust=1 unknown=0`; the four skill lists, inventories and tool calls matched the
 table above. Replay exit 0. EOF teardown: outside-before SIGKILL at 2 s, worker 0,
 reviewer 0, outside-after 0. An EOF timeout is not a successful graceful Stop.
 
-## Proposed full-lift check — separate authorization required
+## Full-lift qualification limits
 
-The bounded local qualification was subsequently authorized. Its [preflight receipt](lift-route-preflight.md) records why neither lift started.
+The [route preflight](lift-route-preflight.md) established no credential-free
+route to the recording provider. Neither lift started. The following criteria
+apply only to a separately authorized local qualification.
 
 Use this binary and a **local recording Responses stub**, with no account, keychain,
 subscription or external endpoint. Allow loopback only to the fixture. Use one disposable
@@ -133,4 +142,4 @@ and after without starting a turn there. Do not use a real checkout as the fixtu
    marker results, tool names and counts. Stop each owned holder and child, verify exit
    and removal of the registry entries, then remove the disposable worktree and stores.
    Report retained processes or paths on cleanup failure. A real inference run would
-   require a separate decision; it is not part of this proposal.
+   require a separate decision; it falls outside this check.

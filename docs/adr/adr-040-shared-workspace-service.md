@@ -119,8 +119,7 @@ A contender cannot lose owner proof to a cooperating release between checking
 the active directory and reading its owner. Release removes only its matching
 nonce; a replacement generation retains its proof. A genuinely missing or
 corrupt owner still refuses acquisition and preserves the lock for inspection.
-Controlled owned-process fixtures establish this ordering and retention, not
-the cause of an earlier CI refusal.
+Controlled owned-process fixtures cover ordering and retention.
 
 ### Root profile admission
 
@@ -359,10 +358,7 @@ command requests another. Pending task work and provider observations count
 toward service lifetime. A failed Worker closes the owner for explicit preflight
 recovery, rather than replacing it under the same PID while old seats remain.
 
-This isolation follows an owned blocking fixture: with a 1200 ms provider
-inspect, authenticated HTTP pings took 1223–1230 ms while the loop ran in main,
-and 54–58 ms while it ran on the Worker (baseline 54–58 ms on that run). These
-are local fixture measurements, not a latency SLA or native-model benchmark.
+Blocking provider inspection on the main thread can delay authenticated HTTP requests. Worker isolation provides no latency guarantee.
 Explicit user `status` or mailbox operations may still make synchronous driver
 calls on main; background reads serialize on one Worker and can delay each
 other. Root PID/birth checks use asynchronous OS reads independently of that

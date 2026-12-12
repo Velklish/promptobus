@@ -28,4 +28,9 @@ The worker holder journal received this complete `account/rateLimits/updated` pa
 {"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":0,"windowDurationMins":10080,"resetsAt":1793775091},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"individualLimit":null,"spendControlReached":null,"planType":"pro","rateLimitReachedType":null}}
 ```
 
-The live notification states a window duration. The unsupported `account/rateLimits/read` fallback was not exercised because this binary supports that request.
+This binary supports `account/rateLimits/read`.
+
+| Path | Observed live |
+|---|---|
+| `account/rateLimits/updated` notification with duration | Yes |
+| Missing `account/rateLimits/read` method → notification fallback | No |

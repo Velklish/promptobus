@@ -554,19 +554,20 @@ test('a binding reads the half of the line its comment adjoins, and no other', (
 test('classify judges a row the WALK built, not one a fixture assembled', () => {
   // The seam, not the predicate: every other `classify` case hands it a row written by hand,
   // where `text`, `under` and `exists` are whatever the fixture says they are.
-  const rel = 'lib/model-routing/catalog.ts';
-  const anchor = '../../docs/guides/model-routing.md#mergeweights--the-four-merge-rules-and-why-provenance-is-a-list';
+  const rel = 'lib/model-routing/cache.ts';
+  const anchor =
+    '../../docs/guides/model-routing.md#scopeof--what-a-window-binds-projected-onto-the-closed-scope-shapes-or-undefined';
   const clsOf = (src) => {
     const rows = pointersIn(rel, src);
     return rows.length ? classify(rows[0], sectionFor(rows[0])).cls : 'no pointer at all';
   };
   assert.equal(
-    clsOf(`// [x](${anchor})\nexport function mergeWeights() {}\n`),
+    clsOf(`// [x](${anchor})\nexport function scopeOf() {}\n`),
     'bound',
     'the walk resolves the file, reads the real section and binds the declaration below',
   );
   assert.equal(
-    clsOf(`// [model-routing.md § mergeWeights](${anchor})\nexport function mergeWeights() {}\n`),
+    clsOf(`// [model-routing.md § scopeOf](${anchor})\nexport function scopeOf() {}\n`),
     'sameFileCitation',
     'and the `§` form is decided by the link text the walk read, not by one a fixture set',
   );
@@ -583,12 +584,12 @@ test('classify judges a row the WALK built, not one a fixture assembled', () => 
   // Every REFUSAL through the walk too, which is the half that matters: on the tree all five
   // refusal classes are empty by construction, so nothing there would notice the walk giving up.
   assert.equal(
-    clsOf('// [x](../../docs/guides/no-such-guide.md#anything)\nexport function mergeWeights() {}\n'),
+    clsOf('// [x](../../docs/guides/no-such-guide.md#anything)\nexport function scopeOf() {}\n'),
     'broken',
     'the walk resolves the path and finds nothing',
   );
   assert.equal(
-    clsOf(`// [x](${anchor.split('#')[0]}#no-heading-of-this-name)\nexport function mergeWeights() {}\n`),
+    clsOf(`// [x](${anchor.split('#')[0]}#no-heading-of-this-name)\nexport function scopeOf() {}\n`),
     'brokenAnchor',
     'the walk reads the real document and the anchor names no heading in it',
   );
@@ -599,7 +600,7 @@ test('classify judges a row the WALK built, not one a fixture assembled', () => 
   );
   // The one refusal no document here can produce: all 109 `Source:` lines name a file. The ROW
   // is still the walk's; the section is written by hand, and a section comes off disk anyway.
-  const row = pointersIn(rel, `// [x](${anchor})\nexport function mergeWeights() {}\n`)[0];
+  const row = pointersIn(rel, `// [x](${anchor})\nexport function scopeOf() {}\n`)[0];
   assert.equal(
     classify(row, { raw: 'Source: prose with no file.', subject: 'fn', files: [], symbols: ['fn'] }).cls,
     'malformedSource',
@@ -636,11 +637,12 @@ test('a pointer inside a function is bound by the symbol that encloses it', () =
 
 test('the contributing guide quotes the baseline counts it names', () => {
   const guide = readFileSync(path.join(ROOT, 'docs', 'guides', 'contributing.md'), 'utf8');
-  const named = (cls) => {
-    const found = guide.match(new RegExp('`' + cls + '`, (\\d+) pointers today'));
-    assert.ok(found, `${cls} is named in the contributing guide with a count`);
-    return Number(found[1]);
-  };
-  assert.equal(named('fileLevel'), BASELINE.classes.fileLevel);
-  assert.equal(named('crossFile'), BASELINE.classes.crossFile);
+  for (const cls of ['fileLevel', 'crossFile']) {
+    const rows = guide.split('\n').filter((row) => row.startsWith(`| \`${cls}\` |`));
+    assert.deepEqual(
+      rows.map((row) => row.split('|')[2].trim()),
+      [String(BASELINE.classes[cls])],
+      cls,
+    );
+  }
 });

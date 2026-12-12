@@ -28,7 +28,7 @@ exercise actual Node children, including a parent killed with SIGKILL.
 
 ## Decision
 
-Use the last option for the E2E live caller. Record spawned child PID, start identity
+For end-to-end live checks, record spawned child PID, start identity
 and dedicated process group. Discover descendants from those identities, never
 from text matching. Stop native sessions only by a full session identity bound to
 this task and a registry row with the expected private worktree cwd. Preserve the

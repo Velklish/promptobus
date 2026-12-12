@@ -2,26 +2,19 @@
 
 **Status:** Accepted
 **Date:** 2026-09-26
-**Deciders:** the owner, in the planning dialogue of 2026-09-26.
+**Deciders:** Repository owner.
 
 ## Context
 
-The loop guard holds a participant that owes an answer; `answerOwedSince` in `lib/answers.js` exempts `orchestrator` by decision. The person is not an address: a question typed into the orchestrator's chat is invisible to the bus. The owner's report: an orchestrator busy answering its workers forgets to answer the person. A measurement of orchestrator context adds the load side: 26% of an orchestrator's carried context was mail delivery, 398 of 512 mailbox reads were `status` messages that expect no answer.
+A question typed into a harness chat is invisible to the bus. To keep it visible while the orchestrator handles worker traffic, the journal needs an explicit `user` sender and a matching answer obligation. Ordinary participant status messages require no answer.
 
-## Options
-
-- A. A summary without a model: a command over the journal prints who does what, open questions, unanswered debts, pieces by step.
-- B. The person's question as a bus message with a debt: the address `user`, a terminal command `ask`, and an orchestrator that owes an answer to that one sender.
-- C. A read-only reporter session that answers from the journal and asks on the person's behalf.
-- D. A secretary in the chain that receives every `status` and forwards what matters. Rejected: a node that decides what to forward, and a new bottleneck.
+## Decision
 
 **The debt's reach.** The orchestrator owes an answer to `question` from `user` only; questions from teamleads and peers create no debt — the owner chose the narrow form.
 
 **How the person asks.** From a terminal, by command; the answer lands in the `user` mailbox and is printed by the digest and by the command. `--to teamlead:<slug>` selects that teamlead's child task and asks its orchestrator. The CLI command refuses inside a session that carries a harness identity or bus address. A proven reporter session alone has a restricted MCP ask tool for its root task.
 
-## Decision
-
-A, B and C together; D rejected. The reporter is a governance participant, `reporter`, one per root task, read-only, sending nothing as itself; its one write is the reporter-only MCP `promptobus_ask`, which speaks as `user` and reads later answers. The same proven reporter binding admits read-only `promptobus_digest` and `promptobus_status`. No other participant identity can use these reporter-only tools.
+The reporter is a governance participant, `reporter`, one per root task, read-only, sending nothing as itself; its one write is the reporter-only MCP `promptobus_ask`, which speaks as `user` and reads later answers. The same proven reporter binding admits read-only `promptobus_digest` and `promptobus_status`. No other participant identity can use these reporter-only tools.
 
 ## Consequences
 

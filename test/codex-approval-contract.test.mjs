@@ -6,6 +6,7 @@ import test from 'node:test';
 import { codexValidator } from './codex-validator.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { approvalReply, codexInitParams, decideApproval } from '../lib/codex-session.js';
+import { evidenceRow } from './driver-contract.mjs';
 import { protocol } from './codex-protocol.mjs';
 
 const method = 'item/commandExecution/requestApproval';
@@ -150,9 +151,24 @@ test('Codex audio witnesses retain exact fileId or url alternatives without chan
   }
 });
 
-test('holder documentation keeps historical approval measurements scoped', () => {
+test('holder documentation separates measured approval kinds from the consumed contract', () => {
   const cli = readFileSync('docs/reference/03-cli.md', 'utf8');
-  assert.match(cli, /consumed operations/);
-  assert.match(cli, /humanCommand.*fresh human decision/);
-  assert.match(cli, /Historical approval measurements on codex-cli 0\.156\.1/);
+  const holder = cli.split('## The Codex holder')[1].split('\n## ')[0];
+  assert.ok(holder.includes('](04-protocol.md#consumed-codex-schema-contract)'));
+  const header = [
+    'Evidence',
+    'CommandExecutionApprovalKind',
+    'Fresh human decision for humanCommand',
+    'Holder reply to humanCommand',
+  ];
+  const fixture = '[codex-cli 0.156.1](../../test/fixtures/codex-app-server/0.156.1/README.md#consumed-fields)';
+  const [measured, ...scope] = evidenceRow(holder, header, fixture);
+  assert.deepEqual(measured.split(/,\s*/).sort(), ['command', 'writeStdin']);
+  assert.deepEqual(scope, ['Unmeasured', 'Unmeasured']);
+  const [kinds, ...policy] = evidenceRow(holder, header, '[Consumed operations](../../test/codex-protocol.mjs)');
+  const schema = protocol.get('CommandExecutionRequestApprovalParams.json');
+  const alternatives = schema.definitions.CommandExecutionApprovalKind.oneOf;
+  assert.deepEqual(kinds.split(/,\s*/).sort(), alternatives.flatMap((arm) => arm.enum).sort());
+  const decision = decideApproval(method, { cwd, kind: 'humanCommand' }, { cwd, role: 'worker' });
+  assert.deepEqual(policy, ['Required', approvalReply(method, decision.allow).decision]);
 });

@@ -2,6 +2,24 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync } from 'node:fs';
 
+export function evidenceRow(text, header, key) {
+  const tables = text.split(/\n\s*\n/).filter((block) => block.trimStart().startsWith('|'));
+  const cells = (line) =>
+    line
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.replaceAll('`', '').trim().replace(/\s+/g, ' '));
+  const matches = tables.map((table) => table.trim().split('\n')).filter(([line]) => cells(line)[0] === header[0]);
+  assert.equal(matches.length, 1, header[0]);
+  const [titles, separator, ...rows] = matches[0].map(cells);
+  assert.deepEqual(titles, header);
+  assert.equal(separator.length, header.length);
+  assert.ok(separator.every((cell) => /^:?-+:?$/.test(cell)));
+  const selected = rows.filter(([name]) => name === key);
+  assert.equal(selected.length, 1, key);
+  return selected[0].slice(1);
+}
+
 export async function assertDriver(id, driver) {
   const { REGISTRY, driverByHarness, driverOf } = await import('../lib/drivers.js');
   assert.equal(driver.id, id);

@@ -26,11 +26,10 @@ The bus does not know the workspace. Knowledge of the workspace lives behind `Pr
 
 The standalone host (`src/standalone.ts`, `createStandaloneHost`) builds that object from `cwd`, Git, and `promptobus.json`. It does not search another product's tree and does not invent remote namespaces.
 
-The host contract has no former-layout member. The package no longer converts
-former stores; the embedding product owns obsolete-path diagnostics and the
-one-time upgrade route through the existing `v0.28.0` release. The current engine
-refuses recognized old format and unfinished conversion before recovery or
-creation; it does not infer product paths or mutate them. See
+The Host supplies no former-layout member. The embedding product owns
+obsolete-path diagnostics and the one-time upgrade. The engine refuses
+recognized former stores and unfinished conversions before recovery or
+creation. It neither infers product paths nor mutates them. See
 [Upgrading a former store](../reference/01-overview.md#upgrading-a-former-store).
 
 ## Consequences

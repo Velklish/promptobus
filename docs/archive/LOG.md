@@ -859,3 +859,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-518"></a>`PB-518-remove-legacy-surfaces` · 2026-12-12 · completed · — · Remove obsolete compatibility paths and versioned code names
 - <a id="pb-516"></a>`PB-516-full-suite-performance` · 2026-12-12 · completed · — · Shorten the full test run while preserving process guarantees
 - <a id="pb-517"></a>`PB-517-adaptive-model-selection` · 2026-12-12 · completed · — · Choose native models from confirmed local outcomes
+- <a id="pb-520"></a>`PB-520-current-state-docs` · 2026-12-12 · completed · — · Keep working documentation current and free of release history

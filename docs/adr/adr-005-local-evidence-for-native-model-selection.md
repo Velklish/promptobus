@@ -26,7 +26,14 @@ Count the attempts needed to reach acceptance. Speed and economy refer to the ti
 
 Reliability takes priority. The user may request higher reliability, faster completion or reduced allowance usage. Speed and economy operate among adequately reliable options. For economy, consider allowance left and time until reset. With no outcome history, use a permitted, covered default model and effort reported by the client. If the starting choice is ambiguous, ask for a starting preference once.
 
-The first successful inventory establishes a baseline. A reliable release date may identify a new model on first connection. Later, offer a newly available eligible model first alongside the proven option. Do not run a trial without consent. With no answer, or without interaction, use the proven option. Remember a decline. Inventory reordering, a new effort level and recovery from an inventory outage do not create new models.
+The first successful inventory of visible models sets a baseline for each harness. Only a model ID first seen in a later inventory enters the pending list. Reordering, additional effort levels and recovery from an outage do not make a known model new.
+
+| Visible IDs | Pending IDs |
+| --- | --- |
+| `["A"]` | `[]` |
+| `["A", "B"]` | `["B"]` |
+
+Offer an eligible new model first alongside the proven option. Use it for this assignment only with explicit consent. Silence or an unattended run keeps the proven choice. Remember an explicit decline and exclude that model from automatic selection.
 
 Promptobus records its own work locally. The user connects other local sources once per machine. Supported sources include Codex CLI, regular BB threads, Cursor, OpenCode and Claude Code. The CLI picks up new events incrementally as it runs. It needs no background service and never uploads the learned statistics. Use only structured metadata and explicit feedback. Do not analyse conversation content or code. Keep project identity opaque and separate spending by subscription. Count the same run seen in several sources once.
 

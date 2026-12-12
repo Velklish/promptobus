@@ -6,15 +6,19 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { table } from './doc-table.mjs';
 
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 test('existing path setup documents provisioning timing, refusal and fixture-only evidence', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  assert.ok(readme.includes('participant add --environment-path <absolute-path>'));
-  assert.ok(readme.includes('Deferred spawn also defers provisioning'));
-  assert.ok(readme.includes('a null environment id is not a successful launch'));
-  assert.ok(readme.includes('without an extra helper thread'));
-  assert.ok(readme.includes('Existing paths retain `environmentOwner: existing`'));
-  assert.ok(readme.includes('existing-path registration has not been measured'));
+  const lifecycle = readme.split('## Lifecycle')[1].split('\n## ')[0];
+  assert.match(lifecycle, /participant\s+add\s+--environment-path\s+<absolute-path>/);
+  const registration = table(lifecycle, 'Existing path registration', 'Result');
+  assert.equal(registration.get('Provisioning trigger'), 'First prompt');
+  assert.equal(registration.get('Deferred spawn'), 'Deferred provisioning');
+  assert.equal(registration.get('Null environment ID'), 'Launch refused');
+  assert.equal(registration.get('`environmentOwner`'), '`existing`');
+  assert.equal(registration.get('Live registration'), 'Unverified');
+  assert.equal(table(readme, 'Preparation', 'Contract').get('Helper threads'), '0');
 });
 
 test('consumer generator builds a fresh packed Host integration without generated developer files', (t) => {
@@ -167,8 +171,9 @@ assert.equal((await host.invoke({...input,role:'worker'})).tool,'write');\n`,
 });
 
 test('ACP reuse setup documents the session catalog reset and evidence boundary', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  assert.ok(readme.includes('Reused Cursor and OpenCode environments use the same preparation sequence'));
-  assert.ok(readme.includes('tool-set changes apply on the next provider session start'));
-  assert.ok(readme.includes('These ordering fixtures do not prove live bridge recovery'));
+  const preparation = table(readme, 'Preparation', 'Contract');
+  for (const route of ['New worktree or existing path', 'Reused `acp-cursor` or `acp-opencode`'])
+    assert.equal(preparation.get(route), 'Participant bootstrap');
+  assert.equal(preparation.get('Tool catalog refresh'), 'Next provider session start');
+  assert.equal(preparation.get('Live bridge recovery'), 'Unverified');
 });

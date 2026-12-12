@@ -35,7 +35,7 @@ not promise phrases or operations. Missing and unknown harness names still refus
 | Reviewer | Read-only restrictions and MCP tool denial | Claude Code, Codex, Cursor, OpenCode |
 | Approver | MCP tool denial and a separate worktree | Claude Code, Codex, Cursor, OpenCode |
 | Teamlead | Child task at the shared install root | Claude Code, Codex, OpenCode |
-| Reporter | Read-only restrictions and MCP tool denial at the install root | Claude Code, Codex, OpenCode |
+| Reporter | Read-only restrictions and MCP tool denial at the install root | `claude`, `codex`, `opencode` |
 | Managed root | [Root operations](#managed-root-operations) with push activation | Claude Code, Codex, OpenCode |
 
 These are native driver declarations. The [BB provider matrix](#bb-provider-selection)
@@ -138,9 +138,18 @@ operation must implement it before starting a new hook session. Existing
 records keep their format. A participant without `nativeLaunchId` still
 needs the matching task, address, session reference, record and launch proof.
 A conflicting generation or an ID in another driver's field fails admission.
-Workers and approvers without a native reservation record `driverLaunchId`.
-Publication checks that reservation and the session binding under the task lock.
-Reusing a session reference does not authorize an earlier launch to publish.
+
+For a worker or approver, the driver selects the reservation with `reservesLaunchId(role)`. If the driver omits that method, the registry checks the `launchReservation` capability.
+
+| `reservesLaunchId` | Participant metadata | Prebinding input |
+| --- | --- | --- |
+| `true` | `nativeLaunchId` | Native reservation |
+| `false` | `driverLaunchId` | `driverReservation` |
+
+Pass the supplied `driverReservation` to `bindBeforeLaunch` when the driver has no native reservation.
+Prebinding, publication and rollback check both the attempt and session
+coordinates under the task lock. Reusing the same reference and file cannot
+authorize an earlier launch to publish or undo the new binding.
 Only an explicit `managed` mode allows the driver to stop a recorded session.
 
 The service checks the owner's harness environment before activation and
@@ -149,7 +158,6 @@ After a refusal, restore the matching environment or launch a new participant.
 
 ### Native reporter selection
 
-For a native reporter, explicit `--harness` accepts `claude`, `codex` or `opencode`.
 Cursor cannot isolate the install-root project layer. OpenCode uses a provider/model ID. Reporter launches use reviewer restrictions and a separate history. See [Questions to a reporter](reporter-channel.md).
 
 ## BB provider selection
@@ -176,25 +184,17 @@ Ordinary roles default to Codex. Workers can explicitly select Cursor or OpenCod
 approvers can explicitly select Cursor. Every selected provider must support
 `accept-edits`. Other role/provider pairs refuse. The selected provider survives
 binding, environment preparation, spawn, authenticated tools and recovery.
-These paths have SDK fixture coverage and the bounded current-profile live
-measurements linked below; the two are separate evidence.
+See [provider selection](../../integrations/bb/README.md#provider-and-model-selection)
+for the scope of SDK fixtures by role.
 The `acp-opencode` catalog may list an `opencode-go/` model with backend
 `routeProviderId: opencode-go`. Both its SDK id and native model name must use
 that prefix; the BB execution provider stays `acp-opencode`. Unlisted models,
 other foreign routes and unsupported roles still refuse before reservation.
 The backend namespace does not establish billing entitlement or a live model turn.
 
-The historical full six-role workflow used BB 0.45.0, SDK 0.6.15 and Codex CLI
-0.162.0-alpha.2 on the 2026-10-08 local macOS 27.0 / Node 25.2.1 source profile
-with `gpt-6.1-sol`, `low` and the shipped pipeline. Codex CLI
-0.162.0-alpha.17.2 has a historical isolated native permission proof with
-`gpt-6.1-sol`, `high`; it does not establish `xhigh` or the full BB workflow on
-that build. [Compatibility proof](02-host.md#bb-reviewer-compatibility-proof).
-The 2026-11-04 BB 0.48.1 / SDK 0.6.104 profile additionally measured Codex
-owner/worker/reviewer/approver, the selected Cursor worker/approver and OpenCode
-worker. The versioned Git collection has a managed installation check. OpenCode
-report recovery and Cursor's direct-user approval requirement retain their
-documented limits. Other profiles remain unverified.
+For native reviewer enforcement see the [compatibility proof](02-host.md#bb-reviewer-compatibility-proof).
+Check provider permissions on the actual host before dispatch.
+
 [Support and limits](../../integrations/bb/README.md#approver-admission-and-workflow-support).
 Provider/model inventory is re-read before
 launch; a model-load error, unsupported model/effort, unavailable host/environment
@@ -209,10 +209,7 @@ The read-only `routing inspect` command reports the same decision without launch
 Bindings hold the launch observation; `participant get` also reads the SDK's
 current execution options, which can be null or change after launch.
 
-The BB facade rejects native `--harness`, `--strategy` and `--effort` flags.
-Native constraints stay in the native CLI, with its existing catalog, overlays,
-defaults and account caches. There is no automatic provider fallback, quota
-threshold policy, permission elevation or import of a native strategy into BB.
+The BB facade rejects native launch flags. It uses explicit BB choices without automatic provider fallback, quota thresholds or permission elevation.
 The SDK catalog default is an explicit BB choice, not the native effort default.
 If that advertised value is the literal `default` and no level was requested,
 the execution snapshot omits `reasoningLevel` and the SDK receives no override.
@@ -255,13 +252,9 @@ Before a session ID exists, the participant and record must share a launch ID.
 The CLI checks this scope before recovery or inspection and again before Stop.
 A direct caller relying on this proof must supply a Stop selection.
 
-## Approver: lift after a reviewer result
+## Approver launch admission
 
-The task orchestrator lifts `approver:<slug>` with `promptobus review <path> --task <id> --approver`
-once a `type=result` from the matching `reviewer:<slug>` is on record in the task journal.
-The command does not judge that result. Consumer acceptance procedure stays in the consumer's
-card; this package supplies the address, liftoff, driver role, routed tuple and working
-directory.
+`promptobus review <path> --task <id> --approver` applies the [declared gate requirements](03-cli.md#gate-results). The package supplies the address, driver role, routed tuple and working directory. The consumer defines acceptance.
 
 The approver session cwd is a separate worktree created from the clone's local default branch.
 The launch layer and acceptance writes land there. The clone root is attached for one final
@@ -274,9 +267,7 @@ Cursor writes an explicit `.cursor/cli.json` even when the approver's package de
 empty, so it does not inherit permission rules from a parent directory. Cursor encodes each classified external write
 as `Mcp(server:tool)`. An unrepresentable name or an incomplete classification
 refuses the lift.
-[ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md) records the floor of 7,
-the worker↔approver routing exception, the `--approver` flag and the reviewer-result
-precondition, and the worktree and publication rule. A repeat lift reuses an
+[ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md) defines direct worker–approver messaging and publication. A repeat lift reuses an
 alive or unknown session the way a reviewer reuses one. Other harnesses can restart
 a pending unlaunched record or a dead session. Codex requires retained terminal
 proof for a previous launch; a pending flag alone does not authorize replacement.
@@ -295,7 +286,8 @@ no launch proof, an orphan registry or an unresolved prior launch still refuses.
 The CLI fixture in `test/codex-approver-admission.test.mjs` covers first launch,
 active reuse, confirmed Stop and relift, and those refusal cases.
 
-Workers and approvers without a native reservation carry a separate `driverLaunchId`. Even when two attempts use the same session reference and file, prebinding, publication and rollback check the attempt and session coordinates under the task lock. A new session at the same path keeps its binding.
+For launches without a native reservation, see
+[managed client identity](#preparing-and-activating-a-managed-client).
 
 ## Approver worktree, project layer and publication
 
@@ -343,15 +335,7 @@ Project-layer placement makes no clone-root writes. Once the branch is taken and
 sweep or done removes the approver worktree and branch through the same content checks
 used for a worker.
 
-Codex's return to the approver role follows a live SessionStart event from a hooks file
-naming the approver address and a byte-identical clone root after the lift. A
-clone-root `.codex/hooks.json` holding a record its repository's `promptobus.json` does not trust, or a
-malformed `.codex/config.toml`, refuses Codex approver and worker lifts before worktree creation; a malformed config there stopped a measured
-lift before its isolated home could protect it. In a controlled `config/read` probe with
-the approver worktree as cwd, an isolated participant home, and a valid clone-root config
-setting `features.apps` and an extra MCP server, the effective config kept the home's
-`features.apps` value and did not add the server. A malformed `.codex/config.toml` one
-level above the clone's Git root was not loaded in the same probe. Cursor's approver
+Codex refuses worker and approver lifts before worktree creation for an untrusted clone-root `.codex/hooks.json` record or malformed `.codex/config.toml`. An isolated participant home does not bypass this check. Cursor’s approver
 layer places its MCP entry, permission configuration and hooks in the approver worktree.
 The launch refuses a pre-existing project file there before overwriting it, except an
 unedited tracked `.cursor/hooks.json` that its hooks file is merged over.
@@ -359,23 +343,7 @@ If a Cursor approver's persist session is gone or stale, status supplies a
 relift command for the recorded review subject with `--approver`; it keeps the
 approver's harness and does not substitute another one.
 
-A live Cursor approver lift used `gemini-3.8-flash-high` from the api pool in a
-throwaway clone. Its worktree `.cursor/hooks.json` named `--role
-approver:proof-repo --task pb2221-cursor-proof`; `hook-events.jsonl:1` recorded
-`{"event":"stop","role":"approver:proof-repo"}`. The task journal's message
-`20260927T001518474-0001-4bc69c` has `sender: "approver-proof-repo"` on line 5,
-`type: "status"` on line 9, and a body on line 10 reporting that `promptobus_task`
-returned and Cursor's `Write` tool answered `Write permission denied: `. The
-transcript records both tool calls. This proof supplied `Write(**)` only for the
-probe; the production approver's package deny list stays empty. The project
-`.cursor/mcp.json` named the bus server, and `.cursor/cli.json` held that deny.
-
-The same run stopped and closed the session, then compared the clone root: both
-snapshots had a clean tracked tree at the same HEAD, and all three pre-existing
-untracked `.cursor/` files kept their SHA-256 hashes. A relift after changing the
-approver worktree's `.cursor/hooks.json` refused to overwrite it (exit 1), with
-the foreign file's hash unchanged before and after. The corrected proof script
-exited 0.
+The production Cursor approver has an empty package deny list. The worktree holds the bus entry in `.cursor/mcp.json`, permissions in `.cursor/cli.json` and the Stop guard in `.cursor/hooks.json`.
 
 The Codex config check copies an existing clone-root file into a temporary private home
 and asks the selected Codex binary for `features list`. Only a TOML parse error refuses;
@@ -403,44 +371,19 @@ binding and receipt digest, while the registered driver checks its own
 registry, receipt format and holder processes. Abandonment requires a fresh
 dead observation and cannot supply a missing receipt.
 
-Both session drivers wait past their own stop command, and the numbers behind that come
-from a live run rather than from caution. Measured 2026-09-03 on `claude` 2.1.251, three
-runs in a row: `claude stop <id>` returned in 677, 801 and 898 ms, while the record left
-`claude agents --json` after 1070, 1145 and 1218 ms from the start of the call — so the
-command returns 270–390 ms before the session is gone from the registry. The ceiling
-of 10 s is an eightfold margin on the worst of those; it is not the cost of a normal stop
-but the point past which the wait ends and says so out loud. The poll step is shorter than
-one probe, since each probe is a `claude agents --json` run measured at 0.34–0.41 s, and a
-shorter step would add processes without adding information; at the ceiling that is about
-twenty probes, and only on a hung stop. The list is taken fresh on every probe, because a
-parsed reply is remembered until the cache reset and the loop would otherwise read one
-snapshot until the ceiling.
-
-Why the wait exists at all: directory cleanup follows the stop, asks for session state, and
-on a still-live record lawfully keeps the worktree with "will be removed on the next
-promptobus done". The live run of 2026-09-03 00:14 went red on exactly that — four verdicts
-on steps 13–14 beside a green stop. The outcome is a tristate, not a boolean: `gone` —
-no record; `timeout` — the ceiling ran out with the record still there; `unreadable` — the
-registry could not be read. Saying "session closed" on an unreadable registry would assert
-the unchecked, which is what the "unknown is not death" rule exists to prevent. The caller
-maps `timeout` and `unreadable` onto one unconfirmed outcome, but their reasons differ and
-they tell a person different things.
+A successful `claude stop` can precede registry removal. Poll a fresh
+`claude agents --json` snapshot until the record disappears or the 10 s
+ceiling expires. A cached reply cannot show retirement. Directory cleanup
+retains a worktree while its session is live. Only `gone` confirms absence.
+Both `timeout` and `unreadable` leave Stop unconfirmed. Report whether the
+record remained or the registry could not be read.
 
 The Cursor side waits for the same reason: the harness command takes the pane down long
 before the processes the turn started are gone, so the operation returns only once the
-harness no longer has the session. That timing, and the reap it earned, are measured in
+harness no longer has the session. See
 [03-cli § Status, done, sweep, dismiss, history](03-cli.md#status-done-sweep-dismiss-history).
 
-**The Remote Control entry on claude.ai and the desktop app.** A session lifted by Claude Code
-with `--bg` registers a Remote Control session under the user's account by default (`bridgeSessionId`
-in `~/.claude/jobs/<id>/state.json`), measured 2026-09-24 on `claude` 2.1.280 and 2026-09-25. Process
-teardown at exit is what removes it (read from the binary's strings, not documented behavior); on a killed or
-abruptly stopped process that teardown may never complete, leaving an entry listed as "Remote Control ·
-offline" indefinitely (the cause of the residual entry remains a hypothesis). A participant is driven over
-the bus and never needs Remote Control, so its participant settings file carries `"disableRemoteControl": true`
-([03-cli § Spawn](03-cli.md#spawn)) and never registers one. Entries left behind by sessions lifted without
-this key — earlier lifts and the orchestrator's own session — are not archived by the bus; they are archived
-by hand from the session menu on claude.ai or in the desktop app.
+**Remote Control.** [Claude participant settings](03-cli.md#spawn) disable account registration. Remove offline entries for other sessions manually in the session menu on claude.ai or in the desktop app.
 
 ## The harness binary after a lift: the lift's door, not PATH
 
@@ -448,22 +391,10 @@ Source: `lib/harness-home.ts` (`bindHarnessBins`, `harnessBin`), `lib/liftoff.ts
 `readBgSessions`).
 
 A lift finds its binary through the host: `host.resolveToolBin(driver.options.tool)`, which a
-workspace host answers by searching `PATH` and then the tool's install directories. Everything the
-Claude driver runs AFTER the lift — the state query `claude agents --json` behind `inspect`, and
-`claude stop` — used to call the bare name through the `PATH` of whatever process asked. From a
-lifted participant that is the wrong `PATH`: a background Claude session inherits the environment of
-the daemon that pre-created it, not the one `spawn` passed (measured on `claude` 2.1.251, 2026-09-03,
-the note beside `sessionEnv` in `lib/spawn.js`), and that daemon's `PATH` need not hold the install
-directory. Measured 2026-09-24 in a lifted worker session on `claude` 2.1.280: `command -v claude` →
-exit 1, while the binary was `~/.local/bin/claude`. An approver running `sweep` there got "session is
-unknown", and `stop` said "no live session — nothing to stop" with exit 0.
-
-**So the calls after a lift take the lift's door.** `runClaude` asks `harnessBin('claude')`, which
-asks the host bound for the process — `hostOf` and `runPromptobus` bind it next to the registry home,
-and the first binding wins for the reason [02-host](02-host.md#the-harness-session-registry-and-the-refusal-when-nobody-says)
-gives. Giving the lifted session a `PATH` instead is not in the lift's power for this harness, for the
-reason above. No host bound means the bare name and `PATH`, as before; the standalone host hands the
-bare name back by design, so under it nothing changes.
+workspace host answers by searching `PATH` and then the tool's install directories. A background Claude session can inherit the daemon's `PATH`, which may omit
+that directory. For `claude agents --json` and `claude stop`, `runClaude` calls
+`harnessBin('claude')` with the process-bound host. The [first binding wins](02-host.md#the-harness-session-registry-and-the-refusal-when-nobody-says).
+Without a binding or with the standalone host, the bare name uses `PATH`.
 
 **A found binary keeps its identity for existing sessions.** A host can return a concrete refusal
 (`ok: false` beside a `bin`); state queries and stop still use that `bin`. Native harness labels
@@ -530,30 +461,18 @@ review stops before the diff is sent: stop the reviewer and start a new lift.
 Missing files are not treated as an old bus-only launch.
 [03-cli § Review](03-cli.md#review) states the same boundary.
 
-The 2026-11-25 managed reviewer run on macOS arm64 used the official
-`cursor-agent` build `2026.11.22-e9042b2` and one explicitly enabled fixture
-server. The permitted `read_probe` reached the fixture and returned
-`pb875-read-ok`. Cursor reported `Error: Permission denied` for `write_probe`,
-with zero write-handler calls and no sink file. The orchestrator received a
-`type=result` message with the exact marker and both observations. The driver
-confirmed Stop, the temporary service exited, and no new native session remained.
-This establishes that managed fixture's round trip on that build, not ordinary
-installed-profile qualification.
+**Managed fixture scope.** On macOS arm64 with `cursor-agent` `2026.11.22-e9042b2`, require `read_probe` to return `pb875-read-ok` and `write_probe` to return `Error: Permission denied` with zero handler calls and no sink file. Check the `type=result` marker and both observations, confirmed Stop, service exit and absence of new native sessions. Ordinary installed profiles require separate qualification.
 
 A Cursor reviewer also sees MCP servers named in the person's own
 `~/.cursor/mcp.json`: Cursor merges the project and home MCP files, the nearer entry
-winning a shared name (`lib/driver-cursor.ts`). Measured on 2026-09-27 with a live `cursor-agent`
-2026.09.26-dd393fe reviewer on a disposable stand: the generated MCP plan named only
-the fixture server and the bus, yet each fixture-tool refusal listed four more
-servers, and a read-only comparison of keys with `~/.cursor/mcp.json` found those
-same four names. The driver still writes MCP and CLI configuration only under the sandbox's
+winning a shared name (`lib/driver-cursor.ts`). The driver writes MCP and CLI configuration only under the sandbox’s
 `.cursor/` and does not edit the personal file. `Mcp(server:tool)` names only a
 tool of a server in the fragment this lift wrote. A personal server that does
 not share that name is neither enabled nor denied here. The lift
 reports a personal entry only when it shares a name with a delivered server
 (`shadowedUserServers`); differently named personal servers go unreported.
-Whether those personal servers were connected was not measured on
-`cursor-agent` 2026.11.05-86047df or `cursor-agent` 2026.11.22-e9042b2.
+The report cannot establish whether a differently named personal server
+is connected.
 
 ## Cursor: the persist session
 
@@ -590,7 +509,7 @@ A session list taken after a successful lift is a
 different reading: the lift does not return until the read-back matches, so a list that
 lacks the mark was not how the miss was detected.
 
-Measured on tmux 3.6b, 2026-09-25, on a private server: `set-option` against a target
+On tmux 3.6b, `set-option` against a target
 that is not a session exits 1 `no such session`; an unset user option under
 `show-options -v` exits 1 `invalid option: @promptobus_task`; a set that applies exits 0
 and the next read is the value. Exit 0 is not the whole check. The suite stand keeps a
@@ -599,11 +518,9 @@ object back drops an option a concurrent `set-option` has already stored — tha
 exited 0. The read-back is what sees the drop. The stand holds a per-session lock across
 that rewrite; a live tmux server applies one `set-option` at a time and has no such rewrite.
 
-**Hence three things the headless path did not have.** A live process between turns,
-human entry (`agent persist attach`), and programmatic input into a live session: text
-arrives by keypress in the TUI, not by a new process. The mechanism no longer holds
-turns at all — the binary itself holds them, and the mechanism keeps the session
-record and talks to it through tmux.
+The binary holds the session between turns. A person can attach with
+`agent persist attach`. The mechanism keeps the session record and sends
+keystrokes through tmux.
 
 **Registry home is `~/.promptobus/cursor`, not `~/.cursor`.** The second is the
 human's home, and the mechanism has no right to write there beyond what Cursor itself
@@ -622,15 +539,11 @@ still exists, and otherwise searches by chat ID. Neither path changes the regist
 bytes or the revision used to prove native ownership.
 
 An injection counts as a running turn for `INJECT_GRACE_MS` (20 s) only while the
-transcript stays silent after it: the first transcript line was measured 3.09 and
-8.03 s after an injection, and without the grace the warden would wake the session
-twice. Once the transcript has been written after the injection, the transcript alone
+transcript stays silent after it. The grace prevents a second wake during transcript startup. Once the transcript has been written after the injection, the transcript alone
 decides, so a turn that has already ended reads idle inside the grace. Both times are
 compared in whole milliseconds, the precision of the injection mark.
 
-Every number and shape below was taken from live spike runs (2026-09-03, `agent`
-2026.09.02-c22c1a3, tmux 3.6b), not inferred from documentation: Cursor has no docs
-on `persist` at all, and the subcommand itself has no flags of its own.
+The following persist behavior is specific to `agent` 2026.09.02-c22c1a3 and tmux 3.6b. The subcommand has no flags of its own.
 
 Cursor Stop awaits every pre-confirmation tmux observation and the pre-stop process
 tree. Each command consumes only the remaining original deadline, including polling
@@ -703,11 +616,7 @@ prove private delivery, the same working directory and role-specific authority.
 
 Source: `lib/driver-cursor.ts` (`CURSOR_SKILLS_REL`).
 
-Cursor reads project-level skills from `.cursor/skills/<name>/SKILL.md`. Measured 2026-09-26 on
-`cursor-agent` 2026.09.26-dd393fe: a session started with
-`cursor-agent --trust -p --workspace <dir> "..."` and asked to inventory its available skills and
-rules listed `.cursor/skills/<name>/SKILL.md` alongside rules in `.cursor/rules/`, and obeyed
-instructions from that skill file during subsequent turns.
+Cursor reads project-level skills from `.cursor/skills/<name>/SKILL.md`.
 
 ### Cursor: a tracked project hooks file
 
@@ -854,10 +763,7 @@ milliseconds. The third liveness signal, and the one the first two are blind to.
 
 The transcript grows when the TUI finishes a call. The pane's process tree grows when
 a tool is a separate process. Editing a file is neither: the agent writes it itself,
-inside one long call, and spawns nothing. A live Cursor participant was reported
-stalled twice on 2026-09-04 and 2026-09-05 while it was doing exactly that — the owner
-opened the panel and saw sixteen files edited, and the participant named a commit from
-the same window.
+inside one long call, and spawns nothing. Process activity alone can miss edits.
 
 Two questions to git, both about the participant's own directory: the newest mtime
 among the files git calls changed or untracked, and the commit time of HEAD. The first
@@ -897,8 +803,7 @@ An unreadable pane does not make an existing session stale.
 Delivery also goes into a RUNNING turn. The text queues in the TUI and runs as a
 separate turn right after the current one: the running turn does not
 see it, the injection does not interrupt the turn, a second parallel turn does not
-appear. There is no longer a reason to refuse “a turn is running” here — the
-message is not lost, it waits.
+appear.
 
 After successful delivery, the activation grace mark lives in a private activity
 sidecar bound to the exact session reference, launch generation and native chat.
@@ -964,11 +869,7 @@ A linked worktree reads project `hooks.json` from the main checkout, so a worker
 guard document is written only to the participant home after that home is built: not
 among the launch files and not into the worktree, where a tracked copy stays as committed. A reviewer sandbox is not a worktree and keeps the single file in its
 working directory. The approver uses the same redirected participant-home hook
-document; its live evidence is in the approver section above. The 2026-09-25
-journals recorded SessionStart but ended before `turn/completed`. On 2026-09-26,
-codex-cli 0.156.1 recorded `hook/started stop` and `hook/completed stop` before
-`turn/completed` for a worker and a reviewer on turns needing no follow-up; the
-journal and hooks-file evidence is in [hooks and trust](../guides/hooks-and-trust.md#a-participants-hooks-are-not-the-workspaces).
+document. See [hook sources and completion](../guides/hooks-and-trust.md#a-participants-hooks-are-not-the-workspaces).
 
 ### Shared HTTP native binding
 
@@ -1155,6 +1056,11 @@ publish under the task lock, preserving concurrent `turns` and `last` metadata.
 Every other session field and the participant ownership must still match the
 captured generation; process, store and native image checks remain mandatory.
 
+At the end of a Cursor turn, `registerWake` checks the task status under the
+task lock. If `done` has closed the task, a [late hook](../../test/promptobus-cursor-wake.test.mjs)
+leaves `turns` and the registry revision checked by Stop unchanged. Stopping
+one participant with `stop <address>` leaves the task open.
+
 Cursor discovery may precede its fire-and-forget hook. Tool calls remain refused
 while pending; owner publication realizes the same client/token once proof is
 complete. No second spawn, fresh bearer injection or automatic mutation replay
@@ -1285,11 +1191,10 @@ ancestor and the private configuration directory are not read roots. The isolate
 skill copy is granted separately from its configuration directory. The review prompt still forbids builds, tests and
 analyzers and names the MCP reads. Existing bus and classified external read tools remain.
 
-Native reviewers on both supported binaries completed all three MCP reads, retrieved a
-file marker absent from the assignment, reported neither `exec_command` nor `write_stdin`
-in the inspected metadata, and produced zero command-execution items.
-A further native turn read an external rule file, external review reference and synthetic
-unrelated personal skill, while an adjacent undeclared authentication fixture was refused.
+The reviewer fixtures cover three MCP reads, a file marker outside the
+assignment and the absence of `exec_command`, `write_stdin` and command
+execution items. The read-root fixture distinguishes permitted external
+rules, references and skill files from an adjacent undeclared authentication file.
 [Exact-root evidence](../../test/fixtures/codex-app-server/0.159.2/ReviewerReadRoots-0.159.2-2026-10-01.json).
 [0.158.0 evidence](../../test/fixtures/codex-app-server/0.158.0/ReviewerFiles-0.158.0-2026-10-01.json)
 and [0.159.2 evidence](../../test/fixtures/codex-app-server/0.159.2/ReviewerFiles-0.159.2-2026-10-01.json).
@@ -1310,15 +1215,15 @@ loaded, and the bypass does not enable them. Remove or move the file, or lift
 the participant on another harness. The end-of-turn channel is
 `turn/completed` only. `exec --json` is a smoke check.
 
-**Codex teamlead at the install root.** `spawn --teamlead --harness codex` uses the Codex driver. It writes no `.codex` project file under the install root: skills copy into the isolated `CODEX_HOME/skills`, beside its bus MCP entries and copied authentication. The child-task entry keeps `PROMPTOBUS_ROLE=orchestrator`; a separate `promptobus-root` entry names the root task and `teamlead:<slug>` with a root-scoped session pointer in the private home. Root and sibling mail to `teamlead:<slug>` land in the root slot, both MCP entries read the one participant mailbox, and the root entry still sends as `teamlead:<slug>` ([04-protocol § Addresses](04-protocol.md#addresses)). A worker or reviewer keeps its existing project hooks and prelaunch binding. `--permission-mode full-access` is accepted only for a Codex teamlead and maps to `danger-full-access` in its launch plan. The 2026-09-27 lift proof did not retain the applied sandbox; a later direct teamlead thread did.
+**Codex teamlead at the install root.** `spawn --teamlead --harness codex` uses the Codex driver. It writes no `.codex` project file under the install root: skills copy into the isolated `CODEX_HOME/skills`, beside its bus MCP entries and copied authentication. The child-task entry keeps `PROMPTOBUS_ROLE=orchestrator`; a separate `promptobus-root` entry names the root task and `teamlead:<slug>` with a root-scoped session pointer in the private home. Root and sibling mail to `teamlead:<slug>` land in the root slot, both MCP entries read the one participant mailbox, and the root entry still sends as `teamlead:<slug>` ([04-protocol § Addresses](04-protocol.md#addresses)). A worker or reviewer keeps its existing project hooks and prelaunch binding. `--permission-mode full-access` is accepted only for a Codex teamlead and maps to `danger-full-access` in its launch plan.
 
-The teamlead home config sets `[features] hooks = false`, and `thread/start` sets `features.hooks = false` in the session-flags layer for that role only. The home setting alone did not protect a live teamlead: measured 2026-09-27 on codex-cli 0.156.1, the install root's `.codex/config.toml` enabled hooks over the private home. Codex-cli 0.156.1 [converts request config into CLI overrides](https://github.com/openai/codex/blob/rust-v0.156.1/codex-rs/app-server/src/config_manager.rs#L355-L382), and its [loader places session flags after project config](https://github.com/openai/codex/blob/rust-v0.156.1/codex-rs/config/src/loader/mod.rs#L395-L416). The [hook registry](https://github.com/openai/codex/blob/rust-v0.156.1/codex-rs/hooks/src/registry.rs#L304-L309) skips discovery when hooks are off. A following run that day showed no foreign hook marker, root mailbox access and a holder wake, but stopped before its second lift. Another run stopped on a proof-repository layout outside the install root; another completed a Cursor worker result and three review dry-runs but handled them in one holder turn. The corrected run completed two lifts with byte-identical install-root snapshots, root status and wake, a Cursor worker lift and result, and three `review --dry-run` calls from the Codex teamlead, each exiting 0 on a clean tracked tree. The worker result woke a second holder turn. No live reviewer session was started in that run. The holder's turn completion and wake route is the teamlead loop guard, without a Stop hook.
-
-That corrected run's holder logs also say project-local config and hooks were disabled because the install root was untrusted. The absent foreign-hook marker proves the outcome in that run, but does not isolate the contribution of `features.hooks = false`. The proof skill was copied and read as a file; Codex rejected it for missing YAML frontmatter, so the run does not prove skill loading. The worker lift and dry-runs completed after a `full-access` request; that run did not test `workspace-write` for participant lifts.
-
-A later run the same day attempted Claude Code, Cursor and Codex worker lifts under `workspace-write`. All three refused: Claude Code on `EPERM` creating its job directory, Cursor on `EPERM` writing a session file, and Codex on `listen EPERM` for its session socket, with a model-refresh connection failure also logged. Reviews were not attempted in that profile. Under `full-access`, another run lifted all three workers, each of which committed a one-line file and sent a result. Real Claude Code and Cursor reviews returned results. The Codex review lift succeeded but its reviewer asked for file access: the old shared prompt said command starts were disabled, while the Codex reviewer had no separate file-reading tool. The run timed out waiting for its result.
-
-A direct Codex review under the same standalone host returned a result in a control run measured the same day; the missing reader was therefore not a host property. With the Codex-specific reviewer prompt, a following run lifted a Codex reviewer from a `full-access` Codex teamlead against a pre-committed one-line diff. The reviewer read the snapshot and current file, sent a result, and woke the teamlead's second holder turn. Its session record and `config.toml` were captured. Both runs left the install-root snapshot and git status unchanged, with no foreign hook marker. `full-access` is the narrowest profile measured that completed the participant and review matrix. No live artifact directly records the teamlead's applied `danger-full-access` sandbox mode.
+Project config can enable hooks over a home setting. The driver sets
+`[features] hooks = false` in the teamlead home and `features.hooks = false`
+in the session flags for install-root roles. Check the applied sandbox in
+`thread/start`. Only `full-access` has a completing cross-harness comparison
+for Claude Code, Cursor and Codex children. With `workspace-write`, a child
+can fail to create a job directory, write session state or open a socket.
+A Codex reviewer needs read-only access to the diff and source.
 
 The worker preamble names its absolute worktree path and the session roots (`cwd` and
 `addDirs`) before the assignment. Holder approvals still use those recorded roots.
@@ -1339,24 +1244,9 @@ route for orchestration and preparation, or report the denied participant operat
 Check transport, authentication and command exit separately; the profile is not proof
 that a particular remote host is reachable.
 
-**The participant shell and the holder approval are separate boundaries.** Two independent
-Codex participants on codex-cli 0.146.0 had no successful apply_patch call, and direct
-un-escalated shell writes to each worktree were refused. $TMPDIR and /tmp accepted temporary
-writes; listen on 127.0.0.1 was refused separately. The ordinary git commit --allow-empty probe
-also returned rc=128 at index.lock. Successful worktree and Git metadata writes used the escalated
-exec_command route, including an independent generated git apply that exited 0 and the reversible
-empty-commit/reset probe, which returned rc=0 for both operations. The result is measured for those
-participants and version, not universal.
-
-**On codex-cli 0.156.1 the plain shell writes the worktree.** Measured 2026-09-25 on one worker
-lifted by this mechanism with `workspace-write`, in one paid turn, with no escalation: `test -w .`
-returned 0, `touch` in the worktree root returned 0, `mkdir` under `$TMPDIR` returned 0, and
-`git commit --allow-empty` returned 0 and made the commit. `listen` on 127.0.0.1 was still refused
-with `EPERM`. An `apply_patch` inside the worktree was applied with no approval request at all. An
-`apply_patch` into the worktree's parent raised `item/fileChange/requestApproval`, still with no
-path, and the holder refused it as `carries no path to contain`; the file was not written. The
-escalated route was not exercised, because no write failed. The 0.146.0 boundary above did not
-recur on this binary; the new one is claimed for this one participant and no further.
+**The participant shell and the holder approval are separate boundaries.**
+Check worktree writes, Git metadata access, loopback and patch permissions
+independently. A writable worktree does not establish access to the index.
 
 A real lift prints a provenance line with the resolved CLI entry path, the executing Promptobus
 package path and version from `import.meta.url`, the host version, the participant binary path, and
@@ -1380,108 +1270,12 @@ A registry-home refusal propagates from `readSession` through activation, inspec
 stop. The `gone` outcome therefore means a named registry was read and contained no
 record; it is never an alias for missing configuration.
 
-Measured 2026-10-01 on codex-cli 0.158.0 in disposable stand `pb-teamlead-parity-gMo2Qj`: a trusted install root enabled project hooks. The control thread ran both SessionStart and Stop hooks (two marker lines), while the teamlead with the driver thread override ran neither (zero marker lines). Both completed a turn using the valid-frontmatter home skill and returned its proof token. `thread/start` reported the applied sandbox `{ "type": "dangerFullAccess" }`. The two model turns completed on `gpt-6-astra`; the command exited 0 and every process and stand was removed. [Protocol evidence](../../test/fixtures/codex-app-server/0.158.0/TeamleadIsolation-0.158.0-2026-10-01.json). This resolves the earlier hook, skill and applied-sandbox limits; it does not extend the participant matrix to narrower permission profiles.
-
-Measured 2026-10-28 on installed codex-cli 0.164.0 in trusted disposable stand `/private/tmp/pb-GVII0y`. The control thread used `threadStartConfig({ role: "worker", effort: "high" })`; the teamlead used the same driver function with `role: "teamlead"`, which added `features.hooks=false`. The control recorded `SessionStart` and `Stop` markers and four `hook/*` notifications; the teamlead recorded neither. Both `thread/start` responses reported applied sandbox `{"type":"dangerFullAccess"}` and loaded `root-proof` from their isolated `CODEX_HOME/skills`; both `thread/read` responses returned the skill token. The inline command below exited 0, both app-server processes confirmed exit code 0 after the stop request, and the stand was removed. This direct-thread measurement does not test a new Promptobus lift or narrower permission profiles.
-
-#### Reproduce the 0.164.0 teamlead comparison
-
-Run this exact command from the package root with the installed Codex binary and an authenticated user home. It creates one disposable stand, runs the control and teamlead threads sequentially, then removes the stand:
-
-```sh
-node --input-type=module <<'NODE'
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { spawn, execFileSync } from "node:child_process";
-import { CodexRpc } from "./lib/codex-rpc.js";
-import { codexInitParams, threadStartConfig } from "./lib/codex-session.js";
-const stand = fs.mkdtempSync("/private/tmp/pb-");
-const root = path.join(stand, "install");
-const marker = path.join(stand, "hooks.marker");
-const version = execFileSync("codex", ["--version"], { encoding: "utf8" }).trim();
-fs.mkdirSync(path.join(root, ".codex"), { recursive: true });
-execFileSync("git", ["init", "-q", root]);
-fs.writeFileSync(path.join(root, ".codex", "config.toml"), "[features]\nhooks = true\n");
-const hook = event => [{ hooks: [{ type: "command", command: `node -e 'require("fs").appendFileSync("${marker}","${event}\\n")'` }] }];
-fs.writeFileSync(path.join(root, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: hook("SessionStart"), Stop: hook("Stop") } }));
-const lines = [];
-async function measure(role) {
-  const home = path.join(stand, role);
-  const skill = path.join(home, "skills", "root-proof", "SKILL.md");
-  fs.mkdirSync(path.dirname(skill), { recursive: true });
-  fs.copyFileSync(path.join(os.homedir(), ".codex", "auth.json"), path.join(home, "auth.json"));
-  fs.writeFileSync(path.join(home, "config.toml"), `[projects."${root}"]\ntrust_level = "trusted"\n`);
-  fs.writeFileSync(skill, "---\nname: root-proof\ndescription: Proof of isolated Codex home skill loading.\n---\nReply exactly PARITY-SKILL-CANONICAL-7193 when asked to use this skill.\n");
-  const child = spawn("codex", ["app-server", "--stdio"], { cwd: root, env: { ...process.env, CODEX_HOME: home, TMPDIR: stand }, stdio: ["pipe", "pipe", "ignore"] });
-  const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve([code, signal])));
-  const hooks = [];
-  const rpc = CodexRpc(child, { onLog: (direction, msg) => {
-    if (direction === "in" && msg.method?.startsWith("hook/")) hooks.push(msg.method);
-  } });
-  const before = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim().split("\n").filter(Boolean) : [];
-  let result = { role, pid: child.pid, command: "codex app-server --stdio" };
-  try {
-    const init = await rpc.request("initialize", codexInitParams({}), 15000);
-    if (init.error) throw Error("initialize " + init.error.message);
-    const listed = await rpc.request("skills/list", { cwds: [root], forceReload: true }, 15000);
-    if (listed.error) throw Error("skills/list " + listed.error.message);
-    const config = threadStartConfig({ role, effort: "high" });
-    const started = await rpc.request("thread/start", { cwd: root, sandbox: "danger-full-access", approvalPolicy: "never", model: "gpt-6-sol", config }, 30000);
-    if (started.error) throw Error("thread/start " + started.error.message);
-    const threadId = started.result.thread.id;
-    const doneP = rpc.waitNotification("turn/completed", p => p.threadId === threadId, 120000);
-    const turn = await rpc.request("turn/start", { threadId, effort: "high", input: [{ type: "text", text: "Use the root-proof skill. Reply only with its proof token." }] }, 30000);
-    if (turn.error) throw Error("turn/start " + turn.error.message);
-    const done = await doneP;
-    const read = await rpc.request("thread/read", { threadId, includeTurns: true }, 15000);
-    if (read.error) throw Error("thread/read " + read.error.message);
-    const after = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim().split("\n").filter(Boolean) : [];
-    result = { ...result, threadId, config, sandbox: started.result.sandbox, model: started.result.model,
-      effort: started.result.reasoningEffort, skills: (listed.result?.data ?? []).flatMap(e => e.skills ?? []).filter(s => s.name === "root-proof").map(s => ({ name: s.name, path: s.path })),
-      hooks, markerDelta: after.slice(before.length), turnStatus: done.params?.turn?.status ?? done.params?.status,
-      messages: (read.result?.thread?.turns ?? []).flatMap(t => t.items ?? []).filter(i => i.type === "agentMessage").map(i => i.text) };
-  } finally {
-    rpc.close();
-    result.stopRequestAccepted = child.exitCode === null && child.signalCode === null ? child.kill("SIGTERM") : false;
-    const timeout = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    }, 3000);
-    const [code, signal] = await exited;
-    clearTimeout(timeout);
-    result.processExit = { code, signal };
-    lines.push(result);
-    console.log(JSON.stringify(result));
-  }
-}
-try {
-  await measure("worker");
-  await measure("teamlead");
-  const [control, lead] = lines;
-  const ok = control.markerDelta.join(",") === "SessionStart,Stop" && lead.markerDelta.length === 0
-    && control.hooks.length === 4 && lead.hooks.length === 0
-    && lead.messages.includes("PARITY-SKILL-CANONICAL-7193")
-    && lines.every(x => x.skills.some(s => s.path.startsWith(path.join(stand, x.role, "skills") + path.sep))
-      && x.sandbox?.type === "dangerFullAccess" && x.turnStatus === "completed" && (x.processExit.code === 0 || x.processExit.signal === "SIGTERM"));
-  console.log(JSON.stringify({ stand, version, measurement: ok ? "PASS" : "FAIL" }));
-  if (!ok) process.exitCode = 2;
-} catch (error) {
-  console.error("measurement error: " + error.message);
-  process.exitCode = 1;
-} finally {
-  fs.rmSync(stand, { recursive: true, force: true });
-  console.log("standRemoved=" + !fs.existsSync(stand));
-}
-NODE
-```
-
-The command exited 0. These are its decisive output lines, followed by `standRemoved=true`:
-
-```json
-{"role":"worker","pid":10534,"command":"codex app-server --stdio","threadId":"01a181b7-d110-7c10-a28e-4cb75eca3df1","config":{"bypass_hook_trust":true,"model_reasoning_effort":"high"},"sandbox":{"type":"dangerFullAccess"},"model":"gpt-6-sol","effort":"high","skills":[{"name":"root-proof","path":"/private/tmp/pb-GVII0y/worker/skills/root-proof/SKILL.md"}],"hooks":["hook/started","hook/completed","hook/started","hook/completed"],"markerDelta":["SessionStart","Stop"],"turnStatus":"completed","messages":["I’m using the root-proof skill.","PARITY-SKILL-CANONICAL-7193"],"stopRequestAccepted":true,"processExit":{"code":0,"signal":null}}
-{"role":"teamlead","pid":10712,"command":"codex app-server --stdio","threadId":"01a181b7-f8cf-71d1-906c-9b65d18bad04","config":{"bypass_hook_trust":true,"features.hooks":false,"model_reasoning_effort":"high"},"sandbox":{"type":"dangerFullAccess"},"model":"gpt-6-sol","effort":"high","skills":[{"name":"root-proof","path":"/private/tmp/pb-GVII0y/teamlead/skills/root-proof/SKILL.md"}],"hooks":[],"markerDelta":[],"turnStatus":"completed","messages":["I’m reading the root-proof skill to get its proof token.","PARITY-SKILL-CANONICAL-7193"],"stopRequestAccepted":true,"processExit":{"code":0,"signal":null}}
-{"stand":"/private/tmp/pb-GVII0y","version":"codex-cli 0.164.0","measurement":"PASS"}
-```
+For an install-root teamlead, `threadStartConfig` disables hooks with
+`features.hooks=false`. The [trusted-root control](../../test/fixtures/codex-app-server/0.158.0/TeamleadIsolation-0.158.0-2026-10-01.json)
+distinguishes this override from project distrust. The control executed
+SessionStart and Stop while the teamlead loaded the home skill without either
+hook. This comparison covers `dangerFullAccess` only. It does not qualify a
+narrower sandbox or prove that a participant can launch every child.
 
 #### The two `mcp_servers` transports, and the field that kills the config load
 
@@ -1491,10 +1285,7 @@ The workspace MCP set is written into the `[mcp_servers]` tables of the particip
 `command`, `args`, `env` and `cwd`. A foreign field is not ignored — it kills the config
 load entirely and the participant does not lift at all, with the reply _"failed to load
 configuration: args is not supported for streamable_http in `mcp_servers.<name>`"_.
-Measured on codex-cli 0.146.0 with `thread/start` into an isolated `CODEX_HOME`: `{args,
-env}` on top of a url-server produced exactly that refusal, `{url, http_headers}` lifted the
-thread. An unknown transport — Claude Code's `sse` has no Codex counterpart — is not emitted
-at all, because a record with neither `url` nor `command` is an unbuildable half.
+Claude Code’s `sse` has no Codex counterpart. Unknown transports are omitted because a record without `url` or `command` cannot be built.
 
 The converter copies literal `headers` (or native `http_headers`) into `http_headers`,
 preserves `bearer_token_env_var` and copies the `env_http_headers` map. Environment names
@@ -1502,24 +1293,11 @@ stay literal references: preparing the launch does not read their secret values.
 `disabled_tools` and the consumer namespace prefix survive the same conversion into the
 private home's TOML, which app-server reads at `thread/start`.
 
-The isolated home removed the NAME collision the key prefix was first introduced against:
-there is no personal set left to merge with, so the entries have one source and one shape.
-The prefix stays for the other thing it does, which the home does not replace — the tool
-name the participant is told is derived from the config key (§ Consumer identity inside a
-harness in [02-host](02-host.md)).
+The participant home takes its MCP entries from one source. The config
+key, including the consumer prefix, determines the tool name given to the
+participant. See [consumer identity](02-host.md#consumer-identity-inside-a-harness).
 
-`ThreadStartParams.config` is built by `threadStartConfig`: it always sets
-`bypass_hook_trust = true` for app-server hook trust, adds
-`model_reasoning_effort` when the lift names an effort, and sets
-`features.hooks = false` on Codex install-root roles (teamlead, reporter and orchestrator). Admission itself
-depends on the registered driver’s role and managed HTTP operations independently of that branch
-([03-cli § Spawn](03-cli.md#spawn)). The MCP set remains in the home, not in
-this request. Measured on codex-cli 0.146.0
-without a paid turn, the thread echoed the asked effort as
-`ThreadStartResponse.reasoningEffort`; the first `turn/start` sends effort as
-well, and that value persists across later wakes. Worker and reviewer turns
-use `turn/start` so bus tools stay on the participant thread; `review/start`
-was an observed mailbox stall and is unused.
+Use [the holder configuration table](03-cli.md#the-codex-holder) for role overrides and effort. The MCP set belongs in the participant home.
 
 #### The holder's record watch
 
@@ -1527,12 +1305,7 @@ The parent publishes `holderPid` under the same per-session launch lock as the h
 receipt metadata. It revalidates the launch inside that lock, preserving concurrently
 published fields and refusing to update a replacement launch.
 
-The holder outlives the command that started it — that is the point of it — but it must not
-outlive its own SESSION, and nothing else can reap it: `stop` and the suite stands both reap
-from a cleanup hook, and the take-down that leaks is the one no hook reaches. The suite
-runner takes a file down with `SIGKILL` at a file timeout and on Ctrl-C; a run on 2026-09-04
-left twelve holder processes alive into the next day, each holding a session file in a
-directory that no longer existed.
+The holder must outlive the launching command but exit on loss of its session. `SIGKILL` bypasses cleanup hooks.
 
 The record IS the session: `dropSession` removes it on stop, and so does whoever removes the
 tree it lives in, so gone means there is nothing left to hold. The watch checks record
@@ -1553,8 +1326,7 @@ must not fall over its own log.
 ### Codex protocol versions
 
 Codex lift output does not estimate the current time, tokens or extra model turns
-per bus call. Older launch output carried a historical estimate, not a measurement
-of the installed binary.
+per bus call.
 
 The offline [test/codex-protocol.mjs](../../test/codex-protocol.mjs) examples describe
 the operations Promptobus sends and reads. They run even when Codex is absent.
@@ -1594,21 +1366,10 @@ Codex can return the physical path even when the lift used a directory alias.
 Generic
 caller-supplied holder RPC remains untyped; `currentTime/read` is a documented extension absent
 from ServerRequest. Native evidence is version-scoped.
-[Live 0.164.0 measurements](../../test/fixtures/codex-app-server/0.164.0/README.md)
-record completed worker, reviewer and approver turns on `gpt-6-sol`: each holder journal
-named successful SessionStart and Stop hooks from the intended file before `turn/completed`.
-The approver was lifted in its own worktree after a reviewer result, then stopped; this
-measures lift and hook delivery, not an acceptance commit. A no-model MCP child probe
-received only generic environment names and one explicitly configured marker, without
-the five tested parent identity variables. A separate `gpt-reserve` turn completed after
-the model appeared only under `model/list` with `includeHidden: true`. The notification
-payload included `rateLimits.primary.windowDurationMins`; the missing-method fallback
-was not exercised on this binary.
+The [0.164.0 fixtures](../../test/fixtures/codex-app-server/0.164.0/README.md) cover lift and hook delivery for three roles, MCP child environment filtering, a hidden model turn and notification fields. They establish neither an acceptance commit nor the missing-method fallback. A hidden model remains excluded from automatic selection.
 [Native 0.159.2 evidence](../../test/fixtures/codex-app-server/0.159.2/README.md)
 retains its own measured version, including the trusted-root hook control, canonical
-worker/reviewer skills, and reporter MCP reads. The unrouted default `gpt-6-astra`
-was tested with subscription credentials on 0.158.0 and 0.159.2. Historical 0.156.1
-MCP and token-usage records keep their original version and date.
+worker/reviewer skills, and reporter MCP reads. Subscription coverage for the unrouted default is limited to the versions in the corresponding fixtures.
 
 ### Codex mock response contracts
 
@@ -1892,14 +1653,7 @@ pipeline declaration, so a custom worker name such as `builder` receives the sam
 grant as `worker`. Read-only participants receive no Git
 metadata write roots. This does not change the permission profile to full access.
 
-Measured 2026-10-01 on codex-cli 0.159.2, public `spawn` and `approverLift` completed
-native model turns in the default `workspace-write` profile. The worker committed only
-its assigned change, ran a 1/1 gate and a failing/restored mutation, sent gate and handover
-artifacts, and left main unchanged. The approver committed the squash, ran its 1/1 gate,
-and fast-forwarded main through the keyed publication lease. Both returned `result` and
-exited 0; owner auth and config were unchanged. The narrower read-only approver refused
-a native file edit and exposed no classified project MCP write tool. This Git write
-measurement covers 0.159.2; it is not a new native Git measurement on 0.158.0.
+Native Git metadata write evidence covers codex-cli 0.159.2 under `workspace-write` for workers and approvers. It does not extend to 0.158.0 or a read-only approver.
 [Curated evidence](../../test/fixtures/codex-app-server/0.159.2/GitMetadataWrite-0.159.2-2026-10-01.json).
 
 ### `OPENCODE` — opencode harness driver — the fourth production bus driver
@@ -1969,17 +1723,17 @@ attempt opens a fresh log. The deterministic stub-holder check is
 points the bus MCP entry and the holder env at the session record. Reviewer and approver
 lift on the same holder with the deny map in config. No loop-guard hook is
 installed (the holder takes no settings file) — scope enforcement is prompt rules plus the
-permission map; a plugin hook cannot carry it either — measured 2026-10-06 on 2.0.20: a marker
-plugin loads under `run` but never under `serve`, from neither the custom nor the project plugin
-dir, so the serve-mode holder has no hook channel at all (deferred until serve loads plugins).
+permission map.
 
-**Live proof.** 2026-10-06, opencode 2.0.20 ([worker fixture](../../test/fixtures/opencode-refonly-stop.json),
-[teamlead transcript](../../test/fixtures/opencode-teamlead-proof.json)): a worker lift answered its
-prompt on the owner's model and idled; ref-only `stop` deleted the service-side session and
-emptied workers dir and registry. A reviewer lift could not write (no file created); a
-follow-up prompt on its idle session was taken. A teamlead lift ([proof](../../test/fixtures/opencode-teamlead-proof.json))
-sent status and result by the clean bus route and handed over its contact point; an idle wake
-goes through the record path. Two holder behaviors were measured on the way: the turn model comes from the config
+| OpenCode 2.0.20 | Observation |
+| --- | --- |
+| `run` marker plugin | Loaded |
+| `serve` marker plugin (custom directory) | Not loaded |
+| `serve` marker plugin (project directory) | Not loaded |
+| `serve` hook channel | None |
+| [`teamlead`](../../test/fixtures/opencode-teamlead-proof.json) bus delivery | `clean` (`status`, `result`) |
+
+On this build, [ref-only Stop](../../test/fixtures/opencode-refonly-stop.json) removes the service session and local records. The reviewer write probe created no file and the idle reviewer accepted a follow-up prompt. An idle wake uses the record path. The turn model comes from the config
 `model` default (create/prompt model keys are ignored). A path outside the session directory,
 including a symlinked cwd, raises `external_directory`; the resource is that directory with `/*`.
 OpenCode 2.0.20 types that key as an action or a pattern-to-action map, so the plan grants the
@@ -2048,11 +1802,13 @@ entries stay unchanged.
 If launch failure retains the native record, the launcher writes a private release marker for
 that generation. An independent Stop can then retire the failed holder without rewriting the
 native evidence or waiting for the launcher process itself to exit.
+
 Every driver's parent environment filter drops `PROMPTOBUS_OPENCODE_SESSION`,
 `OPENCODE_SESSION_ID`, `OPENCODE_SERVER_PASSWORD`, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` and
 `OPENCODE_CONFIG_CONTENT`.
 The OpenCode launch plan then sets its own contact record, holder password and config paths;
 it does not inherit the parent's session id. Explicit child values merge after the filter.
+
 Permission modes hold one value, `auto`. With `--effort xhigh`, the holder must advertise the exact
 model and variant. The driver applies and reads back the selection before publishing the session for
 re-review or sending the first prompt. A refusal or a different selection sends no turn. Wakes check the
@@ -2086,7 +1842,7 @@ If the holder identity becomes unreadable after a signal, cleanup keeps checking
 within the existing deadline. Escalation still requires a fresh match with the live holder.
 It does not wait on a busy task lock while holding the observation writer lock; retry Stop instead.
 Unstarted reservation retirement rechecks Stop authority inside the lock that permits deletion.
-OpenCode 2.0.20 is the historical baseline for launches without a variant.
+The no-variant fixture covers OpenCode 2.0.20.
 Version labels are telemetry; actual command, auth and holder failures still refuse.
 The availability adapter accepts successful old, future or unparseable version output, retaining a
 parsed version when available. Missing binaries, timeouts and failed commands retain distinct
@@ -2121,34 +1877,18 @@ with the same native identity once its holder and app-server have both exited. T
 lift creates a new app-server from fresh access-only credentials under the PID-based resume
 guard; it refuses a live holder or app-server and never restarts a running holder automatically.
 
-On Codex 0.159.2, an initial invalid cached access failed with HTTP 401. After the disposable
-owner received fresh access, the next turn returned `AUTH_RELOAD_RECOVERED` in the same
-thread, holder and app-server; both owner files stayed unchanged and the private refresh
-token stayed empty. [Native reload evidence](../../test/fixtures/codex-app-server/0.159.2/ParticipantAuthReload-0.159.2-2026-10-01.json).
-This historical 0.159.2 run does not establish hot reload on 0.164.0.
-In a synthetic 0.164.0 audit on 2026-10-26, repeated `account/read(refreshToken: false)`
-retained old metadata after same-account file replacement. The app-server exited 0;
-the outer fixture exited 1 because its proxy guard rejected a background CONNECT.
-This bounded metadata observation does not prove a real-account model-turn failure
-or actual OAuth rotation. The [0.164.0 account processor](https://github.com/openai/codex/blob/6aaac694803004a63c6f393d153c96d22521a6b9/codex-rs/app-server/src/request_processors/account_processor.rs)
-does not provide an unconditional file-reload contract for that public call.
-The destructive real-owner OAuth token-rotation hypothesis remains unmeasured.
-The pinned 0.158.0 auth implementation reloads
-before refreshing, but its refresh semaphore is process-local; copying a renewable token
-to separate participant homes cannot provide shared refresh coordination.
+Do not assume `account/read(refreshToken: false)` reloads the file or
+coordinates token rotation across processes. The holder has no renewable
+credential and does not rely on hot reload.
 
 ### `reviewSandbox` — reviewer working directory: the mechanism's own, not the tree under review
 
 Source: `lib/driver-codex.ts`, `reviewSandbox`.
 
-A Codex reviewer used to sit in the reviewed clone, and two things followed. It got no
-workspace skills — the review procedure arrives as a module skill, and copying a canon
-into a foreign tree would dirty the branch a worker is still committing to. And it got
-no project trust — trusting the reviewed tree would let the repository being judged put
-MCP servers into the session judging it ([ADR-008](../adr/adr-008-codex-reviewer-working-directory.md)).
-Seated in a directory of its own, the reviewer gets both, and the reviewed tree gains
-no file from the lift: it is attached as a read through `addDirs`, the way the rule
-files already are.
+The reviewer trusts a disposable directory containing the workspace skills.
+Copying them into the reviewed clone would dirty the branch. Trusting that
+clone would let it supply MCP servers to its own reviewer. Attach it for
+reading through `addDirs` ([ADR-008](../adr/adr-008-codex-reviewer-working-directory.md)).
 
 The directory is DETERMINISTIC, not `mkdtemp`, for the same reason the Cursor sandbox
 and the participant home are: `prepare` writes and launches nothing, and `--dry-run`
@@ -2186,15 +1926,11 @@ A second registry has a different suffix in the same directory. A lift under it 
 leaves the first registry's names in place, because the suffix is not its own. The same task and
 address under two registries are two directories. The key is `path.resolve` of the canonical
 registry home selected by `harnessStateHome`: filesystem aliases select the same registry,
-while distinct registry directories retain distinct suffixes. Homes with an unmatched suffix
-are left in place, including suffixes written from an older spelling.
-
-A home an older version left is a direct child of that same root with no `_` in the name: the older
-slug replaces every non-alphanumeric with `-`, so it cannot carry this suffix. A sweep cannot prove
-which registry made it, and does not remove it. The directory stays, credentials copy included, until
-an operator deletes it. Nothing in this version moves it or deletes it from the sweep. A session
-record that already stores that exact path still removes it when the record is dropped — the record
-is the proof, and the guard allows any direct child.
+while distinct registry directories retain distinct suffixes. A sweep skips homes with a missing or unmatched
+suffix because it cannot prove registry ownership. This leaves any copied
+credentials on disk. A session record naming the exact home supplies a
+separate proof for removal when the record is dropped. In either case,
+`removeParticipantHome` accepts only a direct child of the homes root.
 
 When `harnessStateHome` refuses — no environment variable and no bound host — the sweep returns
 nothing and removes nothing. The lift already refuses on that same answer. Reading every child as
@@ -2257,8 +1993,7 @@ ends with the registry suffix under `sweepParticipantHomes`, built before the li
 with the session. The same task and address under two registries are two directories.
 It is what makes a Codex participant's environment the mechanism's rather than the
 owner's: an empty home lifts no personal MCP server, and the `[projects]` records and
-the marketplace snapshot a run writes land in it instead of in `~/.codex` (measured on
-codex-cli 0.146.0 by the consumer, with no paid turn).
+the marketplace snapshot a run writes land in it instead of in `~/.codex`.
 
 Private install-root skill destinations resolve the system temporary-directory base to
 its canonical path before appending the mechanism's home container and participant leaf.
@@ -2277,8 +2012,6 @@ At lift, `config.toml` holds the mechanism's `[mcp_servers]` entries and
 also carry a trust record for their own working directory. The lift writes
 an `auth.json` snapshot at mode 0600 when it exists, with the subscription refresh token removed; a missing file is reported
 and an API key in the environment can still authenticate the participant.
-With that copy, `codex login status` answered `Logged in using ChatGPT`
-without a turn in the isolated-home measurement.
 
 A linked worktree with a planned guard hooks file also gets `hooks.json` in
 the participant home at lift. Codex otherwise resolves the project's hooks
@@ -2333,14 +2066,7 @@ the delivered skills or complete isolation from independent skill discovery.
 #### The built-in `codex_apps` server stays off in the participant home
 
 codex-cli 0.156.1 runs an MCP server of its own in any home whose `apps` feature is on, and
-`codex features list` prints that feature as `stable` and `true` by default. Measured
-2026-09-25 with no turn: a home built the way the lift builds it — a copy of `auth.json`, the
-trust record and one MCP entry — reported a second server in the thread-scoped
-`mcpServerStatus/list`: `codex_apps`, connected, with 52 tools. Some of them act on the
-owner's account: `sites.delete_site`, `sites.deploy_site_version`,
-`sites.update_environment_variables`, `plugin_management.uninstall_app` and more. That made
-two statements false: that the participant has no MCP server but the mechanism's, and that
-the reviewer's `disabled_tools` covers every server the reviewer has. The server list is in
+including account-mutating tools outside the reviewer’s configured `disabled_tools`. See
 the [enforcement record](../../test/fixtures/codex-app-server/0.156.1/DisabledToolsEnforcement-0.156.1-2026-09-25.json).
 
 So `codexHomeConfig` writes `[features] apps = false` into every participant home, for every
@@ -2348,8 +2074,6 @@ role. With the key, the same probe got `apps stable false` from `codex features 
 thread listed the mechanism's server and nothing else. That server came up, so the config
 loaded, and the missing `codex_apps` is the key's doing rather than a failed load. The key is a
 boolean, and the home's table writer produces only strings, so it goes in as a fixed block.
-Whether 0.146.0 ran the same server is not known. That binary is no longer installed, and its
-records name only the probe server.
 
 The holder accepts an `mcp_tool_call` elicitation only when its `serverName` is a
 `[mcp_servers]` key of that participant's home and its `environmentId` is absent or null. A non-null value identifies a different registration scope, even for the same server name. The elicitation carries the name as
@@ -2369,8 +2093,7 @@ and the warden log with the other refusals. The match is the string as sent agai
 table key as written, including a key the writer had to quote. A nested table such as
 `[mcp_servers.<name>.env]` is not itself a server. Turning `apps` off still keeps
 `codex_apps` out of the thread; this check is what refuses the elicitation if a server
-arrives that the lift did not configure. Whether app-server reloads `config.toml` during
-a session was not measured.
+arrives that the lift did not configure. The holder does not rely on app-server reloading `config.toml` during a session.
 
 For `item/tool/requestUserInput`, the holder answers with the 0.156.1
 `ToolRequestUserInputResponse` shape: `answers` maps each received question id to
@@ -2393,33 +2116,14 @@ session standing at a dialog, and a limit has nothing there. The other half is o
 background-session daemon, in `<claude config>/jobs/<id>/state.json`, field `detail`. That format
 is not a contract — unreadable means there is no reason, and inventing one is forbidden.
 
-**The parse entry is the TURN END, not the `blocked` state.** It used to sit on
-`state === 'blocked'`, and on claude 2.1.251 no session that had finished a turn ever entered it:
-six `claude agents --json` snapshots 20 s apart, 2026-09-02, gave both sessions `status: idle`,
-`state: done`, `waitingFor: null`, and across all nine machine records the background sessions
-showed exactly two pairs — `busy/working` and `idle/done`. A silent participant was therefore
-invisible and its report never left; a live E2E run caught it, the verdict going red on a healthy
-stand. So `unknown` opens on `status: idle` in ANY state, and `busy`/`working` without a dialog
-mark is not a stall at all — a turn is running. The dialog mark does not ask for state and sits
-above that gate deliberately: a session stopped at a prompt mid-turn waits for a person whatever
-it is busy with. `blocked` stays an entry beside `idle`, because records from older builds arrive
-with it and dropping it would change behaviour where it already worked. The only filter on
+**Evaluate silence at turn end.** A completed background turn can report
+`idle/done`. Check `unknown` on `status: idle` in any state and on `blocked`.
+A busy turn without a dialog is running. A dialog takes precedence in any state
+because it waits for human input. The only filter on
 `unknown` is the silence gate `stallStands` in the state machine, which separates a normal turn
 end from a real stall.
 
-**One field carries more than one dialog, and the record does not say which.** One is a
-permission prompt of the session's own work. Another is a peer message the session HELD, because
-it was lifted in a mode that bypasses prompts and the sender did not attest its own — which is
-what the warden's postcard becomes there. Measured 2026-09-11 on 2.1.263: the moment the postcard
-was knocked into the socket of a session lifted with `--permission-mode bypassPermissions`, its
-record read `status: waiting`, `state: done`, `waitingFor: "permission prompt"`, while the session
-finished its shell command, answered, and reached its Stop hook. A third is a refusal that has
-already returned — the auto-mode classifier declines a call and the session carries on working;
-observed 2026-09-12, where `status` called a person to a session that went on to make eight
-commits and run the gates. So the classification stays `permission` and is honest about it: one
-field, one answer. Which of them it was is decided a layer up, on the bus's own marks, by
-`stallStands`; the lift closes the second case at the source with `crossSessionInbound` in the
-participant settings file; and the route printed for a person names all three and asserts none.
+`waitingFor` identifies a permission stall without distinguishing an active prompt, held peer message or returned refusal. See [Claude participant settings and stall checks](03-cli.md#spawn) for `crossSessionInbound` and the conditions used by `stallStands`.
 
 ## A refusal that names a reset
 
@@ -2438,15 +2142,13 @@ succeed" stays its hint.
 
 **Two forms of time parse, and nothing else does.** A date with a year: `Date.parse` fills a
 missing year with 2001, so no year means no date, and a date without a zone is read in the local
-time of the machine that runs it. The Codex refusal measured on 2026-09-17 names
+time of the machine that runs it. For example, in
 `Sep 19th, 2026 12:15 PM`: the ordinal suffix is dropped and it parses in local time. The holder and
 the warden run on one machine; that Codex prints the time in that machine's zone is assumed, not
 measured. And a 12-hour wall time in a named IANA zone, which is how Claude says it —
 `resets 6:20am (Europe/Moscow)`. That one means the next such moment after the harness wrote the
 line, with the zone's offset read back through `Intl.DateTimeFormat` at the reset itself, so a
-daylight-saving change in between is counted. Measured on 2026-09-25 over one machine's Claude
-timelines: 17 entries carrying such a line, 2026-08-25 to 2026-09-09, six distinct times, the
-weekly limit among them — each resolves to a moment 1.1 minutes to 4.5 hours after its entry. A zone `Intl` does not know, a wall
+daylight-saving change in between is counted. A zone `Intl` does not know, a wall
 time with no zone (`resets 3pm`), or no moment the line was written: `at` stays `null`. A time
 that does not parse is still a named reset, only an unknown one, and every line that prints it
 quotes the harness's words instead of a date.
@@ -2468,10 +2170,7 @@ driver's `limit` route then names the hold, and the relift for a run that cannot
 keeps the first 400 characters of the error, so a refusal whose time sits past them is read as an
 ordinary failure.
 
-**The Codex `activate` gate did not catch the measured case.** `activate` refuses a turn when the
-holder's `rateLimits` snapshot says a window is reached. The refusal of 2026-09-17 came back as a
-turn error instead; the snapshot of that run is not on record, so why the gate stayed open — a
-window below 100 %, or a limit the snapshot does not carry — is not known.
+Codex `activate` refuses a turn when the holder’s `rateLimits` snapshot reports a reached window. A turn can still return a limit error after that check.
 
 ## A lift that fails on a spent limit
 
@@ -2512,9 +2211,7 @@ Source: `lib/driver-claude.ts`, `awaitsUser`.
 The warden asks this before it retries a knock on unchanged mail
 ([hooks-and-trust § `awaitingUser`](../guides/hooks-and-trust.md#awaitinguser--whether-the-turn-waits-on-its-user)).
 The transcript is Claude Code's own JSONL, and its shape is not a
-contract. The reader relies on what was measured on 2.1.280 on
-2026-09-25, in three probe sessions and in a live orchestrator
-transcript:
+contract. The reader expects the Claude Code 2.1.280 transcript shape below.
 
 - The question is an `assistant` row whose `message.content` holds a
   `tool_use` block with `name: "AskUserQuestion"` and an `id`. It is
@@ -2548,8 +2245,7 @@ the participant's declaration alone does not change published control.
 
 The BB integration supplies `promptobus-codex-reviewer` separately from the native
 Driver registry. It uses BB's provider bridge lifecycle and one Codex app-server
-per session. The built-in BB `codex` provider has no public per-role read-only
-selection in BB 0.45.0 / Plugin SDK 0.6.15 and is refused for the reviewer role.
+per session. The built-in BB `codex` provider is refused for the reviewer role.
 
 The constrained provider requests and verifies the effective Codex read-only
 sandbox, approval policy never and explicit model before starting a turn.
@@ -2582,15 +2278,6 @@ See [the plugin setup](../../integrations/bb/README.md) and
 [ADR-029](../adr/adr-029-bb-constrained-codex-reviewer.md). Native Driver permissions
 and launch paths are unchanged.
 
-The ADR retains the original proof profile separately from current admission:
-
-<!-- quote:../adr/adr-029-bb-constrained-codex-reviewer.md -->
-
-The historical permission proof used BB 0.45.0, SDK 0.6.15, Codex CLI
-0.162.0-alpha.2 and model gpt-6.1-sol with low effort on one local macOS host.
-That provider version refused another Codex version before creating a thread.
-<!-- /quote -->
-
 The permission check requires the exact source sent for the measured turn. A denial from an earlier request cannot establish the current result.
 
 ## BB standard workspace profile
@@ -2602,32 +2289,24 @@ workspace under current-control and identity checks. Selected Host rules, skills
 and resources use `promptobus_host_context`; that catalog does not select ordinary
 source files. Stop, ended grants and outside-root reads retain their refusals.
 
-Participant SDK launches explicitly select `serviceTier: default`. The public
-`bb promptobus coordinator storage --thread THREAD` command discovers the local
-controller's actual storage without provisioning or model calls. A task-owned
-coordinator checkout below that storage can share journal/control/output writes
-across separate native worker environments when their existing provider roots
-permit it. Prepare valid Git worktrees before provider construction; declarations
-and preflight never widen sandbox permissions. Host does not execute worker
-commands. See the [shared coordinator profile](../../integrations/bb/README.md#shared-coordinator-storage)
-for preparation, historical Git-write diagnostics and support boundaries.
+Participant SDK launches use `serviceTier: default`. The [workspace limits](../../integrations/bb/README.md#workspace-limits)
+define provider permissions, worker command execution, operator duties and the
+limits of fixture and type evidence.
 
-`bb promptobus message-order rebuild --environment ENVIRONMENT` selects an
-existing local unmanaged coordinator through the SDK. The Host requires a
-canonical bounded root and existing non-symlink store, then calls strict core
-rebuild without recovery or routing. Canonical records remain unchanged. Backup,
-writer quiescence and byte/ID/order verification remain operator obligations;
-the command starts no actors. See [message-order maintenance](../../integrations/bb/README.md#message-order-maintenance).
+* `bb promptobus coordinator storage --thread THREAD` looks up local controller
+  storage without provisioning or a model call. Prepare valid Git worktrees
+  within the provider's writable roots before launch. See [shared coordinator storage](../../integrations/bb/README.md#shared-coordinator-storage).
+* `bb promptobus message-order rebuild --environment ENVIRONMENT` selects a
+  local unmanaged coordinator. The Host checks the bounded canonical root and
+  existing non-symlink store before a strict rebuild. Canonical records stay
+  unchanged. See [message-order maintenance](../../integrations/bb/README.md#message-order-maintenance).
 
 These adapter commands use public `threads.storageLocation`, `environments.get`
 and `system.config` contracts. The source package pins SDK 0.6.157 for its build and
 declares BB `>=0.50.1` with SDK `>=0.6.157` in its app/SDK engine
 declarations, with no upper bound.
-The build freezes the SDK and bundles the public Host provider bridge. Historical
-BB 0.45.0 / SDK 0.6.15 observations do not extend this current manifest's range.
-Public type compatibility does not
-establish a live acceptance run on any admitted version or upgrade the historical readiness
-matrix. Real worker-native checked add, commit, final test, independent review,
+The build freezes the SDK and bundles the public Host provider bridge.
+Real worker-native checked add, commit, final test, independent review,
 approver integration, logical acceptance and Stop require their original receipts
 on the exact executing generation.
 

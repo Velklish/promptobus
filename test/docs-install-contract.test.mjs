@@ -5,15 +5,22 @@ import { fileURLToPath } from 'node:url';
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { SHIPPED_REGISTRY } from '../dist/index.js';
+import { mcpTools } from '../dist/mcp/tools.js';
 import { launchHarnesses } from '../lib/strict-launch.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
-function assertContains(passage, ...quotes) {
-  for (const quote of quotes) assert.ok(passage.includes(quote), `Missing text: ${quote}`);
+function assertContains(passage, ...checks) {
+  const text = passage.replace(/\s+/g, ' ');
+  for (const check of checks) {
+    if (typeof check === 'string') assert.ok(text.includes(check.replace(/\s+/g, ' ')), 'Missing literal: ' + check);
+    else assert.ok(check.test(text), 'Missing contract: ' + check);
+  }
 }
 
-const version = JSON.parse(read('package.json')).version;
+const manifest = JSON.parse(read('package.json'));
+const { version } = manifest;
 const section = (doc, start, end) => {
   const from = doc.indexOf(start);
   if (from < 0) return '';
@@ -23,12 +30,6 @@ const section = (doc, start, end) => {
 };
 const lines = (doc) => doc.split('\n');
 const starts = (doc, value) => lines(doc).find((entry) => entry.startsWith(value)) ?? '';
-const firstFencedCommandAfter = (doc, lead) => {
-  const offset = doc.indexOf(lead);
-  return offset < 0 ? '' : (doc.slice(offset + lead.length).match(/^\n\n```bash\n([^\n]+)\n/)?.[1] ?? '');
-};
-const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const installLine = new RegExp(`^npm install (-g )?github:Velklish/promptobus#v${escaped}$`, 'gm');
 const installSection = section(read('docs/guides/install.md'), '## 1. Package', '## 2. Workspace file');
 
 const install = read('docs/guides/install.md');
@@ -40,36 +41,89 @@ const snippet = (heading, language) =>
     ?.split('\n### ')[0]
     ?.match(new RegExp(`\x60\x60\x60${language}\\n([\\s\\S]*?)\\n\x60\x60\x60`))?.[1] ?? '';
 const release = `github:Velklish/promptobus#v${version}`;
-test('PB-290 supported release source for local and global installation', () => {
-  for (const doc of [installSection, englishInstall]) {
-    assert.deepEqual(
-      [...doc.matchAll(installLine)].map((match) => match[1] ?? ''),
-      ['', '-g '],
-    );
-    assert.ok(!/^npm install(?: -g)? promptobus$/m.test(doc));
+const nodeFloor = manifest.engines.node.slice(2);
+function installationFacts(doc) {
+  const installs = [];
+  for (const block of doc.matchAll(/^```(?:bash|sh)\n([\s\S]*?)^```/gm)) {
+    const label = doc
+      .slice(0, block.index)
+      .trim()
+      .split(/\n\s*\n/)
+      .at(-1);
+    const local = /\blocal(?:ly)?\b/i.test(label);
+    const global = /\bglobal(?:ly)?\b/i.test(label);
+    for (const command of block[1].split('\n')) {
+      if (/^npm install /.test(command))
+        installs.push([local === global ? 'ambiguous' : local ? 'local' : 'global', command]);
+    }
   }
-  assert.equal(
-    firstFencedCommandAfter(
-      installSection,
-      'As a local library dependency, pin the GitHub release tag (the package is not published on the npm registry):',
+  const preflight = doc.split('```')[0].replace(/\s+/g, ' ');
+  const instruction = preflight.split(/(?<=[.!?])\s+/).find((sentence) => sentence.includes('`node --version`')) ?? '';
+  const before = instruction.match(/\bbefore\b([^;]*?)(?:,?\s+(?:run|check|verify|use)\b|$)/i)?.[1] ?? '';
+  return {
+    installs: installs.sort(),
+    unpinned: /^npm install (?:-g )?promptobus$/m.test(doc),
+    check: preflight.includes('`node --version`'),
+    minimum: preflight
+      .match(/(?:Node\.js (\d+) or newer|major version is at least (\d+))/i)
+      ?.slice(1)
+      .find(Boolean),
+    before:
+      !/\b(?:after|until|skip|never|not)\b/i.test(instruction) &&
+      /\binstall/i.test(before) &&
+      /configur/i.test(before) &&
+      /migrat/i.test(before),
+    registry: /not (?:published )?on the npm registry/i.test(doc),
+  };
+}
+const expectedInstall = {
+  installs: [
+    ['global', 'npm install -g ' + release],
+    ['local', 'npm install ' + release],
+  ],
+  unpinned: false,
+  check: true,
+  minimum: nodeFloor,
+  before: true,
+  registry: true,
+};
+test('installation uses the manifest runtime and release tag locally and globally', () => {
+  for (const doc of [installSection, englishInstall]) assert.deepEqual(installationFacts(doc), expectedInstall);
+});
+
+test('installation facts tolerate a reordered instruction but require the global flag and runtime check', () => {
+  const paraphrase = [
+    `Run \`node --version\` before migrating state, changing configuration or installing Promptobus. Select Node.js ${nodeFloor} or newer.`,
+    'The release is not on the npm registry.',
+    ...expectedInstall.installs.map(([scope, command]) =>
+      ['For a ' + scope + ' installation:', '', '```bash', command, '```'].join('\n'),
     ),
-    `npm install ${release}`,
-  );
-  assert.equal(
-    firstFencedCommandAfter(installSection, 'For a global CLI on `PATH`, install the same release globally:'),
-    `npm install -g ${release}`,
-  );
-  assert.equal(
-    firstFencedCommandAfter(
-      englishInstall,
-      'The package is not on the npm registry. Install the current GitHub release as a local library dependency:',
+  ].join('\n\n');
+  assert.deepEqual(installationFacts(paraphrase), expectedInstall);
+  for (const doc of [installSection, englishInstall]) {
+    const recipes = /^[^\n]+\n\s*```(?:bash|sh)\nnpm install [\s\S]*?\n```/gm;
+    const blocks = doc.match(recipes).reverse();
+    const reordered = doc.replace(recipes, () => blocks.shift());
+    assert.notEqual(reordered, doc);
+    assert.deepEqual(installationFacts(reordered), expectedInstall);
+    const swap = doc.replace(/\b(local|global)\b/gi, (scope) => (scope.toLowerCase() === 'local' ? 'global' : 'local'));
+    assert.notDeepEqual(installationFacts(swap), expectedInstall);
+  }
+  for (const broken of [
+    paraphrase.replace('global installation', 'local installation'),
+    paraphrase.replace('local installation', 'global installation'),
+    paraphrase.replace(
+      /Run .*?Promptobus[.]/,
+      'Before installing, but after changing configuration and migrating state, run `node --version`.',
     ),
-    `npm install ${release}`,
-  );
-  assert.equal(
-    firstFencedCommandAfter(englishInstall, 'For a global CLI on `PATH`, use the same pinned tag:'),
-    `npm install -g ${release}`,
-  );
+    paraphrase.replace('npm install -g ', 'npm install '),
+    paraphrase.replace('`node --version`', '`node --help`'),
+    paraphrase.replace(`Node.js ${nodeFloor} or newer`, 'Node.js 1 or newer'),
+    paraphrase.replace('Run', 'You must never run'),
+    paraphrase.replace('before', 'after'),
+    paraphrase.replace('or installing Promptobus', ''),
+  ])
+    assert.notDeepEqual(installationFacts(broken), expectedInstall);
 });
 
 const mcpSection = section(install, '## 3. MCP server for the orchestrator', '## 4. Project hooks');
@@ -78,17 +132,17 @@ test('PB-291 orchestrator MCP setup names three project formats', () => {
 
   assertContains(
     mcpSection,
-    '`install` writes project hooks and process skills; it does not register an MCP server for the orchestrator.',
-    'Each participant lift writes its own MCP entry.',
+    /`install`.{0,30}hooks.{0,20}skills.{0,20}(?:does not|never) register.{0,30}MCP server.{0,25}orchestrator/i,
+    /participant lift.{0,20}(?:writes|creates|adds).{0,15}own MCP entry/i,
   );
-  assertContains(
-    mcpSection,
-    'an owner-bound orchestrator mailbox read then returns a copy and leaves the originals unread',
-  );
+  assertContains(mcpSection, /owner-bound.{0,40}mailbox.{0,25}copy.{0,40}originals unread/i);
   assertContains(
     readmeMcp,
-    "Register the orchestrator's stdio server separately in the project file for its harness: Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, or Codex `.codex/config.toml`.",
-    '`promptobus install` writes hooks and skills, not this MCP entry.',
+    /orchestrator.{0,25}stdio.{0,20}separate/i,
+    /Claude Code `\.mcp\.json`/i,
+    /Cursor `\.cursor\/mcp\.json`/i,
+    /Codex `\.codex\/config\.toml`/i,
+    /`promptobus install`.{0,30}hooks and skills.{0,12}not.{0,15}MCP/i,
   );
 });
 
@@ -98,36 +152,49 @@ const server = {
   args: ['/absolute/path/to/bin/promptobus.js', 'mcp'],
   env: { PROMPTOBUS_HOME: home },
 };
+function setupInstruction(passage, action) {
+  const sentence = passage
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?]) /)
+    .find((line) => action.test(line));
+  return !!sentence && !/\b(?:not|never|avoid|skip|cannot|forbidden)\b/i.test(sentence);
+}
+test('MCP setup requires approval and permits a read-only command', () => {
+  for (const [action, step] of [
+    [/approve the server/i, 'approve the server'],
+    [/`claude mcp list`/, 'use `claude mcp list`'],
+  ]) {
+    assert.ok(setupInstruction('In this workspace, ' + step + '.', action));
+    for (const denial of ['Do not ', 'You must never ', 'Skip this step and avoid '])
+      assert.ok(!setupInstruction(denial + step + '.', action));
+  }
+});
 test('Claude Code uses project stdio with a read-only server check', () => {
   const claude = section(mcpSection, '### Claude Code:', '### Cursor:');
-  assertContains(
-    claude,
-    '`.mcp.json` at the workspace root',
-    'Trust this project when Claude Code asks.',
-    '`claude mcp list` is a read-only check',
-  );
+  assert.ok(setupInstruction(claude, /(?:trust|approve) (?:this|the) project.{0,20}Claude Code/i));
+  assert.ok(setupInstruction(claude, /`claude mcp list`.{0,18}read-only/i));
+  assertContains(claude, /`\.mcp\.json`.{0,15}workspace root/i);
   assert.deepEqual(JSON.parse(snippet('### Claude Code:', 'json')), {
     mcpServers: { promptobus: { type: 'stdio', ...server } },
   });
 });
 test('Cursor asks for approval before listing the project tools', () => {
   const cursor = section(mcpSection, '### Cursor:', '### Codex:');
-  assertContains(
-    cursor,
-    '`.cursor/mcp.json` at the workspace root',
-    'approve the server when Cursor asks.',
-    '`cursor-agent mcp list-tools promptobus` reads the available tool names',
+  assert.ok(setupInstruction(cursor, /(?:approve|authorize) the server.{0,20}Cursor/i));
+  assert.ok(
+    setupInstruction(
+      cursor,
+      /`cursor-agent mcp list-tools promptobus` (?:reads|lists|shows) (?:the )?(?:available )?tool names/i,
+    ),
   );
+  assertContains(cursor, /`\.cursor\/mcp\.json`.{0,15}workspace root/i);
   assert.deepEqual(JSON.parse(snippet('### Cursor:', 'json')), { mcpServers: { promptobus: server } });
 });
 test('Codex loads the trusted project layer and names the MCP server', () => {
   const codex = section(mcpSection, '### Codex:', 'For a global CLI');
-  assertContains(
-    codex,
-    '`.codex/config.toml` at the workspace root',
-    'Trust the project so Codex loads its `.codex/config.toml` layer.',
-    '`codex mcp list` checks the server entry',
-  );
+  assert.ok(setupInstruction(codex, /trust (?:this|the) project.{0,30}Codex.{0,30}`\.codex\/config\.toml`/i));
+  assert.ok(setupInstruction(codex, /`codex mcp list` (?:checks|shows|lists) (?:the )?server entry/i));
+  assertContains(codex, /`\.codex\/config\.toml`.{0,15}workspace root/i);
   assert.deepEqual(lines(snippet('### Codex:', 'toml')).filter(Boolean), [
     '[mcp_servers.promptobus]',
     'command = "node"',
@@ -238,15 +305,15 @@ test('PB-292 shipped and installed documentation links use release targets', () 
   assert.ok(relativeLinks('skills/orchestrate/SKILL.md').includes('../solo-review/SKILL.md'));
   assertContains(
     packageOverview,
-    '`package.json` ships the README and the two process skills, but not `docs/`',
-    'The contributor command `npm run release -- prepare X.Y.Z --date YYYY-MM-DD --receipt /durable/candidate.json` updates an explicit metadata list',
-    '`package.json` version, both root versions in `package-lock.json`, the overview version above, the `Unreleased` changelog heading',
-    'release-pinned blob links and installation examples in `README.md`, `docs/guides/install.md` and `skills/orchestrate/SKILL.md`',
-    'checks their agreement and commits the candidate before verification',
-    '`npm run release -- verify --receipt /durable/candidate.json` checks metadata before starting build or gates',
-    "On `main` between releases, these links open the last tagged release's pages",
-    'A prepared candidate points to a future destination until its candidate has passed main CI and its tag is published',
-    'An absent public tag is not proof of a successful remote installation',
+    /README.{0,20}two process skills.{0,12}not `docs\/`/i,
+    /`npm run release -- prepare X\.Y\.Z --date YYYY-MM-DD --receipt \/durable\/candidate\.json`.{0,35}metadata/i,
+    /`package\.json` version.{0,15}both root versions.{0,12}`package-lock\.json`.{0,30}overview version.{0,25}`Unreleased`/i,
+    /pinned.{0,40}examples.{0,15}`README\.md`.{0,12}`docs\/guides\/install\.md`.{0,12}`skills\/orchestrate\/SKILL\.md`/i,
+    /(?:checks|verifies).{0,20}agreement.{0,20}commits.{0,20}before verification/i,
+    /`npm run release -- verify --receipt \/durable\/candidate\.json`.{0,25}metadata before.{0,20}build or gates/i,
+    /`main`.{0,70}last tagged release/i,
+    /candidate.{0,50}future.{0,60}passed main CI.{0,25}tag is published/i,
+    /absent public tag.{0,16}not proof.{0,24}remote installation/i,
   );
 });
 test('PB-292 pinned paths and anchors resolve on the release tag', (t) => {
@@ -275,14 +342,11 @@ test('PB-293 entry points match current hooks tools roles and package', () => {
   const englishHooks = starts(englishFeatures, '- **MCP server and hooks.**');
   const englishMcpTools = section(english, '### MCP tools', '### Model routing');
   const toolRows = (doc) => [...doc.matchAll(/^\| `(promptobus_[a-z]+)` \|/gm)].map((match) => match[1]);
-  const sixTools = [
-    'promptobus_send',
-    'promptobus_mailbox',
-    'promptobus_task',
-    'promptobus_digest',
-    'promptobus_status',
-    'promptobus_ask',
-  ];
+  const toolNames = mcpTools(SHIPPED_REGISTRY)
+    .map((tool) => tool.name)
+    .sort();
+  const participantTools = ['promptobus_send', 'promptobus_mailbox', 'promptobus_task'];
+  const reporterTools = ['promptobus_digest', 'promptobus_status', 'promptobus_ask'];
   const overviewTools = section(overview, '### The tool declarations', '### Rendering a reply for a participant');
   const englishLibrary = section(english, '## Library', '## Development');
   const englishDevelopment = section(english, '## Development', '## Contributing');
@@ -293,50 +357,76 @@ test('PB-293 entry points match current hooks tools roles and package', () => {
 
   assertContains(
     englishHooks,
-    '`promptobus mcp` exposes six tools over stdio, including three restricted to a proven reporter session.',
-    'Stop and SessionStart loop guard for Claude Code and Codex, and a stop guard for Cursor.',
-    'as soon as an orchestrator receives a question from `user`.',
+    /`promptobus mcp`.{0,20}(?:6|six) tools.{0,15}stdio.{0,24}(?:3|three) restricted.{0,20}reporter/i,
+    /Stop and SessionStart.{0,22}Claude Code and Codex.{0,20}stop.{0,15}Cursor/i,
+    /(?:as soon as|immediately).{0,55}question from `user`/i,
   );
-  assert.deepEqual(toolRows(englishMcpTools), sixTools);
-  for (const name of sixTools.slice(3)) {
-    assertContains(starts(englishMcpTools, `| \`${name}\` |`), 'Reporter only:');
+  assert.deepEqual(toolRows(englishMcpTools).sort(), toolNames);
+  assert.deepEqual([...participantTools, ...reporterTools].sort(), toolNames);
+  for (const name of toolNames) {
+    const row = starts(englishMcpTools, `| \`${name}\` |`);
+    assert.equal(/^Reporter only:/i.test(row.split('|').at(-2).trim()), reporterTools.includes(name), name);
   }
-  assertContains(
-    overviewTools,
-    'The service declares six tools: `send`, `mailbox`, and `task` for participants,',
-    'and `digest`, `status`, and `ask` for a proven reporter.',
-    'six declarations carry `additionalProperties: false`',
-  );
+  const roleGroups = (text) => {
+    const list = text.replace(/\s+/g, ' ').match(/(?:six|6) tools: ([^.]+)/i)?.[1] ?? '';
+    if (/\b(?:not|never|except|excluding)\b/i.test(list)) return {};
+    return Object.fromEntries(
+      [...list.matchAll(/(.+?) for (?:a )?(?:proven )?(participants|reporter)\b/gi)].map(([, items, role]) => [
+        role.toLowerCase(),
+        [...items.matchAll(/`(\w+)`/g)].map(([, name]) => 'promptobus_' + name).sort(),
+      ]),
+    );
+  };
+  const expectedGroups = { participants: participantTools.sort(), reporter: reporterTools.sort() };
+  assert.deepEqual(roleGroups(overviewTools), expectedGroups);
+  const alternate =
+    '6 tools: `ask`, `digest` and `status` for a proven reporter, and `task`, `mailbox`, `send` for participants.';
+  assert.deepEqual(roleGroups(alternate), expectedGroups);
+  assert.notDeepEqual(roleGroups(alternate.replace('`ask`', '`send`')), expectedGroups);
+  assertContains(overviewTools, /(?:six|6) declarations.{0,18}`additionalProperties: false`/i);
   assertContains(
     section(overview, '### Rendering a reply for a participant', '### The package entry point'),
     'names the home, task and address',
   );
   assertContains(starts(englishLibrary, '| `promptobus/hooks` |'), 'Stop and SessionStart loop guard');
-  assertContains(englishDevelopment, '`skills/`, `schemas/` and `models/` ship in the tarball.');
+  assert.ok(!manifest.files.includes('models'));
+  assert.ok(!englishDevelopment.includes('`models/`'));
+  for (const dir of ['skills', 'schemas']) {
+    assert.ok(manifest.files.includes(dir), dir);
+    assert.ok(
+      englishDevelopment
+        .split('\n')
+        .some(
+          (line) =>
+            line.includes('`' + dir + '/`') &&
+            /(?:ship in|included in) the tarball/i.test(line) &&
+            !/not (?:ship|included)/i.test(line),
+        ),
+      dir,
+    );
+  }
   assertContains(
     starts(glossary, '| hook |'),
-    'Claude Code and Codex use Stop and SessionStart; Cursor uses stop.',
-    'former PostToolUse feed hook is recognised only for removal.',
+    /Claude Code and Codex.{0,20}Stop and SessionStart.{0,15}Cursor.{0,12}stop/i,
+    /PostToolUse.{0,35}only for removal/i,
   );
   assertContains(
     starts(glossary, '| unanswered |'),
-    "an orchestrator's question from `user` is visible immediately, before its turn ends.",
+    /question from `user`.{0,25}immediately.{0,20}before.{0,16}turn ends/i,
   );
   assertContains(
     section(trust, '# Hooks, trust, and troubleshooting', '## What the installer edits'),
-    'Stop and SessionStart on Claude Code and Codex, and stop on Cursor.',
+    /Stop and SessionStart.{0,10}Claude Code and Codex.{0,20}stop on Cursor/i,
   );
   assertContains(
     trustRoles,
-    'A worker works in its worktree, an approver in its own worktree, and a diff reviewer in a separate directory or sandbox.',
+    /worker.{0,20}its worktree/i,
+    /approver.{0,22}own worktree/i,
+    /reviewer.{0,20}separate (?:directory|sandbox)/i,
   );
   assert.ok(rootRoleLocation.test(trustRoles));
   assert.ok(!trustNeverTouched.includes('runner must stay'));
-  assertContains(
-    driversIntro,
-    'Claude Code and Codex install Stop and SessionStart,',
-    'while Cursor installs stop only',
-  );
+  assertContains(driversIntro, /Claude Code and Codex.{0,15}Stop and SessionStart/i, /Cursor.{0,16}stop only/i);
   assert.ok(rootRoleLocation.test(driversIntro));
 });
 test('gate commands require current results for the same subject and the declared owner', () => {
@@ -347,17 +437,17 @@ test('gate commands require current results for the same subject and the declare
   for (const command of ['promptobus spawn --teamlead', 'promptobus report', 'promptobus step', 'promptobus ask']) {
     assertContains(englishCommands, `| \`${command}`);
   }
-  assertContains(
-    englishSteps,
-    "The first gate has no predecessor precondition; every later gate needs a result from the preceding gate's participant for the same subject, committed after its current causal assignment boundary. A `writes-main-tree` gate also needs the owner's result, under the same subject and currency condition, whether or not it is the first gate.",
-  );
+  for (const passage of [englishSteps, englishStepCommand]) {
+    assertContains(
+      passage,
+      /first gate.{0,12}(?:no predecessor|does not require a predecessor)/i,
+      /later gate (?:needs|requires).{0,35}preceding gate.{0,40}same subject.{0,38}after.{0,25}assignment boundary/i,
+      /`writes-main-tree` gate (?:also )?(?:needs|requires).{0,16}owner's result.{0,50}same.{0,75}first gate/i,
+    );
+  }
   assertContains(
     englishAcceptance,
-    "once the owner, and the preceding gate's participant when the pipeline declares one, have each committed a result for the same subject after their current causal assignment boundary.",
-  );
-  assertContains(
-    englishStepCommand,
-    "the first gate has no predecessor precondition; a later gate needs the preceding gate's result for the same subject after its causal assignment boundary; a `writes-main-tree` gate also needs the owner's result under the same condition, whether or not it is the first gate",
+    /owner.{0,25}preceding gate.{0,90}each.{0,25}result.{0,15}same subject after.{0,28}assignment boundary/i,
   );
 });
 
@@ -368,17 +458,13 @@ test('the orchestration skill names the harnesses a teamlead lifts on', () => {
   assertContains(
     orchestrate,
     `promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--prefer <preference>] [--complexity <level>] [--model <m>] [--effort <e>] [--harness ${launchHarnesses('teamlead').join('|')}] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]`,
-    'The teamlead runs at the install root on Claude Code, Codex or opencode.',
+    /teamlead.{0,28}install root.{0,15}Claude Code, Codex or opencode/i,
     '`--permission-mode full-access`',
   );
   assert.ok(!orchestrate.includes('The teamlead runs at the install root on Claude Code.'));
 });
 test('PB-293.1 CLI recipes state routed and task-selection conditions', () => {
-  const cliWakeRecipe = section(
-    cli,
-    '**Re-proving it costs one lift and one message.**',
-    '**Nothing runs `claude` with a bare word.**',
-  );
+  const cliWakeRecipe = section(cli, '### Claude Code: what its adapter asks').split('\n### ')[0];
   const englishWorkspace = section(
     english,
     '### 1. Declare the workspace',
@@ -388,32 +474,37 @@ test('PB-293.1 CLI recipes state routed and task-selection conditions', () => {
   const soloClose = section(soloReview, '## Close', '## Not this skill');
   const overviewEntry = section(overview, '## Entry points', '### Documentation in the package');
 
-  assertContains(
-    cliWakeRecipe,
-    'The measured orchestrator side used `promptobus mcp` driven over stdio',
-    '`promptobus send` is also a CLI command (`lib/cli.js`)',
+  const wake = cliWakeRecipe.split('\n\n').find((p) => p.includes('`promptobus_send`'));
+  assert.ok(wake?.includes('`promptobus mcp`') && wake.includes('stdio'));
+  assert.deepEqual(
+    [...wake.matchAll(/`(initialize|promptobus_send)`/g)].map((m) => m[1]),
+    ['initialize', 'promptobus_send'],
   );
-  assertContains(
-    englishWorkspace,
-    'The CLI honours explicit harness, model and effort constraints.',
-    "A repeat `spawn` reuses its participant's recorded harness. A repeat `review` reuses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
-  );
-  assertContains(
-    orchestrateHarness,
-    'native selection uses the eligible inventory. Resolve ambiguous starts with `models initial`.',
-    "A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
-  );
-  assertContains(
-    soloClose,
-    'Commands using `resolveTaskId` try an explicit `--task` or `PROMPTOBUS_TASK`, then the session binding, then the sole active task.',
-    'A single leftover active task can therefore be selected without a flag; with several active tasks and no binding, the command asks for `--task`.',
-    '`review <path>` has separate directory pickup',
-  );
+  assert.match(wake, /`promptobus send` is (?:also )?a CLI command/i);
+
+  for (const route of [englishWorkspace, orchestrateHarness, overviewEntry]) {
+    assertContains(
+      route,
+      /repeat `spawn` (?:re)?uses.{0,24}recorded (?:driver|harness)/i,
+      /repeat `review` (?:re)?uses.{0,28}recorded (?:driver|harness) unless.{0,32}explicit.{0,12}rebind/i,
+    );
+  }
   assertContains(
     overviewEntry,
-    'Commands that call `resolveTaskId` try an explicit task, then the session binding, then the sole active task',
-    'Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness',
-    "A repeat `spawn` uses its participant's recorded driver; a repeat `review` uses its reviewer's recorded driver unless an allowed explicit rebind takes effect",
+    /without a routing decision or an explicit choice.{0,26}requires exactly one eligible harness/i,
+  );
+  assertContains(englishWorkspace, /explicit harness, model and effort constraints/i);
+  assertContains(orchestrateHarness, /native selection uses the eligible inventory/i, '`models initial`');
+  for (const route of [soloClose, overviewEntry])
+    assertContains(
+      route,
+      /`resolveTaskId`.{0,20}explicit.{0,52}then the session binding.{0,14}then the sole active task/i,
+    );
+  assertContains(
+    soloClose,
+    '`--task` or `PROMPTOBUS_TASK`',
+    /several active tasks and no binding.{0,32}asks for `--task`/i,
+    /`review <path>`.{0,18}separate directory pickup/,
   );
 });
 
@@ -429,9 +520,9 @@ test('PB-300 host routing paths and writable behavior agree', () => {
 
   assertContains(
     hostPaths,
-    'The cache and `user` overlay are account-scoped:',
-    'They do not derive from\n`promptobusHome()`, the task store of one workspace.',
-    'the `workspace` overlay is per-workspace and lives at\n`<promptobusHome>/model-routing.json`; it is the writable layer, independent\nof the account paths',
+    /cache and `user` overlay.{0,10}account-scoped/i,
+    /do not derive from `promptobusHome\(\)`/,
+    /`workspace` overlay is per-workspace.{0,30}`<promptobusHome>\/model-routing\.json`.{0,32}writable layer/i,
   );
   assertContains(hostWriterContract, 'resets evidence without rewriting overlays');
   assertContains(hostWritable, 'Selection reads overlays without changing them.');

@@ -17,7 +17,7 @@ const trackedSet = new Set(tracked);
 const roots = ['README.md', 'docs/README.md', 'docs/GLOSSARY.md', 'docs/ROADMAP.md'];
 const agentsDir = ['.', 'agents'].join('');
 const projectSkills = `${agentsDir}/skills/`;
-const trees = ['docs/guides/', 'docs/reference/', 'skills/', projectSkills];
+const trees = ['docs/roadmap/', 'docs/guides/', 'docs/reference/', 'skills/', projectSkills];
 const fixtureReadme = (file) => file.startsWith('test/fixtures/') && file.endsWith('/README.md');
 
 export const consumerDocs = tracked.filter(
@@ -386,11 +386,145 @@ test('docs: consumer set cites no unidentified report section', () => assert.equ
 test('docs: the planning snapshot is not a tracked file', () =>
   assert.ok(!trackedSet.has('docs/TRACKS.md') && !existsSync(path.join(root, 'docs/TRACKS.md')), 'docs/TRACKS.md'));
 
+test('docs: the roadmap links the three designs outside the operational guides and reference', () => {
+  const links = destinations(texts.get('docs/ROADMAP.md')).map(({ dest }) => dest.split('#')[0]);
+  for (const name of [
+    'managed-participant-launch-design',
+    'bb-participant-transition-design',
+    'review-dispatch-proposal',
+  ]) {
+    const target = `roadmap/${name}.md`;
+    assert.ok(links.includes(target), target);
+    assert.ok(texts.has(`docs/${target}`), target);
+    assert.ok(!trackedSet.has(`docs/guides/${name}.md`), name);
+    for (const [file, text] of texts) {
+      if (/^docs\/(guides|reference)\//.test(file)) assert.ok(!text.includes(`${name}.md`), file);
+    }
+  }
+});
+
+test('docs: manual reviewer entry points name the command and the BB evidence input', () => {
+  const host = texts.get('docs/reference/02-host.md');
+  for (const [command, options] of [
+    ['promptobus review <path>', ['--title', '--task']],
+    ['bb promptobus participant add', ['--launch-context', '--evidence-manifest']],
+  ]) {
+    const row = host.split('\n').find((line) => line.startsWith('| ') && line.includes(`\`${command}\``));
+    assert.ok(row, command);
+    const [, , trigger, , inputs] = row.split('|').map((cell) => cell.trim());
+    assert.equal(trigger, 'Owner request', command);
+    for (const flag of options) assert.ok(inputs.includes(`\`${flag}\``), flag);
+  }
+});
+
 test('the roadmap records the approved dispatch planning scope and separate pilot', () => {
-  const dispatchPlan = readFileSync(path.join(root, 'docs/guides/review-dispatch-proposal.md'), 'utf8');
-  const dispatchRoadmap = readFileSync(path.join(root, 'docs/ROADMAP.md'), 'utf8');
-  assert.ok(dispatchPlan.includes('passed all 12 synthetic scenarios'));
-  assert.ok(dispatchPlan.includes('The owner approved'));
-  assert.ok(dispatchRoadmap.includes('approved the BB design and the verification budget of 12 synthetic scenarios'));
-  assert.ok(dispatchRoadmap.includes('Implementation and a bounded live pilot each require a separate assignment.'));
+  const plan = texts.get('docs/roadmap/review-dispatch-proposal.md');
+  const budget = plan
+    .split('\n')
+    .filter((line) => line.startsWith('| '))
+    .map((line) => line.split('|').map((s) => s.trim()));
+  const row = (scope) => budget.find((cells) => cells[1] === scope)?.slice(2, 4);
+  assert.deepEqual(row('BB design'), ['Approved', 'BB only']);
+  assert.deepEqual(row('Implementation'), ['Separate assignment', 'Disabled by default']);
+  const [replay, synthetic] = row('Synthetic replay');
+  assert.equal(replay, 'Approved budget');
+  assert.match(synthetic, /\b12 synthetic scenarios\b/);
+  assert.match(synthetic, /\b120-second idle alert\b/);
+  const [pilot, limits] = row('Live pilot');
+  assert.equal(pilot, 'Separate explicit authorization');
+  assert.match(limits, /\b60-second busy window\b/);
+  assert.match(limits, /\b15 minutes\b/);
+  assert.match(limits, /\bone correction per arm\b/);
+});
+
+function currentStateViolations(file, text) {
+  if (!file.endsWith('.md') || file === 'CHANGELOG.md' || /^docs\/(?:archive|backlog)\//.test(file)) return [];
+  const violations = [];
+  if (taskId.test(text)) violations.push('task identifier');
+  const narrative =
+    /\b(?:(?:since|until|prior to|starting (?:in|with)) (?:version |release )?v?\d+\.\d+\.\d+|(?:(?:version|release|promptobus|in|at) v?|v)\d+\.\d+\.\d+,? (?:we |it |promptobus )?(?:adds?|added|introduces?|introduced|changes?|changed|removes?|removed|raises?|raised|replaces?|replaced|drops?|dropped|was released)\b)/i;
+  const prose = text.replace(/\s+/g, ' ');
+  if (
+    narrative.test(prose) ||
+    /\bbefore the fix\b.{1,180}\bafterwards\b/i.test(prose) ||
+    /\b(?:was|were) (?:installed|enabled|supported) until (?:the )?v?\d+\.\d+\.x (?:line|series)\b/i.test(prose) ||
+    /\bfor (?:(?:release|version) )?v?\d+\.\d+\.\d+, (?:run|use|install|perform|check|verify|validate|execute|skip|test)\b/i.test(
+      prose,
+    ) ||
+    /\b(?:measured|observed) (?:on )?\d{4}-\d{2}-\d{2} (?:on|in|during) (?:a |an |the )?(?:live )?(?:worker|run|session|stand|test|probe)\b/i.test(
+      prose,
+    ) ||
+    /\b(?:was|were) (?:added|introduced|changed|removed|replaced|dropped) in (?:version |release )?v?\d+\.\d+\.\d+\b/i.test(
+      prose,
+    )
+  )
+    violations.push('release history');
+  if (/\brun (?=[a-f]*\d)[a-f\d]{5,12}\b/i.test(prose) && !file.startsWith('test/fixtures/'))
+    violations.push('run identifier');
+  for (const { dest } of destinations(text)) {
+    if (
+      /^(?:file:|\/(?:Users|home|private|tmp|var)\/)|(?:^|\/)\.bb\/thread-storage\/|(?:^|\/)(?:runs|private|evidence)\/.*\.(?:md|log|html?)\b/i.test(
+        dest,
+      )
+    ) {
+      violations.push(dest);
+    }
+  }
+  return violations;
+}
+
+test('docs: working documents and shipped instructions describe current state', () => {
+  const problems = [];
+  for (const file of tracked.filter((name) => name.endsWith('.md'))) {
+    const text = texts.get(file) ?? readFileSync(path.join(root, file), 'utf8');
+    for (const problem of currentStateViolations(file, text)) problems.push(`${file}: ${problem}`);
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('docs: current requirements, formats and installation pins are distinct from release history', () => {
+  const guide = 'docs/guides/install.md';
+  assert.deepEqual(currentStateViolations('AGENTS.md', '## Archived task identities\n\nSee PB-123.4.'), [
+    'task identifier',
+  ]);
+  for (const sample of [
+    'The hook was installed until the 0.6.x line.',
+    'At v0.6.0 it changed fourteen lines.',
+    'Before the fix neither request included `skills.config`.\nAfterwards both did.',
+    'At version 1.2.3,\nit removed the file.',
+    'For 0.32.3, run macOS validation locally.',
+    'For version\n0.32.3,\nrun validation.',
+    'For v0.32.3, verify the release.',
+    'Version 0.32.1 raises the minimum from Node.js 20.',
+    'Since v1.2.3 the client retries.',
+    'This command was introduced in version 0.32.1.',
+    'In 0.35.0, we added a CLI command.',
+    'Observed 2026-09-12 on a live worker of a run.',
+    'Measured at the end of run 0911e.',
+    'Promptobus 1.2.3\nremoved the flag.',
+    'See PB-123.4.',
+    '[report](/tmp/run.md)',
+    '[report](file:///tmp/run.md)',
+    '[log](../runs/qualification.log)',
+    '[proof][id]\n\n[id]: ../../.bb/thread-storage/abc/report.md',
+  ]) {
+    assert.ok(currentStateViolations(guide, sample).length, sample);
+    for (const file of ['CHANGELOG.md', 'docs/archive/LOG.md', 'docs/backlog/active/example.md']) {
+      assert.deepEqual(currentStateViolations(file, sample), []);
+    }
+  }
+  for (const sample of [
+    'Pin the package at v0.6.0 for this example.',
+    'At v2.1.295 the managed launch requires a service grant.',
+    'Requires BB >=0.50.1',
+    'Record both profiles before the first turn and compare the results afterwards.',
+    'The old holder must exit before the replacement starts.',
+    'Use the pinned `promptobus` GitHub release `v0.28.0` in an isolated temporary installation.',
+    'For BB >=0.50.1, run `bb plugin list`.',
+    'For format version 1.2.3, check the header.',
+    'Format version 1.2.3',
+    'npm install github:Velklish/promptobus#v1.2.3',
+  ]) {
+    assert.deepEqual(currentStateViolations(guide, sample), []);
+  }
 });

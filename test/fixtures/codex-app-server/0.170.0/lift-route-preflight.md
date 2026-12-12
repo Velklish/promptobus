@@ -4,7 +4,7 @@ Code under test: `f890233f885cbfe85c0431bcc870ba0443dd9f28`. Executable:
 `/opt/homebrew/Caskroom/codex/0.170.0/bin/codex`, `codex-cli 0.170.0`, SHA-256
 `9248cfeebec9b4cc3034d5114caab10fbf426cbfa79dba410c5fa1b72762abd6`.
 **No credential-free route to the recording provider was established.** Neither
-worker nor reviewer was lifted. The earlier direct-thread result is not a full lift.
+worker nor reviewer was lifted. Direct-thread observations cannot establish full-lift behavior.
 
 ## Setup
 

@@ -6,10 +6,8 @@
 
 ## Context
 
-Message IDs previously combined wall-clock time, a process-memory counter and a
-random tail. A controlled clock rollback reversed two sends in mailbox ID order.
-Native and BB consumers also compared result/assignment timestamps. These values
-cannot establish which assignment a result follows when clocks move backward.
+Wall-clock timestamps and process-local counters cannot order sends across
+processes and clock rollbacks. A result must identify its causal assignment.
 
 An intent commits before its canonical/inbox references are all visible. A later
 visible result can therefore hide a newer live assignment intent. A greatest-ID

@@ -16,17 +16,13 @@ test('adr: no record carries a Superseded status', () => {
 });
 
 const adr021 = textOf('adr-021-task-tree-and-governance-routes.md');
-const refusal = adr021.split('## Decision')[1]?.split('## ')[0] ?? '';
-test('adr: the teamlead refusal ADR-021 cites is a present Accepted record', () => {
-  const target = refusal.match(/\[ADR-(\d{3})\]\((adr-\d{3}-[a-z0-9-]+\.md)\)/);
-  const cited = target ? textOf(target[2]) : '';
-  assert.ok(
-    target !== null &&
-      files.includes(target[2]) &&
-      /^\*\*Status:\*\* Accepted\b/m.test(cited) &&
-      /Cursor stays refused/.test(cited),
-    target ? target[2] : 'no ADR link in the decision',
-  );
+test('adr: the teamlead refusal ADR-021 documents matches launch eligibility', async () => {
+  const { launchHarnesses } = await import('../lib/strict-launch.js');
+  const cli = readFileSync(path.join(root, 'docs/reference/03-cli.md'), 'utf8');
+  assert.ok(cli.includes('../adr/adr-021-task-tree-and-governance-routes.md#install-root-isolation'));
+  const isolation = adr021.split('## Install-root isolation')[1]?.split('## ')[0];
+  assert.ok(isolation?.includes('../reference/05-drivers.md#cursor-in-a-shared-install-root'));
+  assert.ok(!launchHarnesses('teamlead').includes('cursor'));
 });
 
 const index = readFileSync(path.join(root, 'docs/README.md'), 'utf8');
@@ -48,7 +44,7 @@ test('adr: the index lists exactly the ADR files present', () => {
   );
 });
 
-const adr005 = textOf('adr-005-ten-point-scale-absolute-bands-calibrate.md');
+const adr005 = textOf('adr-005-local-evidence-for-native-model-selection.md');
 test('adr: selection needs confirmed work and authority independent of learning', () => {
   assert.match(adr005, /Learning cannot grant permission/);
   assert.match(adr005, /Attribute requested changes/);

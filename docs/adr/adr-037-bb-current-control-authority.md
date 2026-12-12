@@ -6,8 +6,8 @@
 
 ## Context
 
-Launch context previously accepted a file chosen by the participant or an inline
-snapshot. Neither identifies a shared owner authority for later admission. A
+Neither a participant-selected file nor an inline snapshot establishes a shared
+owner authority for later admission. A
 snapshot remains unchanged after revocation, and a constrained reviewer cannot
 read an arbitrary external control file without widening its read roots.
 

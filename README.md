@@ -38,7 +38,7 @@ The bus does not know your workspace. Every call receives a host that answers fo
   If a refused OpenCode model selection could not record its Stop, retry `stop` at the same reviewer address once the journal is writable, then repeat `review`.
 - **MCP server and hooks.** `promptobus mcp` exposes six tools over stdio, including three restricted to a proven reporter session. `promptobus install` writes the Stop and SessionStart loop guard for Claude Code and Codex, and a stop guard for Cursor. The guard returns a turn while mail is unread or an answer is owed; a warden wakes the addressee when mail arrives. The native orchestrator waits on actionable mail: retained progress does not consume its silence or busy retry budget. An unavailable-owner contact hint requires explicit user direction before mailbox takeover; sharing a workspace grants no authority. Which types ask for an answer is a published table. `status` prints `UNANSWERED` after an ordinary participant's turn ends owing one, or as soon as an orchestrator receives a question from `user`.
 - **Model selection.** The native CLI learns from confirmed work on this machine. Inspect eligibility with `promptobus models`. BB keeps explicit selection.
-- **Optional BB source plugin.** Authenticated tools, a constrained reviewer, BB-owned environments, durable automatic wake pause and preserved artifacts. The historical six-role workflow used BB 0.45.0, SDK 0.6.15 and Codex CLI 0.162.0-alpha.2 with `gpt-6.1-sol` / `low`. An isolated native permission proof measured Codex CLI 0.162.0-alpha.17.2 with `gpt-6.1-sol` / `high`; that measurement does not establish `xhigh`, a full six-role workflow on this build or live sidebar rendering. Existing-path registration and display names have SDK fixture coverage. The native patch denial has exact exec-source and isolated-child router attribution, without a separately observed nested target event. Setup and limits live in `integrations/bb/README.md`; build this source checkout with its matching packed library.
+- **Optional BB source plugin.** Authenticated tools, a constrained reviewer, BB-owned environments, durable automatic wake pause and preserved artifacts. Build the source checkout with its matching packed library. See [setup and limits](https://github.com/Velklish/promptobus/blob/v0.39.0/integrations/bb/README.md#setup).
 - **Compact BB review evidence.** The immutable generation captures the checked launcher's terminal outcome and assembles current evidence from finalized originals and actual upload IDs. An optional history index keeps required earlier findings and failures explicit without counting them as current gates. Give participants the source checkout's BB evidence recipe before their first check; formatting repair runs no unchanged suite.
 - **Library exports.** Import `DRIVER_DECLARATIONS` from `promptobus/integration` for driver metadata without a default. Call `driverFor(DRIVER_DECLARATIONS, selectedId)` from `promptobus/driver`. Engine, host contract, driver contract, hook planner and portable role instruction renderers are exported with TypeScript types; the bundled runtime also reuses the package's canonical atomic, quoting and process helpers through built implementation modules, and the package has no runtime dependencies. Import role renderers from `promptobus/instructions`; native and BB source mapping is in `lib/prompts/README.md`.
 - **Process skills included.** `promptobus install` lays out `skills/orchestrate` and `skills/solo-review` into the project skill location of each selected harness and owns them. The orchestration skill gives the measured thresholds for a flat task or a two-level tree, teamlead escalation rules, one wording rule for a message to the person, and the reporter's journal-answering contract. Evidence of a check is the command, its exit code and the gate count in the participant report and in `result.md`; a bespoke verification harness is not evidence. The review skill tells an agent how to ask for a review.
@@ -53,14 +53,14 @@ The optional plugin's constrained reviewer verifies the runtime restrictions wit
 - Node.js 26 or newer
 - Git — worktrees, diffs and freshness checks
 - At least one harness CLI on `PATH` for `spawn` and `review`: Claude Code, Cursor (`cursor-agent`, plus `tmux`), Codex, or OpenCode
-- Participant sessions are lifted on macOS and Linux. Windows is outside the participant contract (owner decision, 2026-09-16): the Cursor participant is a tmux pane and the Codex holder is an app-server process measured on macOS only, and neither is adapted, probed or promised on Windows. The CLI itself, including the host layer, stays cross-platform. Asynchronous commands refuse Windows `.cmd`/`.bat` wrappers before launch because killing the wrapper cannot cancel its descendants; use a native `.exe`. Synchronous batch execution is unchanged.
+- Participant sessions are lifted on macOS and Linux. Windows is outside the participant contract: the Cursor participant is a tmux pane and the Codex holder is an app-server process measured on macOS only, and neither is adapted, probed or promised on Windows. The CLI itself, including the host layer, stays cross-platform. Asynchronous commands refuse Windows `.cmd`/`.bat` wrappers before launch because killing the wrapper cannot cancel its descendants; use a native `.exe`. Synchronous batch execution is unchanged.
 
 Cursor delivery requires a readable tmux pane. If the pane cannot be read after Enter, Promptobus reports delivery as unconfirmed, not as a missing session.
 - For working on the package itself: `tmux` and `ast-grep` (see [Development](#development))
 
 ## Installation
 
-Before installing or upgrading Promptobus, changing configuration, or migrating state, run `node --version` and select Node.js 26 or newer. Version 0.32.1 raises the minimum from Node.js 20; Node.js 20 and 22 are no longer supported. Do this manual check before any configuration or migration command.
+Before installing or upgrading Promptobus, changing configuration, or migrating state, run `node --version` and select Node.js 26 or newer.
 
 The package is not on the npm registry. Install the current GitHub release as a local library dependency:
 
@@ -225,7 +225,14 @@ The path is required, `--title` opens a new review task, and `--task <id>` sends
 promptobus step security ./my-repo --task <id> --harness claude
 ```
 
-A Cursor reviewer mechanically denies file and shell writes. On `cursor-agent` 2026.11.05-86047df and `cursor-agent` 2026.11.22-e9042b2 a host-classified external MCP write is denied as `Mcp(server:tool)`. A full Promptobus round-trip is not established by that fixture: it measured tool denial. The [recorded managed Cursor run](https://github.com/Velklish/promptobus/commit/048443066baf4824a4112189bc8dcb090fc2daf0) confirmed the round trip on one build, not ordinary installed-profile qualification. A Codex reviewer disables shell execution tools and reads files through bounded MCP reads in its read-only sandbox, including `read_files` for independent file ranges. An opencode reviewer denies file and shell writes through the holder permission map. See [03-cli § Review](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#review).
+A Cursor reviewer mechanically denies file and shell writes. For host-classified external MCP writes, the measured denial and the full managed Promptobus round trip have different scopes.
+
+| `cursor-agent` | Denied write | Managed round trip (macOS arm64) | Ordinary installed profiles |
+| --- | --- | --- | --- |
+| 2026.11.05-86047df | `Mcp(server:tool)` | Unverified | Unverified |
+| 2026.11.22-e9042b2 | `Mcp(server:tool)` | Verified | Unverified |
+
+Ordinary installed profiles require separate qualification. A Codex reviewer disables shell execution tools and reads files through bounded MCP reads in its read-only sandbox, including `read_files` for independent file ranges. An opencode reviewer denies file and shell writes through the holder permission map. See [03-cli § Review](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#review).
 
 Close the task when the work is accepted:
 
@@ -340,11 +347,11 @@ An old availability-cache lock blocks persistence rather than being removed auto
 
 `caps.liveParticipants.<harness>` bounds fresh lifts with a reservation under the task lock. Live and unknown participants and pending launches occupy seats, including teamleads before child linking. Refusals name the cap and overlay path. Stop the recorded launcher, then use `promptobus stop ADDRESS --task TASK` to recover an unresolved reservation after verified session exit. `models` and dry runs reserve no seat. See [model routing reference](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#model-routing).
 
-`promptobus models connect --source codex` enables one local reader. Other choices are `bb`, `cursor`, `opencode` and `claude`. Only linked decisions or `models feedback` supply quality. `models history --clear` clears learning.
+`promptobus models connect --source codex` enables one local reader. Other choices are `bb`, `cursor`, `opencode` and `claude`. Connect each source only with permission. The [selection guide](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/model-routing.md) covers the 90-day window and linked feedback. `models history --clear` clears learning while retaining connections.
 
 OpenCode reports local-estimate windows from `opencode stats`. Without a declared allowance the percentage stays unknown.
 
-`import { telemetryStats } from 'promptobus/telemetry'` exposes the typed descriptive per-role run summary: it derives wall-clock time, bus-message counts, close-time mailbox timing and the bottleneck role from persisted rows. Run-wide quota deltas stay in `quotaEvidence` with harness/window coverage; a role's `quotaCostPercent` remains null and its state is `ambiguous` or `unavailable` because overlapping participants cannot be assigned that delta, with `ambiguous` coming only from validated measured quota coverage; a same-harness record with no matching window counts as unavailable, malformed windows contribute no quota evidence, and a missing or invalid scope is not treated as account-wide. Per-role numeric totals require complete record coverage, and bottleneckRole is null when wall-clock coverage is incomplete. Missing attached-session spend, model turns and model-active time remain unavailable.
+Use `telemetryStats(host).summary` from `promptobus/telemetry` for timings and message counts by role. Window changes measure account activity. They cannot establish an individual participant's spend. See [Participant telemetry](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#participant-telemetry).
 
 `promptobus stats [--task <id>]` prints persisted participant generations with wall time, token kinds, bus counts and reasons for missing measurements. It reads telemetry and optional journal labels without calling a harness.
 
@@ -430,7 +437,7 @@ npm run codex-schema # verify holder operations offline and against a locally in
 npm run schema-skew  # record schemas against the installed package; not a project gate
 ```
 
-Maintained runtime and CLI source is TypeScript: `src/` compiles to `dist/`, while `.ts`, `.mts` and `.cts` under `lib/` and `bin/` compile beside their source, even when no other module imports them. A fresh build restores executable permission on the standalone CLI. The tarball contains runtime JavaScript and declarations without authored TypeScript. `skills/`, `schemas/` and `models/` ship in the tarball.
+Maintained runtime and CLI source is TypeScript: `src/` compiles to `dist/`, while `.ts`, `.mts` and `.cts` under `lib/` and `bin/` compile beside their source, even when no other module imports them. A fresh build restores executable permission on the standalone CLI. The tarball contains runtime JavaScript and declarations without authored TypeScript. `skills/` and `schemas/` ship in the tarball.
 
 Use a unique basename or a path relative to `test/` with `test:one` and `npm test -- --files`.
 The local command reports selected and omitted groups and test files, builds the core and runtime,

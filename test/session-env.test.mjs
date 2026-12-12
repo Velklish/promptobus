@@ -98,8 +98,10 @@ test('opencode: the child launch plan keeps its own contact, password and config
 test('the isolation reference and shipped process instructions name every OpenCode parent key', () => {
   for (const file of ['docs/reference/03-cli.md', 'docs/reference/05-drivers.md', 'skills/orchestrate/SKILL.md']) {
     const text = readFileSync(path.join(here, '..', file), 'utf8');
+    const isolation = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes('`PROMPTOBUS_OPENCODE_SESSION`'));
+    assert.ok(isolation, `${file} omits PROMPTOBUS_OPENCODE_SESSION`);
     for (const key of Object.keys(OPENCODE_PARENT)) {
-      assert.ok(text.includes(`\`${key}\``), `${file} omits ${key}`);
+      assert.ok(isolation.includes(`\`${key}\``), `${file} omits ${key} from the parent filter`);
     }
   }
 });

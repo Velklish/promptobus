@@ -92,13 +92,31 @@ test('oversized runtime arrays refuse before validating their items', () => {
 test('setup and package overview name the current floor separately from historical observations', () => {
   const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
   const overview = readFileSync(path.join(root, 'PLUGIN_OVERVIEW.md'), 'utf8');
-  assert.match(readme, /Use BB 0\.50\.1 or newer with Plugin SDK 0\.6\.157 or newer/);
-  assert.match(readme, /do not establish live loading on every admitted version/);
-  assert.match(overview, /BB 0\.50\.1 or newer, Plugin SDK 0\.6\.157 or newer/);
   const reference = readFileSync(path.join(root, '../../docs/reference/05-drivers.md'), 'utf8');
-  assert.match(reference, /declares BB `>=0\.50\.1` with SDK `>=0\.6\.157`/);
   const delivery = readFileSync(path.join(root, '../../docs/guides/bb-plugins.md'), 'utf8');
-  assert.match(delivery, /declared minimums, not evidence that a specific BB version/);
+  const limits = { BB: ENGINES.bb, SDK: ENGINES.bbPluginSdk };
+  const versions = (paragraph) =>
+    [...paragraph.replaceAll('`', '').matchAll(/\b(BB|SDK)\s+(>=)?(\d+\.\d+\.\d+)(\s+or newer)?/g)].filter(
+      ([, , range, , newer]) => range || newer,
+    );
+  for (const [doc, heading] of [
+    [readme, '## Setup'],
+    [overview, '## Requirements'],
+    [reference, '## BB standard workspace profile'],
+    [delivery, '# BB plugin delivery'],
+  ]) {
+    const intro = doc
+      .split(heading)[1]
+      .split('\n## ')[0]
+      .trim()
+      .split(/\n\s*\n/);
+    const minimums = intro.find((p) => versions(p).length);
+    assert.ok(minimums, heading);
+    const declared = versions(minimums);
+    assert.deepEqual(new Set(declared.map(([, key]) => key)), new Set(Object.keys(limits)));
+    for (const [, key, , value] of declared) assert.equal('>=' + value, limits[key], heading);
+    if (doc !== reference) assert.match(minimums.replace(/\s+/g, ' '), /\bnot\b[^.]{0,80}\b(?:load|loading)\b/i);
+  }
   for (const text of [readme, overview, reference]) {
     assert.doesNotMatch(text, /exact BB 0\.49\.0 \/ SDK 0\.6\.132 pair|Use BB 0\.49\.0 and Plugin SDK 0\.6\.132/);
   }

@@ -339,42 +339,35 @@ when mail is unread and nobody is watching. Each `claimWarden` bumps a
 persisted generation in `waits/warden.gen.json` so a second death with the
 same unread count is not deduplicated against the first; draining the inbox
 clears the no-note hint marks.
-The workspace root guard has a third form beside dead owner and unread mail:
-**live owner, dead warden, unread** — it uses `contactSocketPath` so a
-`#<turn>` suffix on the wake socket does not hide a live owner.
 
-**Who gets that advice: every session standing in the workspace root that is
-not already on the bus, whether or not it owns the task.** `deadWardenItems` in
-`lib/guard.js` asks for the root and for an identity and asks nothing about
-ownership, and that is the decision rather than an oversight. The one door above
-it is `sessionOnBus`, and it holds back four: a declared participant, a session
-with a task binding, the owner of any active task, and a session written on a
-participant record of any address but `orchestrator` — that last one is a worker
-or reviewer whose `PROMPTOBUS_ROLE` is absent from the environment while its id
-stands in the journal, and it is on the bus by the record rather than by the
-variable. The owner is not left without the advice: it gets the same line from
-the loop guard at its own end of turn (`wardenExitNotice`), which is the branch
-that also returns its turn. The state
-the advice exists for is an owner who is alive but making no moves because it
-waits for a delivery nobody is left to make: its own hook never fires while it
-waits, so a session with no connection to the task is the only one in that root
-able to notice at all. One run was lost exactly that way on 2026-09-13 — four
-hours fourteen minutes of silence with the owner alive.
+**Workspace-root hints.** When a task has unread orchestrator mail and a
+live owner contact but no live warden, `deadWardenItems` uses the Host to
+suggest the raise command. `contactSocketPath` strips a `#<turn>` suffix
+before checking the socket path.
 
-**The line that makes it affordable: the advice reaches everyone, the turn
-comes back only to the owner.** A foreign session gets `NO WARDEN` as a line in
-its output and its turn ends normally — `successorHint` answers code 0 and
-never code 2. The turn is returned only where the guard has already proven that
-this session is the address it is guarding, which is the owner's own end of
-turn. The two costs are not comparable: one is a line of text, the other takes
-a person's move away in their own work because somebody else's mailbox is
-unread.
+Only an identified session at the workspace root outside the bus can
+receive this advice. `sessionOnBus` excludes declared participants,
+sessions bound to a task, owners of active tasks and sessions matching
+a non-orchestrator participant record even without `PROMPTOBUS_ROLE`.
+This lets a bystander notice a failed warden while the owner waits for
+delivery. The bystander receives an informational `successorHint` with
+exit code 0. Only the owner's own Stop guard can return the owner's turn
+with code 2.
 
-**An unavailable owner contact is an observation, not takeover authority.** A foreign
-session in the workspace root receives only an informational hint requiring explicit user
-direction before taking over a mailbox. An endpoint explicitly stamped for a previous owner
-is ignored without probing it; it says nothing about the current owner. Unstamped legacy
-contacts retain their probe behavior, and authorized manual recovery remains available.
+**An unavailable owner contact does not authorize takeover.** For unread
+orchestrator mail, a foreign session at the workspace root can receive a
+hint to seek explicit user direction. [`deadOwnerItems`](../../lib/guard.ts)
+requires an owner and a recorded socket. It compares the trimmed session IDs
+in full and ignores contacts stamped for another session, even if the path
+is missing.
+
+| Owner contact | Probe existing path? | Report unavailable on existing path | Missing or invalid path |
+|---|---|---|---|
+| Matching `session` | No | Never | Report unavailable |
+| No `session` | Yes | Only for `dead: true` | Report unavailable |
+
+The hint leaves ownership and unread mail unchanged. Manual recovery requires
+explicit authorization.
 
 **A session with no identity is not the owner either.** On the `orchestrator` address, both the
 Stop path and the SessionStart transcript mark take the proved-foreign route — nothing
@@ -382,14 +375,12 @@ registered or marked, the turn not returned — same as `join()` (03-cli § The 
 
 ### Upgrading a former store
 
-The current package reads and writes protocol v1 only. The former maildir
-reader, converter and host layout member are no longer public APIs. Before
+The current package reads and writes protocol v1 only. Before
 opening a former store, use the pinned `promptobus` GitHub release `v0.28.0`
 in an isolated temporary installation. That release exports `preflight` and
 `migrate`; its standalone CLI does not infer a consumer's former directory.
 The embedding product supplies the absolute workspace root, its former
-`{ rel, done }` layout and the harness for records written before that field
-existed. Close active former tasks with that product's former CLI first.
+`{ rel, done }` layout and the harness for records without a harness. Close active former tasks with that product's former CLI first.
 
 Install the old dependency in a separate temporary directory, put the upgrade
 script there so its import resolves to that installation, and pass the layout
@@ -494,7 +485,7 @@ adapter (`resolveTaskId` only checks that the task exists), and on an
 unreadable journal it refuses. Marking enter
 early, the server would remember as entered a session that did not enter
 — and the next `tools/call` would skip enter, so the contact point would
-never be handed over in the life of the session (review remark). The
+never be handed over in the life of the session. The
 ownership gate is the other half of the same: a foreign session does not
 get a socket written (`joinBus`), but it may become the owner on the same
 connection — `mailbox {claim: true}` — and the mark would keep

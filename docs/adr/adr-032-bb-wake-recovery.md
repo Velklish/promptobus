@@ -6,11 +6,11 @@
 
 ## Context
 
-Promptobus owns message fan-out, immutable artifacts and read ACK. SDK0.6.15
+Promptobus owns message fan-out, immutable artifacts and read ACK. The SDK
 provides sent/queued responses and paginated event history, but no public spawn/send
 idempotency key or Stop veto. Lifecycle listeners announce changes and are not a
-replay log. BB0.45.0 idle Stop was measured on a disposable owned thread: no new
-history event and no change to public state. A restart cannot infer that pause.
+replay log. An idle Stop with no public state change or history event
+cannot be recovered after restart.
 
 ## Options
 
@@ -23,7 +23,7 @@ history event and no change to public state. A restart cannot infer that pause.
 
 ## Decision
 
-Use the last option. Persist launch intent before SDK spawn and never automatically
+Persist launch intent before SDK spawn and never automatically
 relaunch an uncertain participant. Mutable launch markers identify diagnostic
 candidates only; authentication still requires the durable and canonical binding.
 

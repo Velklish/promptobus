@@ -9,12 +9,12 @@
 BB is the execution runtime; provider/model/effort and provider-account windows
 are distinct routing inputs. Treating BB as one native harness would erase those
 distinctions. Native child processes also inherit parent BB identity unless the
-driver boundary removes it. SDK 0.6.15 exposes scoped catalogs/health and
+driver boundary removes it. SDK exposes scoped catalogs/health and
 host/provider usage, but the constrained reviewer declares no usage API.
 
 ## Options
 
-- Add a native BB harness and map native strategies automatically: mixes runtime
+- Add a native BB harness and apply automatic native selection: mixes runtime
   and provider identity and can silently weaken a harness or reviewer constraint.
 - Keep an explicit BB facade selection: its admitted provider follows the role,
   SDK inventory supplies the model/effort, and native routing keeps its contract.
@@ -53,9 +53,7 @@ Usage belongs to the selected provider account on its host. Empty, missing,
 failed or unsupported usage remains unknown with no fabricated percentage.
 No quota threshold or fallback is introduced. Omit account email and cost.
 
-The facade rejects native harness/strategy/effort flags rather than translating
-or relaxing them. Native catalog, overlays, account caches and defaults remain
-unchanged. The shared native driver filter removes inherited BB thread,
+The facade requires explicit BB choices and rejects native launch flags. The shared native driver filter removes inherited BB thread,
 environment, project and thread-storage identity. It preserves connection/config
 values, and intentional caller-supplied child identity still wins.
 This filter does not run on authenticated SDK-managed thread context; the

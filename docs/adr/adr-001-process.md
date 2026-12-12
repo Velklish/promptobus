@@ -17,7 +17,7 @@ Tasks and decisions are managed with backslop:
 - the change procedure and worker/approver roles are in the backslop section of `AGENTS.md`; details are in `backslop-task` and `backslop-batch`, and documentation population is in `backslop-seed`;
 - the project runs the installed CLI and the checks listed in `backslop.json`. The package manifest and lockfile pin the CLI dependency; `backslop.json` records its invocation and tracker format version.
 
-**Amendment, 2026-09-23.** A closed task is a journal line of `docs/archive/LOG.md`; a directory is a task not yet folded.
+A closed task is a journal line of `docs/archive/LOG.md`; a directory is a task not yet folded.
 
 ## Consequences
 

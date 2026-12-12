@@ -84,12 +84,17 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
 
   ${cmd} lead --brief <file> [--task <new-id>] [--title <t>]
             [--harness ${launchHarnesses('lead').join('|')}] [--model <m>] [--effort <e>]
-            [--permission-mode <p>] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--dry-run]
+            [--permission-mode <p>] [--prefer reliability|speed|economy] [--complexity low|medium|high]
+            [--allow-payg] [--refresh] [--dry-run]
                               start a managed root orchestrator with its own mailbox.
                               Codex requires --permission-mode full-access.
-  ${cmd} lead --resume --task <existing-id> [--model <m>] [--effort <e>]
-                              resume the recorded root after its previous holder stops;
-                              keep its native history and refuse a different owner.
+  ${cmd} lead --resume --task <existing-id> [--brief <continuation-file>]
+            [--harness <h>] [--model <m>] [--effort <e>] [--permission-mode <p>]
+            [--prefer reliability|speed|economy] [--complexity low|medium|high]
+            [--allow-payg] [--refresh] [--dry-run]
+                              continue the same owner's native history after its holder stops.
+                              The harness, model and effort must match the recorded binding.
+                              Both forms use cached availability on --dry-run, even with --refresh.
 
   ${cmd} step <name> <path> --task <id> [--base <ref>] [--brief <file>]
             [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>]
@@ -98,17 +103,20 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               requires a result from its preceding step for this subject;
                               a writes-main-tree gate also requires the owner's result.
                               --brief is available for a writes-main-tree gate.
-  ${cmd} review <path> [--task <id> | --title <name>] [--base <ref>] [--model <m>] [--effort <e>]
+  ${cmd} review <path> [--task <id>] [--title <name>] [--base <ref>] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--harness <h>] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--allow-payg] [--refresh] [--dry-run]
             [--approver] [--brief <file>]
-                              isolated review of repository changes: the reviewer is a
-                              background Promptobus session, read-only; the subject is the
-                              diff; the path is required — there is no resolve from the
-                              current directory; without --task the directory picks the
-                              task: if it is listed as a participant worktree of an active
-                              task, that task is used; if it is listed nowhere, a new
-                              review task is opened; --task <id> overrides both, and a
-                              repeat call sends the reviewer a new diff;
+                              A read-only background reviewer checks the diff. Supply
+                              the path explicitly. Use --task <id> to select an active
+                              task or let the path identify a single active task by
+                              owner worktree or reviewer directory. Multiple matches
+                              require --task. With no match, changes need a new task.
+                              | Task        | Changes        | --title     |
+                              | new         | diff           | required    |
+                              | new         | untracked only | required    |
+                              | active      | any            | ignored     |
+                              | none opened | none           | unnecessary |
+                              A repeat call sends the reviewer a new diff.
                               review selects the first reads-diff gate; --approver with
                               --task selects the first writes-main-tree gate after its
                               required results. It does not judge the review; acceptance runs in
@@ -144,14 +152,24 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               ask the existing reporter and print its reply;
                               it answers from the digest and journals, asking the root
                               orchestrator as user when those records do not answer
-  ${cmd} models [--prefer reliability|speed|economy] [--complexity low|medium|high] [--role <${routedCatalogRoles(registryOf(host as PromptobusHost)).join('|')}|step-name>] [--refresh | --no-probe] [--json]
+  ${cmd} models [--role <${routedCatalogRoles(registryOf(host as PromptobusHost)).join('|')}|step-name>] [--harness <id>] [--model <id>] [--effort <level>]
+            [--allow-payg] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--refresh | --no-probe] [--json]
   ${cmd} models validate
-  ${cmd} models initial|decline --harness <id> --model <id> [--effort <level>]
-  ${cmd} models connect|disconnect --source codex|bb|cursor|opencode|claude
-  ${cmd} models history [--clear] | models forget
-  ${cmd} models feedback (--attempt <id> | --task <id> --participant <id>) --work <id> --revision <id> --outcome first|changes|corrected|rejected|unknown [--previous <id>] [--role <role>]
+  ${cmd} models initial --harness <id> --model <id> [--effort <level>] [--role <step>] [--no-probe]
+  ${cmd} models decline --harness <id> --model <id> [--effort <level>] [--no-probe]
+  ${cmd} models connect --source codex|bb|cursor|opencode|claude
+  ${cmd} models disconnect --source codex|bb|cursor|opencode|claude
+  ${cmd} models history [--no-probe]
+  ${cmd} models history --clear
+  ${cmd} models forget
+  ${cmd} models feedback --attempt <id> --work <id> --revision <id> --outcome first|changes|corrected|rejected|unknown
+            [--previous <id>] [--role <role>] [--complexity low|medium|high]
+  ${cmd} models feedback --task <id> --participant <address> --work <id> --revision <id> --outcome first|changes|corrected|rejected|unknown
+            [--previous <id>] [--complexity low|medium|high]
   ${cmd} models --clear-exhausted <harness>
+
                               --no-probe reads cached inventory and local evidence.
+                              Feedback on unclassified work requires --role.
   ${cmd} status [--task <id>]
                               active tasks: participants, unread mail, session state
   ${cmd} digest [--task <id>] [--json]

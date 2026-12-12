@@ -1,12 +1,12 @@
 # Starting an approved review while the orchestrator is busy
 
-**Owner-approved design. Planning only.** The retained canonical worker status at 13:24:30 UTC on 2026-10-26 reported focused checks on a frozen revision, no running operation, no technical blocker and full gates not started. That timestamp dates the report, not a command start or a measured idle interval. It does not establish that a reviewer was ready then, compare models or measure savings.
+**Design only.** A worker status timestamp does not establish reviewer readiness, idle duration or savings.
 
 ## Where the handoff belongs
 
 Start with the BB route only. Let the existing BB plugin runtime reconcile a narrowly preauthorized transition when a canonical worker result commits, and on reconnect. It should call the same review admission and launch path as an explicit owner request. The trigger is *evidence becoming eligible*, independent of whether the owner is in a turn. This requires new code in that runtime, not a new session. Without explicit delegation the owner continues to dispatch manually.
 
-Native review remains owner-invoked.
+Keep [manual review](../reference/02-host.md#bb-host-context-delivery) available. Native dispatch is outside this proposal.
 
 | Dependency | Existing responsibility | Proposed use or gap |
 |---|---|---|
@@ -64,9 +64,15 @@ The [current control schema](../../integrations/bb/control-schema.ts) has neithe
 
 ## Verification budget for a future implementation
 
+| Scope | Authorization | Limit |
+|---|---|---|
+| BB design | Approved | BB only |
+| Implementation | Separate assignment | Disabled by default |
+| Synthetic replay | Approved budget | 12 synthetic scenarios, including the 120-second idle alert |
+| Live pilot | Separate explicit authorization | 60-second busy window, 15 minutes and one correction per arm |
+
 1. **Deterministic replay first** (fake clock, scheduled observations, no actors). Owner busy through second 180; one reviewer slot, one command slot. A result at 0, last evidence at 2: no start before publication, one start at simulated scan 5 despite duplicate delivery, manual request and reconnect. B becomes eligible at 6; A reports findings and drains at 10, B starts at scan 15 and drains at 20. Verify A's eligible-to-start delay is 3 seconds; B's is 9, including 4 waiting for capacity. These are fixture expectations. At 181 record human consent to A's exact findings; issue a fresh correction assignment, one worker turn and command start/end at 182/185, corrected result and evidence at 186, independent re-review at 190. Expect three reviewer starts, one correction turn, zero dispatch-only owner turns, peak one reviewer and one command. Without consent A stays parked. Race two distinct result IDs for the same assignment: latest before selection wins; one arriving after selection fences stale payload without a second launch. Republish evidence and race manual/auto reservation with one free slot; assert one claim and immutable payload.
 2. Replay an idle assignment at 0: no alert at scan 119; one at scan 125 and none on reconnect at 126. Insert a capacity wait from 30 to 80: threshold moves to 170; lose visibility across restart and assert no inferred idle during the gap. Stop before reservation or before final hook: zero starts. Stop after hook but before provider start: one observed start, zero advances, occupied slot through confirmed drain. Lose the launch response; empty and ambiguous attempt lookups must both hold capacity. Inject stale assignment, changed head, delayed old PASS and duplicate receipt; none authorizes acceptance. Compare original message IDs, bodies, artifact bytes and receipt sequence before/after summary delivery; unread set changes only on explicit read. Without publication consent expect no merge; with two approved publication requests assert non-overlapping leases and revalidation of main. A late receipt releases only its own drained operation.
-3. **Bounded paired live check, separately authorized.** One manual baseline and one candidate, one disposable local repository per arm seeded from the same full commit, same two small changes, one deliberate correction, same reviewer policy and limits. Record before either arm: full package SHA, installed generation/build digest, actual selected host, BB/SDK/provider versions, task/actor/session, worktree/base/head and effective route. Obtain actual start/end receipts, not planned UUIDs. Hold the owner busy for 60 seconds with an isolated demo resource; compare ready→eligible→start times, gate and review terminal receipts, model starts by role, peak concurrency, original mail and two serial publication records. Limit each arm to 15 minutes and one correction. Stop on identity mismatch, uncertain writer, missing receipt or budget exhaustion; preserve partial evidence. A single paired run tests the handoff, not model capacity or per-role token savings.
 
 Three required cases within that replay:
 
@@ -74,8 +80,12 @@ Three required cases within that replay:
 - With the worker idle and no open assignment, append all delegated parts and rescan after reconnect. Assert all original messages and attachments exist, all remain unread and there are zero worker turns due to upload. Then append a canonical assignment while the marked parts remain unread: assert normal assignment delivery and one worker start. In a separate control, an ordinary artifact with identical body and filename but no matching publication record stays wake-eligible.
 - Record reservation, attempt ID, SDK spawn, hook decision and actual provider start/end separately. A provisioning request or bootstrap input produces zero turns. In a failure branch of the corrected-head replay, lose the spawn response before the binding is ready. Lookup by the new attempt ID finds the second thread only; metadata from the first is not a match. Assert **one candidate, zero confirmed bindings, zero admissions and zero observed assignment starts**, including after reconnect and duplicate dispatch. Keep the slot and the single original SDK submission; end this branch pending manual recovery. Test confirmed termination and drain separately: they release the slot without admitting a turn. The successful timeline above assumes a confirmed binding. Without supported first-turn observations the live check cannot qualify this route.
 
-The local deterministic replay passed all 12 synthetic scenarios, including the 120-second idle alert. The proposed 60-second live window remains untested and requires a separate, explicitly authorized pilot.
+### Paired live pilot
 
-**Public limits and decision.** BB system input lacks a typed child-outcome subject; `threads.update` cannot atomically cancel a notification already admitted. Final hook validation and later provider start are distinct: a Stop crossing that gap cannot be advertised as an atomic fence. If actual starts or drain cannot be observed for the chosen route, report the live check inconclusive and leave automatic launches disabled there. Do not use private BB APIs, provider transcripts as authority, or global settings. Suppressing routine child-completion wakes is a separate, existing mechanism.
+One manual baseline and one candidate, one disposable local repository per arm seeded from the same full commit, same two small changes, one deliberate correction, same reviewer policy and limits. Record before either arm: full package SHA, installed generation/build digest, actual selected host, BB/SDK/provider versions, task/actor/session, worktree/base/head and effective route. Obtain actual start/end receipts, not planned UUIDs. During the authorized busy window, keep the owner occupied with an isolated demo resource and compare ready→eligible→start times, gate and review terminal receipts, model starts by role, peak concurrency, original mail and two serial publication records. Stop on identity mismatch, uncertain writer, missing receipt or budget exhaustion; preserve partial evidence. A single paired run tests the handoff, not model capacity or per-role token savings.
 
-The owner approved the BB-only transition, idle and latency targets, resource limits and verification budget. Planning is complete. In a separate implementation task, start with read-only phase projection, then add owner-scoped reservation and guarded launch. Default off, with manual review retained.
+## Public limits and decision
+
+BB system input lacks a typed child-outcome subject; `threads.update` cannot atomically cancel a notification already admitted. Final hook validation and later provider start are distinct: a Stop crossing that gap cannot be advertised as an atomic fence. If actual starts or drain cannot be observed for the chosen route, report the live check inconclusive and leave automatic launches disabled there. Do not use private BB APIs, provider transcripts as authority, or global settings. Suppressing routine child-completion wakes is a separate, existing mechanism.
+
+The approval covers the idle and latency targets and resource limits. Start implementation with read-only phase projection, then add owner-scoped reservation and guarded launch.

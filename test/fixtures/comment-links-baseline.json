@@ -1,10 +1,10 @@
 {
   "classes": {
-    "fileOnly": 34,
-    "citation": 49,
+    "fileOnly": 29,
+    "citation": 45,
     "crossFile": 6,
-    "fileLevel": 54,
-    "bound": 53,
+    "fileLevel": 47,
+    "bound": 47,
     "sameFileCitation": 11
   },
   "byFile": {
@@ -30,7 +30,8 @@
       "../docs/reference/02-host.md#consumer-identity-inside-a-harness",
       "../docs/reference/05-drivers.md#the-two-mcp_servers-transports-and-the-field-that-kills-the-config-load",
       "../docs/reference/05-drivers.md#the-holders-record-watch",
-      "../docs/reference/05-drivers.md#the-holders-record-watch"
+      "../docs/reference/05-drivers.md#the-holders-record-watch",
+      "../docs/reference/05-drivers.md#the-built-in-codex_apps-server-stays-off-in-the-participant-home"
     ],
     "lib/contract.ts": [
       "../docs/reference/04-protocol.md#the-bus-contract-constants",
@@ -121,9 +122,9 @@
     "lib/model-routing/adapter-claude.ts": [
       "../../docs/guides/model-routing.md#claude-code-adapter-what-the-probe-reads",
       "../../docs/guides/model-routing.md#scopemodels--resolving-a-scope-display-name-to-model-ids",
-      "../../docs/guides/model-routing.md#usagewindows--the-usage-answer-as-adr-005-windows",
       "../../docs/guides/model-routing.md#spentwindow--the-account-wide-row-that-is-spent-or-none",
-      "../../docs/guides/model-routing.md#claudeavailability--the-adapter-a-driver-declares-as-availability"
+      "../../docs/guides/model-routing.md#claudeavailability--the-adapter-a-driver-declares-as-availability",
+      "../../docs/guides/model-routing.md#usagewindows--claude-usage-windows"
     ],
     "lib/model-routing/adapter-codex.ts": [
       "../../docs/guides/model-routing.md#codex-adapter-what-the-probe-reads",
@@ -142,45 +143,12 @@
       "../../docs/guides/model-routing.md#snapshotentry--one-harness-entry-projected-onto-the-closed-snapshot-shape",
       "../../docs/guides/model-routing.md#markexhausted--marking-a-harness-exhausted-when-a-lift-fails-on-a-spent-limit"
     ],
-    "lib/model-routing/calibrate.ts": [
-      "../../docs/guides/model-routing.md#calibrate-reading-the-telemetry-back",
-      "../../docs/guides/model-routing.md"
-    ],
-    "lib/model-routing/catalog.ts": [
-      "../../docs/guides/model-routing.md#loading-the-catalog-and-the-layer-stack",
-      "cache.js",
-      "../../docs/guides/model-routing.md#the-overlay-to-copy",
-      "../../docs/guides/model-routing.md#staleness"
-    ],
     "lib/model-routing/preflight.ts": [
       "../../docs/guides/model-routing.md#preflight-running-the-adapters-together-under-one-budget",
-      "../../docs/guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter",
-      "../drivers.js"
-    ],
-    "lib/model-routing/render.ts": [
-      "../../docs/guides/model-routing.md#rendering-a-decision-for-a-person",
-      "../../docs/guides/model-routing.md#pacelines--the-pace-table-and-which-lines-it-must-always-print"
-    ],
-    "lib/model-routing/resolver.ts": [
-      "../../docs/guides/model-routing.md#the-resolver-one-decision-and-the-three-rules-that-shape-it",
-      "../../docs/guides/model-routing.md",
-      "../../docs/guides/model-routing.md#paceof--the-pace-block-of-one-candidate-how-much-of-its-binding-window-is-spent",
-      "../../docs/guides/model-routing.md#readingages--availability-inventory-and-windows"
+      "../../docs/guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter"
     ],
     "lib/model-routing/telemetry.ts": [
       "../../docs/guides/model-routing.md#participant-telemetry-the-collecting-half"
-    ],
-    "lib/model-routing/validate.ts": [
-      "../../docs/guides/model-routing.md#validate-what-a-catalog-or-an-overlay-is-refused-for",
-      "../../docs/guides/model-routing.md#citationchecks--what-a-rated-row-must-carry-before-validate-accepts-it",
-      "../../docs/reference/03-cli.md",
-      "../../docs/guides/model-routing.md#canonical-priority"
-    ],
-    "lib/models.ts": [
-      "../docs/guides/model-routing.md#the-models-command-what-each-subcommand-reads-and-writes",
-      "../docs/reference/03-cli.md#an-explicit-model-the-catalog-does-not-rate",
-      "../docs/guides/model-routing.md#routingmetadata--the-decision-as-it-is-kept-on-the-participant",
-      "../docs/guides/model-routing.md#availabilityof--the-decision-with-the-availability-facts-it-was-made-on-attached"
     ],
     "lib/prune.ts": [
       "../docs/reference/03-cli.md#status-done-sweep-dismiss-history"
@@ -214,6 +182,8 @@
     ],
     "lib/store.ts": [
       "../src/mcp/service.ts",
+      "../docs/reference/04-protocol.md#artifacts",
+      "../docs/reference/04-protocol.md#artifacts",
       "../docs/reference/04-protocol.md#artifacts"
     ],
     "lib/sweep.ts": [
@@ -224,7 +194,8 @@
       "../docs/reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece",
       "../docs/reference/03-cli.md#requiresweeper--who-may-sweep-a-piece",
       "../docs/reference/03-cli.md#sweep--clean-up-after-one-accepted-piece",
-      "../docs/reference/03-cli.md#takepiece--the-destructive-stretch-under-the-journal-lock"
+      "../docs/reference/03-cli.md#takepiece--the-destructive-stretch-under-the-journal-lock",
+      "../docs/reference/03-cli.md#sweepartifacts--the-removals-of-one-piece-under-the-publication-lock"
     ],
     "lib/warden.ts": [
       "../docs/guides/hooks-and-trust.md#the-warden-is-a-process-not-a-state-machine",
@@ -258,7 +229,6 @@
     "src/host.ts": [
       "../docs/reference/02-host.md#the-host-contract-in-one-sentence-per-member",
       "../docs/reference/02-host.md#the-binary-version-a-host-read-and-what-its-absence-means",
-      "../docs/reference/02-host.md#the-layer-the-tool-writes",
       "../docs/reference/02-host.md#hostroutingpaths--where-model-routing-keeps-its-files",
       "../docs/reference/02-host.md#harnessstatehome--the-harness-session-registry-and-the-refusal-when-nobody-says"
     ],
@@ -284,14 +254,16 @@
     ],
     "src/protocol.ts": [
       "../docs/reference/04-protocol.md#addresses-the-spelling-the-transliteration-and-the-refusals",
-      "../docs/reference/04-protocol.md#samesession--whether-these-are-the-same-session-identifier--a-fallback-rule-for-records"
+      "../docs/reference/04-protocol.md#samesession--whether-these-are-the-same-session-identifier--a-fallback-rule-for-records",
+      "../docs/reference/04-protocol.md#addresses"
     ],
     "src/registry.ts": [
       "../docs/reference/04-protocol.md#the-role-registry"
     ],
     "src/sidecar.ts": [
       "../docs/reference/01-overview.md#the-sidecar-state-beside-the-journal",
-      "fs/lock.ts"
+      "fs/lock.ts",
+      "../docs/reference/04-protocol.md#store-layout"
     ],
     "src/standalone.ts": [
       "../docs/reference/02-host.md#the-standalone-host",
@@ -314,7 +286,8 @@
     ],
     "src/bus/artifacts.ts": [
       "../../docs/reference/04-protocol.md#artifacts-how-a-file-becomes-a-message-attachment",
-      "../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file"
+      "../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file",
+      "../../docs/reference/04-protocol.md#store-layout"
     ],
     "src/bus/engine.ts": [
       "../../docs/reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through",
@@ -341,7 +314,8 @@
       "../../docs/reference/04-protocol.md#the-v1-record-shapes"
     ],
     "src/bus/store.ts": [
-      "../../docs/reference/04-protocol.md#the-v1-store-what-is-written-and-in-what-order"
+      "../../docs/reference/04-protocol.md#the-v1-store-what-is-written-and-in-what-order",
+      "../../docs/reference/04-protocol.md#store-layout"
     ],
     "src/bus/validate.ts": [
       "../../docs/reference/04-protocol.md#validation-of-a-v1-record",
@@ -352,6 +326,18 @@
     ],
     "lib/codex-participant-auth.ts": [
       "../docs/reference/05-drivers.md#codex-participant-authentication"
+    ],
+    "lib/handoff.ts": [
+      "../docs/reference/04-protocol.md#the-gate-record",
+      "../docs/reference/04-protocol.md#the-handover-record",
+      "../docs/reference/04-protocol.md#the-handover-record"
+    ],
+    "lib/model-routing/adapter-common.ts": [
+      "../../docs/guides/model-routing.md#killing-a-probes-child-why-three-lines-and-not-one",
+      "../../docs/guides/model-routing.md#killing-a-probes-child-why-three-lines-and-not-one"
+    ],
+    "lib/model-routing/adapter-opencode.ts": [
+      "../../docs/guides/model-routing.md#opencode-adapter-what-the-probe-reads"
     ]
   }
 }

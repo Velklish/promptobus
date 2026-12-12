@@ -7,4 +7,4 @@ The [contributing guide](../../../docs/guides/contributing.md) describes the che
 Versioned directories retain independent native observations and replay tools.
 The [live measurements](0.164.0/README.md) include worker, reviewer and approver turns.
 The [configuration measurement](0.170.0/participant-config.md) records parser and tool behavior.
-Generated schemas and historical inventories remain in Git history.
+See [0.156.1](0.156.1/README.md) for the schema inventory and holder field checks.

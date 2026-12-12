@@ -10,6 +10,7 @@ import { protocol as schemas } from './codex-protocol.mjs';
 import { validateConsumedContract } from '../scripts/codex-schema-contract.mjs';
 import { checkCodexSchema } from '../scripts/check-codex-schema.mjs';
 import { listedModels, verifyThreadProfile } from '../lib/codex-session.js';
+import { inventoryFor, MODEL_IDS, MODEL_ALIASES, DEFAULT_MODEL } from '../lib/driver-claude.js';
 import { rateLimitWindows } from '../lib/model-routing/adapter-codex.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -445,18 +446,61 @@ test('missing binary cannot mask an invalid offline example', () => {
   assert.match(lines.join('\n'), /ClientRequest: required schema missing/);
 });
 test('current documentation states protocol admission static inventory and requested effort', () => {
-  const read = (name) => readFileSync(path.join(root, name), 'utf8').replace(/\s+/g, ' ');
-  assert.match(read('docs/reference/05-drivers.md'), /Native harness version labels are telemetry/);
-  assert.match(read('docs/reference/05-drivers.md'), /Schema parity checks the envelope, not its keys/);
-  assert.match(read('docs/reference/04-protocol.md'), /finite protocol consumed by the holder/);
-  assert.match(
-    read('docs/guides/contributing.md'),
-    /missing binary skips the installed comparison, explicitly as `notRun`/,
-  );
+  const markdown = (name) => readFileSync(path.join(root, name), 'utf8');
+  const drivers = markdown('docs/reference/05-drivers.md');
+  const config = drivers.split('`ThreadStartParams.config` accepts')[1].split('\n\n')[0];
+  assert.match(config, /additional properties/);
+  assert.match(config, /envelope,\s+not (?:its )?keys/);
+  assert.match(drivers, /version labels? (?:are|as) telemetry/i);
+  const consumed = markdown('docs/reference/04-protocol.md')
+    .split('## Consumed Codex schema contract')[1]
+    .trimStart()
+    .split('\n\n')[0];
+  assert.ok(consumed.includes('test/codex-protocol.mjs'));
+  assert.match(consumed, /consumed by the holder/);
+  assert.match(consumed, /consumed fields are compatible/);
+  const offline = markdown('docs/guides/contributing.md').split('`npm run codex-schema`').at(-1).split('\n\n')[0];
+  assert.ok(offline.includes('test/codex-protocol.mjs'));
+  assert.match(offline, /missing binary[^.]*`notRun`/);
+  assert.doesNotMatch(offline, /missing binary[^.]*\b(?:never|not)\b/i);
 
-  assert.match(read('docs/reference/03-cli.md'), /static dictionary for every version label/);
-  assert.match(read('docs/reference/03-cli.md'), /Successful launch alone does not establish effective effort/);
-  assert.match(read('docs/guides/model-routing.md'), /static dictionary is independent of the binary's version label/);
+  const cli = markdown('docs/reference/03-cli.md');
+  const guide = markdown('docs/guides/model-routing.md');
+  const expected = new Set([...MODEL_IDS, ...MODEL_ALIASES, DEFAULT_MODEL]);
+  for (const version of [null, '1.0.0', '99.0.0']) assert.deepEqual(new Set(inventoryFor(version)), expected);
+  const rows = (doc, header) =>
+    doc
+      .split(header)[1]
+      .split('\n\n')[0]
+      .split('\n')
+      .slice(2)
+      .map((line) =>
+        line
+          .split('|')
+          .slice(1, -1)
+          .map((cell) => cell.trim()),
+      );
+  const models = cli.split('### Claude Code: what its adapter asks')[1].split('### Codex availability')[0];
+  assert.ok(
+    models.includes('../guides/model-routing.md#claudeavailability--the-adapter-a-driver-declares-as-availability'),
+  );
+  const inventory = Object.fromEntries(rows(guide, '| Claude inventory |'));
+  assert.deepEqual(
+    new Set(inventory['Static entries'].match(/\b[A-Z_]+\b/g)),
+    new Set(['MODEL_IDS', 'MODEL_ALIASES', 'DEFAULT_MODEL']),
+  );
+  assert.equal(inventory['Version filter'], 'No');
+  assert.equal(inventory['Unavailable-model conflict'], 'CLI/API refusal wins');
+  const efforts = (doc) =>
+    Object.fromEntries(
+      rows(doc, '| Evidence | Requested effort known | Effective effort proven |').map(
+        ([source, requested, effective]) => [source, [requested, effective]],
+      ),
+    );
+  const evidence = efforts(cli);
+  assert.deepEqual(evidence['Launch success'], ['No', 'No']);
+  assert.deepEqual(evidence['Explicit effort (metadata, argv)'], ['Yes', 'No']);
+  assert.deepEqual(evidence['`requested effort` (spawn, teamlead, review)'], ['Yes', 'No']);
 });
 
 test('unrelated required incoming fields remain compatible with the consumed contract', () => {

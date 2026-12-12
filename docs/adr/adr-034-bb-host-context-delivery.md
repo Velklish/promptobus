@@ -5,7 +5,7 @@
 
 ## Context
 
-SDK 0.6.15 selects only a plugin's own native tools and manifest skills. It has
+SDK selects only a plugin's own native tools and manifest skills. It has
 no universal external MCP injection contract. Its dynamic instructions field is
 bounded to 4096 characters. A new BB environment exists only after preparation;
 collecting from the requested path or copying the owner's context would use the

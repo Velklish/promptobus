@@ -52,7 +52,7 @@ Before dispatch, reconcile the file against current task status, checkpoints and
 
 ## Choosing a flat task or a tree
 
-The owner measured 33 task journals on this machine on 2026-09-26. The median task had 3 pieces, 3 concurrent workers, 69 messages to the orchestrator and took 1.1 hours. The five largest had 5 to 33 pieces, peak concurrency of 3 to 7 workers, 400 to 832 messages to the orchestrator, 344 to 877 thousand characters of inbound mail and lasted up to 16.8 hours. Use the owner's thresholds from that measurement:
+Use the following thresholds when planning a run.
 
 - Keep one orchestrator for up to 5 pieces and up to 3 concurrent workers, in one repository group with one acceptance recipe, when the run is expected to take up to 8 hours.
 - Raise a root task with a TGM and child tasks led by teamleads from 8 pieces, from 4 concurrent workers, for two or more repository groups with different acceptance recipes, or whenever a contract between groups needs someone above both to hold it. Any one condition is enough.
@@ -239,7 +239,15 @@ A Codex holder declines an MCP server's own elicitation with `{ action: "decline
 
 ## Model routing
 
-Use `promptobus models --role worker` before a new assignment to inspect account eligibility, confirmed outcomes and exclusions. Use `--no-probe` for a cached preview. Without evidence use an eligible default or ask once for `models initial`. Offer new eligible models alongside the proven choice. With no consent keep the known option. Never start a trial to collect evidence.
+Use `promptobus models --role worker` before a new assignment to inspect account eligibility, confirmed outcomes and exclusions. The default refreshes eligible harnesses and updates the availability cache. For a preview choose the appropriate mode.
+
+| Mode | Probe eligible harnesses | Import connected sources |
+|---|---|---|
+| Default | Yes | Yes |
+| `--refresh` | Yes | Yes |
+| `--no-probe` | No | No |
+
+Use `--no-probe` for cached readings only. Without evidence use an eligible default or ask once for `models initial`. Offer new eligible models alongside the proven choice. With no consent keep the known option. Never start a trial to collect evidence.
 
 ### Launch permissions
 
@@ -249,7 +257,7 @@ Use `promptobus models feedback --task T --participant ADDRESS --work W --revisi
 
 ### Close-time telemetry refresh
 
-`promptobus done` writes one local telemetry record per recorded harness generation of a participant with a model, plus teamleads and the root orchestrator with a recorded session identity or model.
+Read `promptobus stats --task <id>` by harness generation. Include closed generations when reviewing a replacement. A missing token count stays unknown.
 
 `done` refreshes the represented harness windows automatically. On refusal or timeout it warns, leaves the end reading absent and still closes. Local records may contain usage counts, not prompt or token contents.
 
@@ -325,11 +333,25 @@ Currently executing work and confirmed or UNKNOWN writers retain their resource 
 
 ### Pause at the owner's limit threshold
 
-The owner sets the threshold for the harness window and approves pausing the whole run. A `near-limit` line from `promptobus models` is one input, not a trigger. Record the binding window and its reset time in UTC. Stop dispatching new work; let in-flight work reach a safe boundary and record anything still running or unconfirmed.
+The owner sets the threshold for the harness window and approves pausing the whole run. The warning is one input, not a trigger.
+
+| Command | Warning |
+|---|---|
+| `promptobus models` | `<harness> near limit` |
+| `promptobus models --json` | `warnings[].code` = `near-limit` |
+
+Use `chosen.harness` and `chosen.subscription` to identify the matching snapshot entry in `harnesses` or `otherAccounts`. Confirm the applicable window for that model or pool. Read `windows[].resetAt` from the snapshot or verify the reset with the provider for that account. The decision contains no reset time. If resetAt is missing, keep the reset time unknown and ask the owner when to recheck. Never infer a reset from the percentage. Stop dispatching new work; let in-flight work reach a safe boundary and record anything still running or unconfirmed.
+
+| Window evidence | Reset to record |
+|---|---|
+| `resetAt` confirmed | UTC timestamp |
+| `resetAt: null` | unknown |
+| Missing window | unknown |
+
 
 1. Send `pause` as `status` mail with `promptobus_send`, one per teamlead and directly managed participant that has a send route. Include the reset time, what to save and where to reply. Each teamlead does the same in its child task. Use only the contacts of the current task; do not send as the child owner from the root. The reporter cannot send mail: do not ask it to acknowledge either `pause` or `continue`. The root records the reporter's observed status separately, with any unknowns, not as an acknowledgment.
 2. Before ending the turn, each participating address saves a state file in `files/` of its own task. Use the artifacts directory reported by `promptobus_task`: root and teamlead owners with write access can write their own new file there; a write-capable worker or approver can send a local draft as `artifact` to its task's `orchestrator` and use the landed name. A read-only reviewer sends its state as `status` for its coordinator to save in that task, without gaining write access. Record the assignment, latest completed work, next step, branch and worktree where applicable, relevant mail IDs with their task, and in-flight work or unresolved checks. Acknowledge with `status` citing the original message ID and naming the saved file (or giving the state to save for a reviewer). Teamleads also report their children's acknowledgments and gaps. After checkpointing, end the turn and do not resume work on other mail while paused.
-3. The root saves its own state in the root task's `files/`, including the owner's decision, reset time, paused addresses, checkpoint paths and any missing acknowledgments. Set a one-shot timer for the reset in an already approved host scheduler to prompt the root to check the window; if none is available, arrange a reminder with the owner. Promptobus does not schedule or enforce the pause. Leave tasks, worktrees, bindings and retained Stop evidence intact: do not use `stop`, `done`, `abandon` or a mailbox claim to implement a pause. A checkpoint, an idle turn and a timer are not Stop or drain evidence.
+3. The root saves its own state in the root task's `files/`, including the owner's decision, reset time, paused addresses, checkpoint paths and any missing acknowledgments. For a confirmed reset, set a one-shot timer for the reset in an already approved host scheduler to prompt the root to check the window; if none is available, arrange a reminder with the owner. Promptobus does not schedule or enforce the pause. Leave tasks, worktrees, bindings and retained Stop evidence intact: do not use `stop`, `done`, `abandon` or a mailbox claim to implement a pause. A checkpoint, an idle turn and a timer are not Stop or drain evidence.
 
 Use `status` both ways for `pause` and `continue`. Do not use `question` or `answer` for this exchange: it must not create a new question or close an unrelated one. Status-only mail does not wake the root or a teamlead's child `orchestrator` mailbox. Arrange an explicit mailbox check by the existing authorized sessions for both transitions. Each coordinator reads `promptobus_mailbox` in its own task and matches acknowledgments by sender and the outbound message ID. If an authorized check or a matching acknowledgment is missing, leave that participant unconfirmed; a sent ID, unread count or idle line is not an acknowledgment.
 
