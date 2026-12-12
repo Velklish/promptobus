@@ -13,11 +13,13 @@ export async function stopTestService(paths, runtime, { timeoutMs = 5000 } = {})
         )
       )
         throw error;
+      if (Date.now() < deadline) {
+        const status = await serviceControl(paths, { operation: 'status' });
+        if (status.clients || status.warden.tasks.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       if (Date.now() >= deadline)
         throw new Error('Owned service observations did not settle before shutdown', { cause: error });
-      const status = await serviceControl(paths, { operation: 'status' });
-      if (status.clients || status.warden.tasks.length) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
 }

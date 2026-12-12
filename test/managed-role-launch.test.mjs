@@ -1380,9 +1380,12 @@ try {
         function stopAfterTest(t, run) {
           activeRuns.add(run);
           t.after(async () => {
-            const stopped = await codexDriver.stop(run.name);
-            assert.equal(stopped.ok, true, stopped.note);
-            await run.launch.service.revoke();
+            try {
+              const stopped = await codexDriver.stop(run.name);
+              assert.equal(stopped.ok && stopped.stopped, true, stopped.note);
+            } finally {
+              await run.launch.service.revoke();
+            }
             activeRuns.delete(run);
           });
         }
