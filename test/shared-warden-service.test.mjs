@@ -1,4 +1,8 @@
-import { check, skip } from './check.mjs';
+import './home.mjs';
+import { startHolder } from './warden-holder.mjs';
+import { waitFor } from './harness.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -40,9 +44,10 @@ import { serviceHarnessContext } from '../lib/harness-home.js';
 import { participantSession } from '../lib/status.js';
 import { sessionFile as codexSessionFile } from '../lib/codex-session.js';
 
-if (!['darwin', 'linux'].includes(process.platform)) {
-  skip('shared task service process lifetime', 'The shared service has no process-birth observer on this platform');
-} else {
+const skip =
+  !['darwin', 'linux'].includes(process.platform) &&
+  'The shared service has no process-birth observer on this platform';
+test('shared task demands survive owner replacement without authorizing stale generations', { skip }, async (t) => {
   const ROOT = realpathSync(makeSandbox('promptobus-shared-warden-'));
   const PRIVATE = makeServiceTestDirectory('pbsvc-');
   const PACKAGE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -69,14 +74,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     PROMPTOBUS_WARDEN: 'off',
   };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const until = async (predicate, timeout = 5000) => {
-    const deadline = Date.now() + timeout;
-    while (!(await predicate())) {
-      if (Date.now() >= deadline) return false;
-      await wait(5);
-    }
-    return true;
-  };
+  const until = (predicate, timeoutMs = 5000) => waitFor(predicate, { timeoutMs, stepMs: 5 });
   const owned = new Map(),
     sockets = [],
     endpoints = [],
@@ -216,54 +214,97 @@ if(code) process.exitCode=code;
     return initialized;
   };
   const releaseInspect = () => writeFileSync(RELEASE, 'released');
-  try {
-    bus(HOME, { cli: VERSION });
-    for (const [index, task] of TASKS.entries()) {
-      createTask(HOME, { id: task, title: 'owned shared task', owner: SESSION });
-      upsertParticipant(
-        HOME,
-        task,
-        participantRecord('worker:fixture', {
-          harness: 'claude',
-          sessionRef: `ref-${index}`,
-          sessionId: `native-${index}`,
-        }),
-      );
-      const server = createServer((socket) => {
-        connections.add(socket);
-        socket.on('close', () => connections.delete(socket));
-        let text = '';
-        socket.on('data', (bytes) => {
-          text += bytes;
-        });
-        socket.on('end', () => {
-          received.push({ task, text });
-          socket.destroy();
-        });
-      });
-      const endpoint = socketPath(`task-${index}`),
-        listening = await listenTestSocket(server, endpoint);
-      if (!listening.ok) throw new Error(listening.reason);
-      sockets.push(server);
-      endpoints.push(endpoint);
-      writeWake(HOME, task, 'worker:fixture', {
-        socket: endpoint,
-        token: `token-${index}`,
-        session: `native-${index}`,
-      });
+  t.after(async () => {
+    releaseInspect();
+    writeFileSync(NATURAL_RELEASE, 'release owned natural completion during cleanup');
+    if (coordinator) await coordinator.close();
+    for (const credential of [startupCredential, freshCredential]) {
+      if (credential) await revokeServiceClient(host, credential.clientId, options).catch(() => {});
     }
-    startupCredential = await registerServiceClient(
+    await holder?.close();
+    for (const identity of owned.values())
+      if (processState(identity) === 'alive') {
+        try {
+          process.kill(identity.pid, 'SIGTERM');
+        } catch {}
+      }
+    for (const socket of connections) socket.destroy();
+    await Promise.all(sockets.map((server) => new Promise((resolve) => server.close(resolve))));
+    assert.ok(
+      await until(() => [...owned.values()].every((identity) => processState(identity) === 'dead')),
+      'owned service did not exit',
+    );
+    rmSync(PRIVATE, { recursive: true, force: true });
+  });
+  const registerRoot = (identity) =>
+    registerServiceClient(
       host,
-      { cwd: ROOT, env, lifetime: { kind: 'process', process: requireProcess() } },
+      {
+        cwd: ROOT,
+        env: { ...env, PROMPTOBUS_TASK: TASKS[1], PROMPTOBUS_ROLE: 'orchestrator', CLAUDE_CODE_SESSION_ID: SESSION },
+        lifetime: { kind: 'process', process: identity },
+      },
       options,
     );
-    let current = await workspaceServiceStatus(host, options);
-    owned.set(current.process.pid, current.process);
-    await wait(450);
-    check(
-      'a real startup client retains the owner beyond idle while ordinary CLI demands are still being prepared',
-      processState(current.process) === 'alive' && (await workspaceServiceStatus(host, options)).clients === 1,
+  bus(HOME, { cli: VERSION });
+  for (const [index, task] of TASKS.entries()) {
+    createTask(HOME, { id: task, title: 'owned shared task', owner: SESSION });
+    upsertParticipant(
+      HOME,
+      task,
+      participantRecord('worker:fixture', {
+        harness: 'claude',
+        sessionRef: `ref-${index}`,
+        sessionId: `native-${index}`,
+      }),
     );
+    const server = createServer((socket) => {
+      connections.add(socket);
+      socket.on('close', () => connections.delete(socket));
+      let text = '';
+      socket.on('data', (bytes) => {
+        text += bytes;
+      });
+      socket.on('end', () => {
+        received.push({ task, text });
+        socket.destroy();
+      });
+    });
+    const endpoint = socketPath(`task-${index}`),
+      listening = await listenTestSocket(server, endpoint);
+    if (!listening.ok) throw new Error(listening.reason);
+    sockets.push(server);
+    endpoints.push(endpoint);
+    writeWake(HOME, task, 'worker:fixture', {
+      socket: endpoint,
+      token: `token-${index}`,
+      session: `native-${index}`,
+    });
+  }
+  startupCredential = await registerServiceClient(
+    host,
+    { cwd: ROOT, env, lifetime: { kind: 'process', process: requireProcess() } },
+    options,
+  );
+  let current = await workspaceServiceStatus(host, options);
+  owned.set(current.process.pid, current.process);
+  await wait(450);
+  assert.ok(
+    processState(current.process) === 'alive' && (await workspaceServiceStatus(host, options)).clients === 1,
+    'a real startup client retains the owner beyond idle while ordinary CLI demands are still being prepared',
+  );
+
+  await checkPendingLaunch();
+  await startAndCrash();
+  await checkIndependentDelivery();
+  const freshProcess = await replaceBlockedLoop();
+  await checkProcessBirth(freshProcess);
+  await checkContactReplacement();
+  await checkNaturalCompletion();
+  await checkIdleRestart();
+  await checkObservationRevision();
+
+  async function checkPendingLaunch() {
     const pendingTask = 'pending-native-t20261101-150000',
       pendingAddress = 'worker:pending',
       pendingRef = 'not-yet-launched';
@@ -305,23 +346,25 @@ if(code) process.exitCode=code;
     );
     const prelaunchView = await workspaceServiceStatus(host, options);
     if (prelaunchView.warden.observations > 0) {
-      check('prelaunch observation reaches the owned absent-session barrier', await until(() => existsSync(ENTERED)));
+      assert.ok(
+        await until(() => existsSync(ENTERED)),
+        'prelaunch observation reaches the owned absent-session barrier',
+      );
       releaseInspect();
-      check(
-        'prelaunch observation settles after its owned barrier is released',
+      assert.ok(
         await until(async () => (await workspaceServiceStatus(host, options)).warden.observations === 0),
+        'prelaunch observation settles after its owned barrier is released',
       );
     }
     const beforeNative = await workspaceServiceStatus(host, options);
     const pendingBytes = existsSync(pending.credentialFile) ? readFileSync(pending.credentialFile) : null;
-    check(
-      'an exact pending native launch retains its credential as unknown before the session exists',
+    assert.ok(
       beforeNative.clients === 2 && beforeNative.unknownManaged === 1 && pendingBytes !== null,
-      JSON.stringify({
+      `an exact pending native launch retains its credential as unknown before the session exists — ${JSON.stringify({
         clients: beforeNative.clients,
         unknownManaged: beforeNative.unknownManaged,
         credentialRetained: pendingBytes !== null,
-      }),
+      })}`,
     );
     releaseInspect();
     rmSync(GATE, { force: true });
@@ -339,35 +382,35 @@ if(code) process.exitCode=code;
       name: 'promptobus_send',
       arguments: { to: 'orchestrator', type: 'status', body: 'must remain undispatched' },
     });
-    check(
-      'pending native discovery grants no actor tool authority or journal mutation',
+    assert.ok(
       pendingConnection.status === 200 &&
         pendingTool.status === 403 &&
         /pending/.test(pendingTool.text) &&
         readFileSync(path.join(HOME, 'tasks', pendingTask, 'task.json')).equals(pendingJournal),
-      JSON.stringify({
+      `pending native discovery grants no actor tool authority or journal mutation — ${JSON.stringify({
         initializeStatus: pendingConnection.status,
         toolStatus: pendingTool.status,
         text: pendingTool.text,
-      }),
+      })}`,
     );
     writeFileSync(pendingRecord, JSON.stringify({ ...pendingTuple, launchId: 'replacement-generation' }));
     const replacedPending = await workspaceServiceStatus(host, options);
-    check(
-      'a replaced pending launch still retires its old credential without waiting for a native session',
+    assert.ok(
       replacedPending.clients === 1 && !existsSync(pending.credentialFile),
+      'a replaced pending launch still retires its old credential without waiting for a native session',
     );
     if (existsSync(pending.credentialFile)) await revokeServiceClient(host, pending.clientId, options);
     writeFileSync(LIST, originalSessions);
+  }
+  async function startAndCrash() {
     const raised = await Promise.all(TASKS.map((task) => cli(['warden', '--task', task])));
-    check(
-      'ordinary CLI warden commands demand two task loops without replaying the consumer entry on a Worker',
+    assert.ok(
       raised.every((result) => result.code === 0),
-      raised.map((result) => result.stderr).join(' | '),
+      `ordinary CLI warden commands demand two task loops without replaying the consumer entry on a Worker — ${raised.map((result) => result.stderr).join(' | ')}`,
     );
-    check(
-      'two active tasks have distinct journal seats and the same physical service PID',
+    assert.ok(
       await until(() => TASKS.every((task) => readWardenMark(HOME, task)?.pid === current.process.pid)),
+      'two active tasks have distinct journal seats and the same physical service PID',
     );
     await revokeServiceClient(host, startupCredential.clientId, options);
     startupCredential = null;
@@ -388,18 +431,18 @@ if(code) process.exitCode=code;
         cli(['send', 'worker:fixture', '--task', task, '--type', 'task', '--body', `owned mail for ${task}`]),
       ),
     );
-    check(
-      'ordinary CLI sends keep existing shared task demands working',
+    assert.ok(
       sent.every((result) => result.code === 0),
+      'ordinary CLI sends keep existing shared task demands working',
     );
-    check(
-      'each task receives its own real wake and token',
+    assert.ok(
       (await until(() => received.length === 2)) &&
         TASKS.every((task, index) =>
           received.some(
             (item) => item.task === task && item.text.includes(`"token":"token-${index}"`) && item.text.includes(task),
           ),
         ),
+      'each task receives its own real wake and token',
     );
     let initialHealth;
     const durableKnocks = await until(() => {
@@ -409,12 +452,10 @@ if(code) process.exitCode=code;
           health?.knocks === 1 && typeof health.knockedAt === 'string' && health.wakeSession === `native-${index}`,
       );
     });
-    check(
-      'the crash control observes both actual durable successful knocks before owner death',
+    assert.ok(
       durableKnocks,
-      JSON.stringify({ received: received.length, initialHealth }),
+      `the crash control observes both actual durable successful knocks before owner death — ${JSON.stringify({ received: received.length, initialHealth })}`,
     );
-    if (!durableKnocks) throw new Error('owned crash fixture has no durable successful knock baseline');
     const crashed = current,
       beforeCrash = TASKS.map((task) => readWardenGeneration(HOME, task));
     process.kill(crashed.process.pid, 'SIGKILL');
@@ -422,32 +463,36 @@ if(code) process.exitCode=code;
       throw new Error('owned crashed service did not physically exit');
     current = await ensureWorkspaceService(host, options);
     owned.set(current.process.pid, current.process);
-    check(
-      'owner preflight recovers both outstanding task demands at the retained endpoint after physical owner death',
+    assert.ok(
       current.url === crashed.url &&
         current.process.pid !== crashed.process.pid &&
         (await until(() =>
           TASKS.every(
             (task, index) =>
               readWardenMark(HOME, task)?.pid === current.process.pid &&
-              readWardenGeneration(HOME, task) > beforeCrash[index],
+              readWardenGeneration(HOME, task) === beforeCrash[index] + 1,
           ),
         )),
+      'owner preflight recovers both outstanding task demands at the retained endpoint after physical owner death',
     );
     await wait(450);
-    check(
-      'active task work alone retains the service beyond idle without any client grant',
+    assert.ok(
       processState(current.process) === 'alive' && (await workspaceServiceStatus(host, options)).clients === 0,
+      'active task work alone retains the service beyond idle without any client grant',
     );
-    check(
-      'recovered task seats retain the previous successful knock instead of duplicating unread delivery',
-      received.length === 2,
-      JSON.stringify({
-        received: received.map(({ task }) => task),
-        initialHealth,
-        recoveredHealth: TASKS.map((task) => readHealth(HOME, task)['worker:fixture']),
-      }),
+    assert.equal(
+      received.length,
+      2,
+      `recovered task seats retain the previous successful knock instead of duplicating unread delivery — ${JSON.stringify(
+        {
+          received: received.map(({ task }) => task),
+          initialHealth,
+          recoveredHealth: TASKS.map((task) => readHealth(HOME, task)['worker:fixture']),
+        },
+      )}`,
     );
+  }
+  async function checkIndependentDelivery() {
     await abortTaskWarden(host, TASKS[0], options);
     readInbox(HOME, TASKS[1], 'worker:fixture');
     sendMessage(HOME, TASKS[1], {
@@ -456,39 +501,26 @@ if(code) process.exitCode=code;
       type: 'task',
       body: 'second independent wake',
     });
-    check(
-      'aborting one task leaves the other seat and real delivery alive',
+    assert.ok(
       !existsSync(path.join(HOME, 'tasks', TASKS[0], 'supervisor.json')) &&
         readWardenMark(HOME, TASKS[1])?.pid === current.process.pid &&
         (await until(() => received.filter((item) => item.task === TASKS[1]).length === 2)),
+      'aborting one task leaves the other seat and real delivery alive',
     );
-
+  }
+  async function replaceBlockedLoop() {
     rmSync(RELEASE, { force: true });
     rmSync(ENTERED, { force: true });
+    const beforeEnsure = readWardenGeneration(HOME, TASKS[0]);
     writeFileSync(GATE, 'hold inspect');
     await ensureTaskWarden(host, HOME, TASKS[0], options);
-    check('the real provider inspect enters its owned blocking fixture', await until(() => existsSync(ENTERED)));
+    assert.ok(await until(() => existsSync(ENTERED)), 'the real provider inspect enters its owned blocking fixture');
     const previousGeneration = readWardenGeneration(HOME, TASKS[0]);
-    holder = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n'); process.stdin.resume()"], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-    await new Promise((resolve, reject) => {
-      holder.once('error', reject);
-      holder.stdout.once('data', resolve);
-    });
-    if (!Number.isInteger(holder.pid) || holder.pid <= 1) throw new Error('owned fresh root has no valid PID');
+    holder = await startHolder();
     const freshProcess = requireProcess(holder.pid);
     let progress = null;
     const fresh = (async () => {
-      freshCredential = await registerServiceClient(
-        host,
-        {
-          cwd: ROOT,
-          env: { ...env, PROMPTOBUS_TASK: TASKS[1], PROMPTOBUS_ROLE: 'orchestrator', CLAUDE_CODE_SESSION_ID: SESSION },
-          lifetime: { kind: 'process', process: freshProcess },
-        },
-        options,
-      );
+      freshCredential = await registerRoot(freshProcess);
       const connected = await initialize(freshCredential);
       const ping = await rpc(freshCredential, connected.session, 'ping');
       return { connected, ping, status: await workspaceServiceStatus(host, options) };
@@ -501,41 +533,50 @@ if(code) process.exitCode=code;
       },
     );
     const responsive = await until(() => progress !== null);
-    check(
-      'a fresh real root process grant initializes and performs authenticated ping while provider inspect remains blocked',
+    assert.ok(
       responsive &&
         !progress.error &&
         progress.connected.status === 200 &&
         progress.ping.status === 200 &&
         progress.status.unknownClients === 0 &&
         !existsSync(RELEASE),
-      progress?.error ?? 'root progress waited behind the provider poll',
+      `a fresh real root process grant initializes and performs authenticated ping while provider inspect remains blocked — ${progress?.error ?? 'root progress waited behind the provider poll'}`,
     );
     const aborted = abortTaskWarden(host, TASKS[0], options);
-    check(
-      'a pending task abort is visible before inspect has physically settled',
+    assert.ok(
       await until(async () =>
         (await workspaceServiceStatus(host, options)).warden.tasks.some(
           (item) => item.task === TASKS[0] && item.state === 'stopping',
         ),
       ),
+      'a pending task abort is visible before inspect has physically settled',
     );
     const reensured = await ensureTaskWarden(host, HOME, TASKS[0], options);
-    check(
-      'reensure while a round is pending retains its generation instead of overlapping a successor',
+    assert.ok(
       reensured.state === 'stopping' && readWardenGeneration(HOME, TASKS[0]) === previousGeneration,
+      'reensure while a round is pending retains its generation instead of overlapping a successor',
     );
     releaseInspect();
     await fresh;
     await aborted;
-    check(
-      'a successor starts only after old cleanup and its same-PID seat survives',
-      (await until(
-        () =>
-          readWardenGeneration(HOME, TASKS[0]) > previousGeneration &&
-          readWardenMark(HOME, TASKS[0])?.pid === current.process.pid,
-      )) && readWardenMark(HOME, TASKS[1])?.pid === current.process.pid,
+    // The provider can block before the first claim. Count both starts from the released seat.
+    const expected = beforeEnsure + 2;
+    const running = await until(
+      async () =>
+        readWardenGeneration(HOME, TASKS[0]) === expected &&
+        (await workspaceServiceStatus(host, options)).warden.tasks.some(
+          (item) => item.task === TASKS[0] && item.state === 'running' && item.pid === current.process.pid,
+        ),
     );
+    const seats = TASKS.map((task) => readWardenMark(HOME, task)?.pid);
+    const after = readWardenGeneration(HOME, TASKS[0]);
+    assert.ok(
+      running && after === expected && seats.every((pid) => pid === current.process.pid),
+      `a successor starts only after old cleanup and its same-PID seat survives — ${JSON.stringify({ beforeEnsure, previousGeneration, after, running, pid: current.process.pid, seats })}`,
+    );
+    return freshProcess;
+  }
+  async function checkProcessBirth(freshProcess) {
     const differentBirth =
       process.platform === 'darwin'
         ? freshProcess.birth.replace(
@@ -543,60 +584,34 @@ if(code) process.exitCode=code;
             (_match, seconds, year) => `:${String((Number(seconds) + 1) % 60).padStart(2, '0')} ${year}`,
           )
         : freshProcess.birth.replace(/:(\d+)$/, (_match, ticks) => `:${BigInt(ticks) + 1n}`);
-    const wrongBirth = await registerServiceClient(
-      host,
-      {
-        cwd: ROOT,
-        env: { ...env, PROMPTOBUS_TASK: TASKS[1], PROMPTOBUS_ROLE: 'orchestrator', CLAUDE_CODE_SESSION_ID: SESSION },
-        lifetime: { kind: 'process', process: { ...freshProcess, birth: differentBirth } },
-      },
-      options,
-    ).then(
-      () => null,
-      (error) => error.message,
-    );
-    check(
-      'the fresh process path verifies OS birth rather than treating an existing PID as its proof',
-      /expired or replaced/.test(wrongBirth ?? ''),
-      wrongBirth ?? 'incorrect birth was admitted',
-    );
+    await assert.rejects(registerRoot({ ...freshProcess, birth: differentBirth }), /expired or replaced/);
     if (process.platform === 'darwin') {
       writeFileSync(PROBE_UNAVAILABLE, 'owned observer cannot provide birth');
-      const unavailable = await registerServiceClient(
-        host,
-        {
-          cwd: ROOT,
-          env: { ...env, PROMPTOBUS_TASK: TASKS[1], PROMPTOBUS_ROLE: 'orchestrator', CLAUDE_CODE_SESSION_ID: SESSION },
-          lifetime: { kind: 'process', process: freshProcess },
-        },
-        options,
-      ).then(
-        () => null,
-        (error) => error.message,
-      );
+      await assert.rejects(registerRoot(freshProcess), /birth identity is unavailable/);
       const denied = await initialize(freshCredential),
         retained = await workspaceServiceStatus(host, options);
-      check(
-        'unavailable OS birth refuses root admission and requests while retaining the existing unknown client',
-        /birth identity is unavailable/.test(unavailable ?? '') &&
-          denied.status === 401 &&
+      assert.ok(
+        denied.status === 401 &&
           retained.clients === 1 &&
           retained.unknownClients === 1 &&
           existsSync(freshCredential.credentialFile),
-        JSON.stringify({
-          unavailable,
-          denied,
-          retained,
-          credentialRetained: existsSync(freshCredential.credentialFile),
-        }),
+        `unavailable OS birth refuses root admission and requests while retaining the existing unknown client — ${JSON.stringify(
+          {
+            denied,
+            retained,
+            credentialRetained: existsSync(freshCredential.credentialFile),
+          },
+        )}`,
       );
       rmSync(PROBE_UNAVAILABLE);
-      check(
+      assert.equal(
+        (await initialize(freshCredential)).status,
+        200,
         'restored OS birth proof returns the same root credential to service without identity replacement',
-        (await initialize(freshCredential)).status === 200,
       );
     }
-
+  }
+  async function checkContactReplacement() {
     createTask(HOME, { id: CONTACT, title: 'late owned contact', owner: SESSION });
     const contactRecord = path.join(ROOT, 'contact-launch.json'),
       contactSession = 'owned-contact-native';
@@ -637,9 +652,9 @@ if(code) process.exitCode=code;
       ],
     ]) {
       contact(HOME, CONTACT, 'worker:contact', candidate);
-      check(
-        `a Claude handover with ${name} preserves the known pair without copying its secret`,
+      assert.ok(
         readFileSync(contactFile).equals(contactBytes),
+        `a Claude handover with ${name} preserves the known pair without copying its secret`,
       );
     }
     const foreign = contact(HOME, CONTACT, 'worker:contact', {
@@ -647,9 +662,9 @@ if(code) process.exitCode=code;
       CLAUDE_CODE_MESSAGING_SOCKET: socketPath('foreign-contact'),
       CLAUDE_CODE_MESSAGING_TOKEN: 'foreign-token',
     });
-    check(
-      'a foreign session cannot replace or borrow the owned contact pair',
+    assert.ok(
       foreign === false && readFileSync(contactFile).equals(contactBytes),
+      'a foreign session cannot replace or borrow the owned contact pair',
     );
     const contactCredential = await registerServiceClient(
       host,
@@ -679,25 +694,24 @@ if(code) process.exitCode=code;
       JSON.stringify({ home: HOME, task: CONTACT, address: 'worker:contact', launchId: 'contact-generation-two' }),
     );
     const oldContact = await initialize(contactCredential);
-    check(
-      'a replaced launch generation is denied before a stale contact pair can cross the actor boundary',
+    assert.ok(
       oldContact.status === 401 && readFileSync(contactFile).equals(contactBytes),
+      'a replaced launch generation is denied before a stale contact pair can cross the actor boundary',
     );
     const retiredContact = await workspaceServiceStatus(host, options);
-    check(
-      'a replaced launch grant retires while the independent root client stays usable',
+    assert.ok(
       retiredContact.clients === 1 &&
         !existsSync(contactCredential.credentialFile) &&
         (await initialize(freshCredential)).status === 200,
-      JSON.stringify({
+      `a replaced launch grant retires while the independent root client stays usable — ${JSON.stringify({
         retiredContact,
         contactRetained: existsSync(contactCredential.credentialFile),
         rootRetained: existsSync(freshCredential.credentialFile),
-      }),
+      })}`,
     );
-
-    check(
-      'the existing heartbeat naturally ends a no-work loop before main handles its settled event',
+  }
+  async function checkNaturalCompletion() {
+    assert.ok(
       await until(
         () =>
           existsSync(NATURAL_HELD) &&
@@ -705,6 +719,7 @@ if(code) process.exitCode=code;
           readWardenMark(HOME, EMPTY) === null,
         (WARDEN_BEAT_SEC + 5) * 1000,
       ),
+      'the existing heartbeat naturally ends a no-work loop before main handles its settled event',
     );
     const naturalGeneration = readWardenGeneration(HOME, EMPTY);
     upsertParticipant(
@@ -731,18 +746,17 @@ if(code) process.exitCode=code;
       ensureTaskWarden(host, HOME, EMPTY, options),
       ensureTaskWarden(host, HOME, EMPTY, options),
     ]);
-    check(
-      'new work and demand accepted during delayed natural completion stay durable without stealing the cleared seat',
+    assert.ok(
       naturalMessage.code === 0 &&
         naturalDemands.every((demand) => demand.state === 'running') &&
         readWardenMark(HOME, EMPTY) === null &&
         JSON.parse(readFileSync(path.join(paths.directory, 'warden-demand.json'), 'utf8')).tasks[EMPTY].required ===
           true,
+      'new work and demand accepted during delayed natural completion stay durable without stealing the cleared seat',
     );
     rmSync(NATURAL_GATE);
     writeFileSync(NATURAL_RELEASE, 'main may accept old completion');
-    check(
-      'natural completion starts exactly one successor for the later demand and wakes its new mail once',
+    assert.ok(
       (await until(
         () =>
           readWardenGeneration(HOME, EMPTY) > naturalGeneration &&
@@ -753,9 +767,9 @@ if(code) process.exitCode=code;
         (await workspaceServiceStatus(host, options)).warden.tasks.some(
           (item) => item.task === EMPTY && item.state === 'running',
         ),
+      'natural completion starts exactly one successor for the later demand and wakes its new mail once',
     );
-    check(
-      'task stall formatting uses the original main-thread owner Host closure',
+    assert.ok(
       await until(
         () =>
           existsSync(FORMATTED) &&
@@ -772,43 +786,43 @@ if(code) process.exitCode=code;
                 item.args[0] === 'review',
             ),
       ),
+      'task stall formatting uses the original main-thread owner Host closure',
     );
-
+  }
+  async function checkIdleRestart() {
     await revokeServiceClient(host, freshCredential.clientId, options);
     freshCredential = null;
-    const holderDone = new Promise((resolve) => holder.once('close', resolve));
-    holder.stdin.end();
-    await holderDone;
+    await holder.close();
     holder = null;
     await Promise.all([...TASKS, EMPTY].map((task) => abortTaskWarden(host, task, options)));
-    check(
-      'no clients and no task work permit physical service idle exit',
+    assert.ok(
       await until(() => processState(current.process) === 'dead'),
+      'no clients and no task work permit physical service idle exit',
     );
     const previous = current.process;
     const restart = { ...options, env: { ...env, PROMPTOBUS_SERVICE_IDLE_MS: '60000' } };
     current = await ensureWorkspaceService(host, restart);
     owned.set(current.process.pid, current.process);
     const recovered = await workspaceServiceStatus(host, restart);
-    check(
-      'after idle exit a separate physical owner answers readiness with its own PID/birth',
+    assert.ok(
       recovered.running &&
         recovered.process.pid === current.process.pid &&
         recovered.process.birth === current.process.birth &&
         (current.process.pid !== previous.pid || current.process.birth !== previous.birth) &&
         processState(previous) === 'dead',
-      JSON.stringify({ previous, current, recovered }),
+      `after idle exit a separate physical owner answers readiness with its own PID/birth — ${JSON.stringify({ previous, current, recovered })}`,
     );
-    check(
-      'preflight does not restart completed empty task demands merely because their journals are still active',
+    assert.ok(
       recovered.warden.tasks.length === 0 && recovered.clients === 0,
+      'preflight does not restart completed empty task demands merely because their journals are still active',
     );
     await stopWorkspaceService(host, restart);
-    check(
-      'all owned physical service generations exited',
+    assert.ok(
       [...owned.values()].every((identity) => processState(identity) === 'dead'),
+      'all owned physical service generations exited',
     );
-
+  }
+  async function checkObservationRevision() {
     coordinator = new ServiceWarden(paths, host, serviceHarnessContext(host, env, REGISTRY), env, (error) => {
       workerFailure = error;
     });
@@ -816,9 +830,9 @@ if(code) process.exitCode=code;
     rmSync(RELEASE, { force: true });
     rmSync(ENTERED, { force: true });
     coordinator.ensure(TASKS[0]);
-    check(
-      'the isolated observation race reaches the same owned inspect barrier',
+    assert.ok(
       await until(() => existsSync(ENTERED)),
+      'the isolated observation race reaches the same owned inspect barrier',
     );
     const nativeFile = codexSessionFile('stable-race-ref', {
       ...env,
@@ -847,53 +861,24 @@ if(code) process.exitCode=code;
       pendingView = coordinator.observe([participant], [revision]);
     writeJsonAtomic(nativeFile, {}, { mode: 0o600 });
     writeJsonAtomic(nativeFile, nativeRecord, { mode: 0o600 });
-    check(
-      'restoring identical record bytes still changes its observation revision',
+    assert.ok(
       readFileSync(nativeFile).equals(readFileSync(originalInode)) &&
         recordVersion(nativeFile).version !== revision.version,
+      'restoring identical record bytes still changes its observation revision',
     );
     releaseInspect();
-    check(
-      'a snapshot queued before corrupt-and-restore stays unknown rather than publishing a stale death or identity',
+    assert.ok(
       (await pendingView) === null && workerFailure === null,
+      'a snapshot queued before corrupt-and-restore stays unknown rather than publishing a stale death or identity',
     );
     const freshView = await coordinator.observe([participant], [recordVersion(nativeFile)]);
-    check(
-      'a fresh stable observation sees the live owned holder without creating a new launch proof',
+    assert.ok(
       participantSession(participant, freshView) === 'alive' &&
         JSON.parse(readFileSync(nativeFile, 'utf8')).launchId === 'stable-race-generation',
+      'a fresh stable observation sees the live owned holder without creating a new launch proof',
     );
     await coordinator.abort(TASKS[0]);
     await coordinator.close();
     coordinator = null;
-  } finally {
-    releaseInspect();
-    writeFileSync(NATURAL_RELEASE, 'release owned natural completion during cleanup');
-    if (coordinator) await coordinator.close();
-    if (startupCredential) {
-      try {
-        await revokeServiceClient(host, startupCredential.clientId, options);
-      } catch {}
-    }
-    if (freshCredential) {
-      try {
-        await revokeServiceClient(host, freshCredential.clientId, options);
-      } catch {}
-    }
-    if (holder && Number.isInteger(holder.pid) && holder.pid > 1) {
-      const done = new Promise((resolve) => holder.once('close', resolve));
-      holder.stdin.end();
-      await done;
-    }
-    for (const identity of owned.values())
-      if (processState(identity) !== 'dead') {
-        try {
-          process.kill(identity.pid, 'SIGTERM');
-        } catch {}
-      }
-    for (const socket of connections) socket.destroy();
-    await Promise.all(sockets.map((server) => new Promise((resolve) => server.close(resolve))));
-    await until(() => [...owned.values()].every((identity) => processState(identity) === 'dead'));
-    rmSync(PRIVATE, { recursive: true, force: true });
   }
-}
+});

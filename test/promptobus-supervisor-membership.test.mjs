@@ -56,7 +56,25 @@ function fixture(name, address = 'worker:test') {
     mkdirSync(inboxDir(home, journal, id), { recursive: true });
     linkSync(messageFile(home, journal, message.id), inboxRef(home, journal, id, message.id));
   };
+  function blockListing(id) {
+    const dir = inboxDir(home, task, id);
+    renameSync(dir, dir + '-saved');
+    writeFileSync(dir, 'not a directory');
+    return () => {
+      rmSync(dir);
+      renameSync(dir + '-saved', dir);
+    };
+  }
+  const mergedSlots =
+    (extra = []) =>
+    (p) =>
+      p.id === 'worker'
+        ? { alias: false, slots: [{ task, participant: 'worker' }, { task, participant: 'other' }, ...extra] }
+        : { alias: true, slots: [] };
   return {
+    blockListing,
+    mergedSlots,
+    previewIds: (index) => calls[index].messages.map((message) => message.id),
     home,
     task,
     engine,
@@ -88,10 +106,7 @@ test('a late lower ID is previewed alone after coalescing and unchanged retries 
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [a.id],
-  );
+  assert.deepEqual(f.previewIds(1), [a.id]);
   await f.round(WINDOW + RETRY);
   assert.deepEqual(f.calls[2].messages, []);
   assert.equal(f.engine.inboxIdentity(f.task, 'worker').ids.length, 2);
@@ -110,10 +125,7 @@ test('equal-count replacement below the covered maximum remains pending while th
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
   assert.equal(f.calls.length, 2);
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [a.id],
-  );
+  assert.deepEqual(f.previewIds(1), [a.id]);
   assert.deepEqual(f.health().coveredUnread, [
     [f.task, 'worker', a.id],
     [f.task, 'worker', b.id],
@@ -134,24 +146,13 @@ test('merged slots distinguish the same message ID by participant and task', asy
   f.engine.addParticipant(otherTask, participant('worker', 'worker', 'worker:elsewhere'));
   const otherMessage = f.send('other task', ['worker'], 'task', otherTask);
   f.hide(otherMessage, 'worker', otherTask);
-  const slots = {
-    alias: false,
-    slots: [
-      { task: f.task, participant: 'worker' },
-      { task: f.task, participant: 'other' },
-      { task: otherTask, participant: 'worker' },
-    ],
-  };
-  const mailboxes = (p) => (p.id === 'worker' ? slots : { alias: true, slots: [] });
+  const mailboxes = f.mergedSlots([{ task: otherTask, participant: 'worker' }]);
   await f.round(0, { mailboxes });
   f.deliver(shared, 'other');
   f.deliver(otherMessage, 'worker', otherTask);
   await f.round(1, { mailboxes });
   await f.round(WINDOW, { mailboxes });
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [shared.id, otherMessage.id],
-  );
+  assert.deepEqual(f.previewIds(1), [shared.id, otherMessage.id]);
   assert.equal(f.health().coveredUnread.length, 3);
 });
 
@@ -169,25 +170,19 @@ test('failed activation retains its delta without attempting again each tick', a
   assert.equal(f.health().coveredUnread.length, 1);
   f.accept();
   await f.round(WINDOW + RETRY);
-  assert.deepEqual(
-    f.calls[2].messages.map((m) => m.id),
-    [later.id],
-  );
+  assert.deepEqual(f.previewIds(2), [later.id]);
 });
 
 test('directory listing failure retains verified coverage and does not claim a take', async () => {
   const f = fixture('directory');
   const message = f.send('retained');
   await f.round(0);
-  const dir = inboxDir(f.home, f.task, 'worker');
-  renameSync(dir, `${dir}-saved`);
-  writeFileSync(dir, 'not a directory');
+  const restore = f.blockListing('worker');
   const round = await f.round(1);
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', message.id]]);
   assert.equal(f.health().unread, 1);
   assert.ok(!round.events.some((line) => line.startsWith('delivered worker:test')));
-  rmSync(dir);
-  renameSync(`${dir}-saved`, dir);
+  restore();
   await f.round(RETRY);
   assert.deepEqual(f.calls[1].messages, []);
 });
@@ -207,10 +202,7 @@ test('a successful broken-ref hint does not cover the refused lower message', as
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(RETRY);
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [a.id],
-  );
+  assert.deepEqual(f.previewIds(1), [a.id]);
 });
 
 test('a partial merged listing prunes only the slot whose absence was verified', async () => {
@@ -218,26 +210,14 @@ test('a partial merged listing prunes only the slot whose absence was verified',
   f.engine.addParticipant(f.task, participant('other', 'worker', 'worker:other'));
   const first = f.send('first slot');
   const other = f.send('other slot', ['other']);
-  const mailboxes = (p) =>
-    p.id === 'worker'
-      ? {
-          alias: false,
-          slots: [
-            { task: f.task, participant: 'worker' },
-            { task: f.task, participant: 'other' },
-          ],
-        }
-      : { alias: true, slots: [] };
+  const mailboxes = f.mergedSlots();
   await f.round(0, { mailboxes });
   f.hide(first);
-  const dir = inboxDir(f.home, f.task, 'other');
-  renameSync(dir, `${dir}-saved`);
-  writeFileSync(dir, 'not a directory');
+  const restore = f.blockListing('other');
   await f.round(1, { mailboxes });
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'other', other.id]]);
   assert.deepEqual(f.health().observedUnread, [[f.task, 'other', other.id]]);
-  rmSync(dir);
-  renameSync(`${dir}-saved`, dir);
+  restore();
 });
 
 test('activation success covers its sampled refs without covering mail that arrived while awaiting it', async () => {
@@ -255,10 +235,7 @@ test('activation success covers its sampled refs without covering mail that arri
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', first.id]]);
   await f.round(1);
   await f.round(WINDOW);
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [later.id],
-  );
+  assert.deepEqual(f.previewIds(1), [later.id]);
 });
 
 test('legacy health takes a conservative snapshot and session change resets the successful baseline', async () => {
@@ -273,10 +250,8 @@ test('legacy health takes a conservative snapshot and session change resets the 
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
-  assert.deepEqual(
-    f.calls[1].messages.map((m) => m.id),
-    [message.id],
-  );
+  assert.deepEqual(f.previewIds(1), [message.id]);
+  assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', message.id]]);
   f.wake('second-session');
   f.refuse();
   await f.round(2 * WINDOW);
@@ -285,14 +260,11 @@ test('legacy health takes a conservative snapshot and session change resets the 
   assert.equal(f.calls.length, 3);
   f.accept();
   await f.round(2 * WINDOW + RETRY);
-  assert.deepEqual(
-    f.calls[3].messages.map((m) => m.id),
-    [message.id],
-  );
+  assert.deepEqual(f.previewIds(3), [message.id]);
   assert.equal(f.health().wakeSession, 'second-session');
 });
 
-test('membership changes obey named holds and status-only mail stays quiet', async () => {
+test('membership changes obey named holds', async () => {
   const f = fixture('hold');
   f.send('held');
   const reset = { said: 'fixture reset', at: new Date(START + RETRY).toISOString() };
@@ -305,6 +277,8 @@ test('membership changes obey named holds and status-only mail stays quiet', asy
   assert.equal(f.health().coveredUnread, undefined);
   await f.round(RETRY);
   assert.equal(f.calls.length, 1);
+});
+test('status-only arrivals stay quiet through retry and clear on take', async () => {
   const status = fixture('status', 'orchestrator');
   status.send('progress', ['worker'], 'status');
   await status.round(0);

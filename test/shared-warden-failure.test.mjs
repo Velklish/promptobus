@@ -1,3 +1,7 @@
+import './home.mjs';
+import { waitFor } from './harness.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 // Actual filesystem refusals and owner recovery, with a package Worker and owned native stubs.
 import { createServer } from 'node:net';
 import {
@@ -15,28 +19,34 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { initialTaskClaimStarted } from './task-service-fixture.mjs';
 import { listenTestSocket, makeSandbox, makeSockPath, writeHostConfig } from './sandbox.mjs';
 
 const PACKAGE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (predicate, timeoutMs = 10000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await predicate())) {
-    if (Date.now() >= deadline) return false;
-    await wait(10);
+const until = (predicate, timeoutMs = 10000) => waitFor(predicate, { timeoutMs, stepMs: 10 });
+async function abortOutcome(aborted) {
+  let timer;
+  try {
+    return await Promise.race([
+      aborted,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ pending: true }), 1000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
-  return true;
-};
-
+}
 async function runCase(failure, order = 'AB') {
   const ROOT = realpathSync(makeSandbox('promptobus-shared-warden-'));
-  const mechanism = path.join(ROOT, 'mechanism');
-  for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'package.json'])
-    cpSync(path.join(PACKAGE, name), path.join(mechanism, name), { recursive: true });
-  symlinkSync(path.join(PACKAGE, 'node_modules'), path.join(mechanism, 'node_modules'), 'dir');
+  // Only claim barriers rewrite the package. Other faults live in the private consumer process.
+  const mechanism = failure === 'departure note' ? path.join(ROOT, 'mechanism') : PACKAGE;
+  if (mechanism !== PACKAGE) {
+    for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'package.json'])
+      cpSync(path.join(PACKAGE, name), path.join(mechanism, name), { recursive: true });
+    symlinkSync(path.join(PACKAGE, 'node_modules'), path.join(mechanism, 'node_modules'), 'dir');
+  }
   const load = (name) => import(pathToFileURL(path.join(mechanism, name)));
   const [{ createStandaloneHost }, store, client, state, { readWardenMark }] = await Promise.all([
     load('dist/host-index.js'),
@@ -203,6 +213,14 @@ if (code) process.exitCode = code;
     };
   const options = { cwd: WS, env },
     paths = state.servicePaths(host, env);
+  const trace = () =>
+    existsSync(TRACE)
+      ? readFileSync(TRACE, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
   let claimSequence = 0;
   const claimReceipt = (value) =>
     appendFileSync(CLAIM_TRACE, JSON.stringify({ sequence: ++claimSequence, at: Date.now(), ...value }) + '\n');
@@ -230,10 +248,10 @@ if (code) process.exitCode = code;
       if (!(await until(() => readWardenMark(HOME, first)?.pid === identity.pid)))
         throw new Error(`claim ${phase}: first owned mark was not written`);
       const beforeBarrier = readTasks();
-      check(
-        `warden claim ${label} ${phase}: the pre-barrier sample cannot see the held task mark`,
-        beforeBarrier.find((row) => row.task === last)?.mark === null,
-        JSON.stringify({ last, beforeBarrier }),
+      assert.equal(
+        beforeBarrier.find((row) => row.task === last)?.mark,
+        null,
+        `warden claim ${label} ${phase}: the pre-barrier sample cannot see the held task mark — ${JSON.stringify({ last, beforeBarrier })}`,
       );
       claimReceipt({ kind: 'claim/pre-barrier', phase, beforeBarrier });
       writeFileSync(CLAIM_FORWARD, phase);
@@ -243,16 +261,9 @@ if (code) process.exitCode = code;
     }
     const ready = await until(async () => {
       const status = await client.workspaceServiceStatus(host, options);
-      const acknowledgments = existsSync(TRACE)
-        ? readFileSync(TRACE, 'utf8')
-            .trim()
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => JSON.parse(line))
-            .filter(
-              (row) => row.kind === 'worker/started' && row.owner === identity.pid && row.birth === identity.birth,
-            )
-        : [];
+      const acknowledgments = trace().filter(
+        (row) => row.kind === 'worker/started' && row.owner === identity.pid && row.birth === identity.birth,
+      );
       sample = {
         kind: 'claim/observed',
         phase,
@@ -315,8 +326,7 @@ if (code) process.exitCode = code;
           mark: row?.mark,
           ownerState: sample.ownerState,
         });
-        check(
-          `warden claim ${label} ${phase}: published mark precedes its ordinal and actual started acknowledgment`,
+        assert.ok(
           held.pid === identity.pid &&
             held.birth === identity.birth &&
             held.phase === phase &&
@@ -338,7 +348,7 @@ if (code) process.exitCode = code;
             ) &&
             !acknowledgments.some((ack) => ack.task === held.task && ack.generation === expected[held.task]?.demand) &&
             status.warden.tasks.some((task) => task.task === held.task && task.state === 'starting'),
-          JSON.stringify({ held, sample, oldMarkOnlyReady, acknowledged, published, baselineReady }),
+          `warden claim ${label} ${phase}: published mark precedes its ordinal and actual started acknowledgment — ${JSON.stringify({ held, sample, oldMarkOnlyReady, acknowledged, published, baselineReady })}`,
         );
         claimReceipt({
           kind: 'claim/unpublished-barrier',
@@ -361,6 +371,10 @@ if (code) process.exitCode = code;
   const received = [],
     connections = new Set(),
     owned = [];
+  async function deliver(task, body) {
+    store.sendMessage(HOME, task, { from: 'orchestrator', to: 'worker:fixture', type: 'task', body });
+    return until(() => received.some((payload) => payload.includes(task)));
+  }
   const server = createServer((socket) => {
     connections.add(socket);
     socket.on('close', () => connections.delete(socket));
@@ -412,10 +426,9 @@ if (code) process.exitCode = code;
     await Promise.all(requestOrder.map((task) => client.ensureTaskWarden(host, HOME, task, options)));
     const initialClaims = await waitClaims('initial', TASKS, original),
       running = initialClaims.ready;
-    check(
-      `warden failure ${label}: two actual task seats and a separate client retain one physical owner`,
+    assert.ok(
       running && state.processState(original) === 'alive',
-      JSON.stringify({ original, initialClaims }),
+      `warden failure ${label}: two actual task seats and a separate client retain one physical owner — ${JSON.stringify({ original, initialClaims })}`,
     );
     const generations = TASKS.map((task) => store.readWardenGeneration(HOME, task));
     claimReceipt({
@@ -430,14 +443,6 @@ if (code) process.exitCode = code;
       const operation = failure.includes('ensure') ? 'ensure' : 'abort';
       const phase = failure.endsWith('after replace') ? 'after replace' : 'before replace';
       const demandFile = path.join(paths.directory, 'warden-demand.json');
-      const trace = () =>
-        existsSync(TRACE)
-          ? readFileSync(TRACE, 'utf8')
-              .trim()
-              .split('\n')
-              .filter(Boolean)
-              .map((line) => JSON.parse(line))
-          : [];
       if (operation === 'ensure') {
         aborted = client.abortTaskWarden(host, TASKS[0], options).then(
           (result) => ({ result }),
@@ -472,15 +477,16 @@ if (code) process.exitCode = code;
           : !!candidate &&
             actualSnapshot.tasks[TASKS[0]].demand === candidate.demand &&
             actualSnapshot.tasks[TASKS[0]].required === candidate.required;
-      check(
-        `warden ${label}: actual owner-control refusal preserves a known pre-replace or committed write outcome`,
+      assert.ok(
         !!outcome.error && !!attempt && knownOutcome && Buffer.from(attempt.durableBase64, 'base64').equals(afterBytes),
-        JSON.stringify({
-          outcome,
-          attempt,
-          beforeBase64: beforeBytes.toString('base64'),
-          afterBase64: afterBytes.toString('base64'),
-        }),
+        `warden ${label}: actual owner-control refusal preserves a known pre-replace or committed write outcome — ${JSON.stringify(
+          {
+            outcome,
+            attempt,
+            beforeBase64: beforeBytes.toString('base64'),
+            afterBase64: afterBytes.toString('base64'),
+          },
+        )}`,
       );
       await until(() => existsSync(HELD), 1000);
       writeFileSync(RELEASE, 'deliver actual A settlement after persistence failure');
@@ -494,23 +500,24 @@ if (code) process.exitCode = code;
       const primary = `owned control ${operation} ${phase} persistence failure`;
       const logFile = path.join(paths.directory, 'startup-error.log');
       const fatalLog = existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
-      check(
-        `warden ${label}: fatal closes the actual Worker and owner without scheduling after the refused transaction`,
+      assert.ok(
         dead &&
           workerExited &&
           !existsSync(paths.lock) &&
           laterStarts.length === 0 &&
           fatalLog.includes(primary) &&
           ownerRows.filter((row) => row.kind === 'worker/command' && row.command === 'close').length === 1,
-        JSON.stringify({
-          original,
-          dead,
-          workerExited,
-          lockPresent: existsSync(paths.lock),
-          laterStarts,
-          fatalLog,
-          ownerRows,
-        }),
+        `warden ${label}: fatal closes the actual Worker and owner without scheduling after the refused transaction — ${JSON.stringify(
+          {
+            original,
+            dead,
+            workerExited,
+            lockPresent: existsSync(paths.lock),
+            laterStarts,
+            fatalLog,
+            ownerRows,
+          },
+        )}`,
       );
       const faultCount = ownerRows.filter((row) => row.kind === 'persist/fault').length;
       for (const command of ['warden-ensure', 'warden-abort'])
@@ -521,17 +528,18 @@ if (code) process.exitCode = code;
             task: TASKS[0],
           })
           .catch(() => {});
-      check(
-        `warden ${label}: late owner calls and released callbacks leave the exact durable bytes for inspection`,
+      assert.ok(
         readFileSync(demandFile).equals(afterBytes) &&
           trace().filter((row) => row.owner === original.pid && row.kind === 'persist/fault').length === faultCount,
-        JSON.stringify({
-          dead,
-          phase,
-          faultCount,
-          actual: readFileSync(demandFile).toString('base64'),
-          expected: afterBytes.toString('base64'),
-        }),
+        `warden ${label}: late owner calls and released callbacks leave the exact durable bytes for inspection — ${JSON.stringify(
+          {
+            dead,
+            phase,
+            faultCount,
+            actual: readFileSync(demandFile).toString('base64'),
+            expected: afterBytes.toString('base64'),
+          },
+        )}`,
       );
       writeSync(
         1,
@@ -580,22 +588,15 @@ if (code) process.exitCode = code;
           TASKS.filter((task) => !required.includes(task)).every(
             (task) => store.readWardenGeneration(HOME, task) === generations[TASKS.indexOf(task)],
           );
-        store.sendMessage(HOME, required[0], {
-          from: 'orchestrator',
-          to: 'worker:fixture',
-          type: 'task',
-          body: 'recovery of exact durable intent',
-        });
-        delivered = await until(() => received.some((body) => body.includes(required[0])));
+        delivered = await deliver(required[0], 'recovery of exact durable intent');
         writeSync(
           1,
           `  · owner-control-recovery-receipt: ${JSON.stringify({ failure, actualSnapshot, recovered: recovered.process, recoveredStarts, exact, delivered })}\n`,
         );
       }
-      check(
-        `warden ${label}: recovery follows the actual durable generation once, not caller success or a new retry`,
+      assert.ok(
         !!recovered && exact && delivered,
-        JSON.stringify({ recovered: recovered?.process, actualSnapshot, exact, delivered }),
+        `warden ${label}: recovery follows the actual durable generation once, not caller success or a new retry — ${JSON.stringify({ recovered: recovered?.process, actualSnapshot, exact, delivered })}`,
       );
       if (recovered) {
         await client.revokeServiceClient(host, credential.clientId, options);
@@ -603,11 +604,11 @@ if (code) process.exitCode = code;
         await Promise.all(TASKS.map((task) => client.abortTaskWarden(host, task, options)));
         await client.stopWorkspaceService(host, options);
       }
-      check(
-        `warden ${label}: owner-supported fixture disposal leaves no live service generation or owner lock`,
+      assert.ok(
         !!recovered &&
           (await until(() => owned.every((identity) => state.processState(identity) === 'dead'))) &&
           !existsSync(paths.lock),
+        `warden ${label}: owner-supported fixture disposal leaves no live service generation or owner lock`,
       );
       return;
     }
@@ -651,7 +652,7 @@ if (code) process.exitCode = code;
         : failure === 'seat clear'
           ? /busy|locked/i.test(fatalLog) && fatalLog.includes(TASKS[0])
           : /EISDIR|EEXIST/.test(fatalLog) && fatalLog.includes('warden-demand.json');
-    const outcome = await Promise.race([aborted, wait(1000).then(() => ({ pending: true }))]);
+    const outcome = await abortOutcome(aborted);
     writeSync(
       1,
       `  · warden-failure-receipt: ${JSON.stringify({
@@ -669,15 +670,13 @@ if (code) process.exitCode = code;
         fatalLog,
       })}\n`,
     );
-    check(
-      `warden failure ${label}: actual failure is not certified as a stopped task under a live shared PID`,
+    assert.ok(
       (failure === 'demand persistence' || message?.kind === 'failed') && dead && !outcome.result,
-      JSON.stringify({ message, original, state: state.processState(original), outcome, fatalLog }),
+      `warden failure ${label}: actual failure is not certified as a stopped task under a live shared PID — ${JSON.stringify({ message, original, state: state.processState(original), outcome, fatalLog })}`,
     );
-    check(
-      `warden failure ${label}: physical owner exit releases its lock and preserves the original failure`,
+    assert.ok(
       dead && !existsSync(paths.lock) && originalFailure,
-      JSON.stringify({ dead, lockPresent: existsSync(paths.lock), fatalLog }),
+      `warden failure ${label}: physical owner exit releases its lock and preserves the original failure — ${JSON.stringify({ dead, lockPresent: existsSync(paths.lock), fatalLog })}`,
     );
     if (obstruction) {
       rmSync(obstruction, { recursive: true, force: true });
@@ -717,24 +716,19 @@ if (code) process.exitCode = code;
             },
       };
       claimReceipt(recoveryProof);
-      store.sendMessage(HOME, wanted[0], {
-        from: 'orchestrator',
-        to: 'worker:fixture',
-        type: 'task',
-        body: 'owned recovery delivery',
-      });
-      delivered = await until(() => received.some((body) => body.includes(wanted[0])));
+      delivered = await deliver(wanted[0], 'owned recovery delivery');
     }
-    check(
-      `warden failure ${label}: owner preflight recovers durable work in exactly one successor generation and delivers`,
+    assert.ok(
       !!recovered && recovered.process.pid !== original.pid && exact && delivered,
-      JSON.stringify({
-        recovered: recovered?.process,
-        exact,
-        delivered,
-        recoveryProof,
-        generations: TASKS.map((task) => store.readWardenGeneration(HOME, task)),
-      }),
+      `warden failure ${label}: owner preflight recovers durable work in exactly one successor generation and delivers — ${JSON.stringify(
+        {
+          recovered: recovered?.process,
+          exact,
+          delivered,
+          recoveryProof,
+          generations: TASKS.map((task) => store.readWardenGeneration(HOME, task)),
+        },
+      )}`,
     );
   } finally {
     if (failure === 'departure note') writeFileSync(CLAIM_FORWARD, 'owned start barrier insurance after verdict');
@@ -761,7 +755,7 @@ if (code) process.exitCode = code;
         }
         await until(() => state.processState(identity) === 'dead');
       }
-    if (aborted) await Promise.race([aborted, wait(1000)]);
+    if (aborted) await abortOutcome(aborted);
     for (const socket of connections) socket.destroy();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
     if (owned.every((identity) => state.processState(identity) === 'dead'))
@@ -769,17 +763,19 @@ if (code) process.exitCode = code;
   }
 }
 
-if (!['darwin', 'linux'].includes(process.platform))
-  skip('shared warden failure recovery', 'OS process-birth proof is unavailable on this platform');
-else {
-  for (const order of ['AB', 'BA']) await runCase('departure note', order);
-  for (const failure of [
-    'seat clear',
-    'demand persistence',
-    'owner ensure before replace',
-    'owner ensure after replace',
-    'owner abort before replace',
-    'owner abort after replace',
-  ])
-    await runCase(failure);
+const skip =
+  !['darwin', 'linux'].includes(process.platform) && 'OS process-birth proof is unavailable on this platform';
+for (const order of ['AB', 'BA']) {
+  test(`departure note failure recovers both generations in reversed claim order: ${order}`, { skip }, () =>
+    runCase('departure note', order),
+  );
 }
+for (const failure of [
+  'seat clear',
+  'demand persistence',
+  'owner ensure before replace',
+  'owner ensure after replace',
+  'owner abort before replace',
+  'owner abort after replace',
+])
+  test(`recover only durable demands after ${failure}`, { skip }, () => runCase(failure));

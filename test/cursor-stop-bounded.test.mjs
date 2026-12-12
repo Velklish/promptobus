@@ -1,4 +1,6 @@
-import { check, skip } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
@@ -12,69 +14,72 @@ const { processState, requireProcess } = await import(new URL('lib/service-state
 const { shellQuote } = await import(new URL('dist/fs/shell.js', runtime));
 const lateFallbackStart = process.argv.includes('--late-fallback-start');
 
-if (!['darwin', 'linux'].includes(process.platform)) {
-  skip('bounded Cursor native Stop commands', 'This platform has no process-birth observer');
-} else {
-  const root = makeSandbox('promptobus-cursor-stop-bounded-'),
-    bins = path.join(root, 'bin');
-  const ledger = path.join(root, 'native.commands.jsonl'),
-    actors = [],
-    identities = [],
-    children = [];
-  const previousHome = process.env.PROMPTOBUS_CURSOR_HOME;
-  process.env.PROMPTOBUS_CURSOR_HOME = path.join(root, 'registry');
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  // Keep the original load-scaled budgets; static fallback observations are ready before Stop.
-  // The existing launcher publishes its PID before exec preserves that process through Node startup.
-  const stretch = (ms, scale) => Math.round(ms * scale);
-  const rows = () =>
-    existsSync(ledger)
-      ? readFileSync(ledger, 'utf8')
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
-  const note = (kind, detail) => appendFileSync(ledger, `${JSON.stringify({ kind, at: Date.now(), ...detail })}\n`);
-  const actor = async (name, mode, extra = {}) => {
-    const child = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n'); process.stdin.resume()"], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-    children.push(child);
-    await new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.stdout.once('data', resolve);
-    });
-    const identity = requireProcess(child.pid),
-      native = path.join(root, `${name}.json`);
-    identities.push(identity);
-    const record = {
-      ref: name,
-      sessionName: name,
-      tmuxServer: name,
-      chatId: `chat-${name}`,
-      panePid: child.pid,
-      workspaceHash: `hash-${name}`,
-      launchId: `launch-${name}`,
-      cwd: root,
-      bin: path.join(bins, 'agent'),
+const skip = !['darwin', 'linux'].includes(process.platform) && 'This platform has no process-birth observer';
+for (const expired of [true, false]) {
+  const name = expired
+    ? 'Expired Stop commands leave owned panes untouched after both mutation windows'
+    : 'Confirmed Stop retires only its own pane while a replaced observation stays unknown';
+  test(name, { skip }, async (t) => {
+    const root = makeSandbox('promptobus-cursor-stop-bounded-'),
+      bins = path.join(root, 'bin');
+    const ledger = path.join(root, 'native.commands.jsonl'),
+      actors = [],
+      identities = [],
+      children = [];
+    const previousHome = process.env.PROMPTOBUS_CURSOR_HOME;
+    process.env.PROMPTOBUS_CURSOR_HOME = path.join(root, 'registry');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Keep the original load-scaled budgets; static fallback observations are ready before Stop.
+    // The existing launcher publishes its PID before exec preserves that process through Node startup.
+    const stretch = (ms, scale) => Math.round(ms * scale);
+    const rows = () =>
+      existsSync(ledger)
+        ? readFileSync(ledger, 'utf8')
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+        : [];
+    const note = (kind, detail) => appendFileSync(ledger, `${JSON.stringify({ kind, at: Date.now(), ...detail })}\n`);
+    const actor = async (name, mode, extra = {}) => {
+      const child = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n'); process.stdin.resume()"], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      children.push(child);
+      await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.stdout.once('data', resolve);
+      });
+      const identity = requireProcess(child.pid),
+        native = path.join(root, `${name}.json`);
+      identities.push(identity);
+      const record = {
+        ref: name,
+        sessionName: name,
+        tmuxServer: name,
+        chatId: `chat-${name}`,
+        panePid: child.pid,
+        workspaceHash: `hash-${name}`,
+        launchId: `launch-${name}`,
+        cwd: root,
+        bin: path.join(bins, 'agent'),
+      };
+      writeFileSync(native, JSON.stringify({ ...record, mode, ...extra }));
+      writeSession(record);
+      writeFileSync(
+        path.join(root, `${name}.session`),
+        [name, 0, 1, child.pid, 1, record.workspaceHash, record.chatId, '', ''].join('|') + '\n',
+      );
+      if (mode === 'fallback-positive') writeFileSync(path.join(root, `${name}.pane-pid`), `${identity.pid}\n`);
+      const current = { name, mode, child, identity, native, record, release: path.join(root, `${name}.release`) };
+      actors.push(current);
+      note('fixture/owned-pane', { name, identity, mode });
+      return current;
     };
-    writeFileSync(native, JSON.stringify({ ...record, mode, ...extra }));
-    writeSession(record);
-    writeFileSync(
-      path.join(root, `${name}.session`),
-      [name, 0, 1, child.pid, 1, record.workspaceHash, record.chatId, '', ''].join('|') + '\n',
-    );
-    if (mode === 'fallback-positive') writeFileSync(path.join(root, `${name}.pane-pid`), `${identity.pid}\n`);
-    const current = { name, mode, child, identity, native, record, release: path.join(root, `${name}.release`) };
-    actors.push(current);
-    note('fixture/owned-pane', { name, identity, mode });
-    return current;
-  };
-  stubCommand(
-    bins,
-    'agent',
-    `
+    stubCommand(
+      bins,
+      'agent',
+      `
 import {appendFileSync,existsSync,readFileSync,rmSync} from 'node:fs';
 const name=process.argv.at(-1),file=${JSON.stringify(root)}+'/'+name+'.json';
 const record=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):null;
@@ -83,11 +88,11 @@ log('native/requested');
 if(record?.mode==='native-positive') {process.kill(record.panePid,'SIGTERM');rmSync(file);log('native/confirmed');}
 else {log('native/refused');process.exitCode=1;}
 `,
-  );
-  stubCommand(
-    bins,
-    'tmux',
-    `
+    );
+    stubCommand(
+      bins,
+      'tmux',
+      `
 import {appendFileSync,existsSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 const server=process.argv[process.argv.indexOf('-L')+1],file=${JSON.stringify(root)}+'/'+server+'.json';
 const log=kind=>appendFileSync(${JSON.stringify(ledger)},JSON.stringify({kind,name:server,pid:process.pid,at:Date.now()})+'\\n');
@@ -108,16 +113,16 @@ if(process.argv.includes('kill-session')) {
   if(record) process.stdout.write([server,0,1,record.panePid,1,record.workspaceHash,record.chatId,'',''].join('|')+'\\n');
 }
 `,
-  );
-  writeFileSync(
-    path.join(bins, 'ps'),
-    `#!/bin/sh
+    );
+    writeFileSync(
+      path.join(bins, 'ps'),
+      `#!/bin/sh
 if [ "$1" = "-p" ]; then exec /bin/ps "$@"; fi
 `,
-    { mode: 0o755 },
-  );
-  const tmuxLauncher = path.join(bins, 'tmux');
-  const readiness = `server=
+      { mode: 0o755 },
+    );
+    const tmuxLauncher = path.join(bins, 'tmux');
+    const readiness = `server=
 previous=
 for argument do
   if [ "$previous" = "-L" ]; then server="$argument"; fi
@@ -144,13 +149,41 @@ case "$*" in
     esac ;;
 esac
 `;
-  writeFileSync(
-    tmuxLauncher,
-    readFileSync(tmuxLauncher, 'utf8').replace('#!/bin/sh\n', () => `#!/bin/sh\n${readiness}`),
-  );
-  const restore = withStubPath(bins);
-  try {
-    for (const mode of ['fallback-delayed', 'fallback-positive']) {
+    writeFileSync(
+      tmuxLauncher,
+      readFileSync(tmuxLauncher, 'utf8').replace('#!/bin/sh\n', () => `#!/bin/sh\n${readiness}`),
+    );
+    const restore = withStubPath(bins);
+    t.after(async () => {
+      note('fixture/insurance-after-verdict', { identities });
+      writeSync(1, `  · bounded-stop-command-ledger: ${JSON.stringify(rows())}\n`);
+      for (const current of actors) {
+        const running = current.child.exitCode === null && current.child.signalCode === null;
+        const done = running ? new Promise((resolve) => current.child.once('close', resolve)) : Promise.resolve();
+        if (processState(current.identity) === 'alive') process.kill(current.identity.pid, 'SIGKILL');
+        if (running) current.child.stdin.end();
+        await done;
+        dropSession(current.name);
+      }
+      for (const child of children)
+        if (child.exitCode === null && child.signalCode === null) {
+          const done = new Promise((resolve) => child.once('close', resolve));
+          child.stdin.end();
+          await done;
+        }
+      restore();
+      if (previousHome === undefined) delete process.env.PROMPTOBUS_CURSOR_HOME;
+      else process.env.PROMPTOBUS_CURSOR_HOME = previousHome;
+      assert.ok(
+        identities.every((identity) => processState(identity) === 'dead'),
+        'verified-owned fixture disposal ends every remaining pane after the Stop verdicts',
+      );
+    });
+    // Start the next Stop only after the previous one settles. The late-mutation windows can overlap.
+    const verifyFallback = await stopWithFallback(expired ? 'fallback-delayed' : 'fallback-positive');
+    await stopWhileObserving(expired ? 'observation-exhausted' : 'observation-replaced');
+    await verifyFallback();
+    async function stopWithFallback(mode) {
       const scale = lateFallbackStart ? 1 : await loadScale(),
         current = await actor(mode, mode, { delayMs: stretch(3500, scale) });
       const began = Date.now(),
@@ -177,60 +210,60 @@ esac
         if (launchedPid) fallbackIdentity = requireProcess(launchedPid);
       } catch {}
       if (mode === 'fallback-delayed')
-        check(
-          'a delayed native fallback yields while its exact child is still alive',
+        assert.ok(
           !settled && !!fallbackIdentity && processState(fallbackIdentity) === 'alive' && Date.now() < edge,
-          JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge }),
+          `a delayed native fallback yields while its exact child is still alive — ${JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge })}`,
         );
       const result = await pending,
         returned = Date.now();
-      if (mode === 'fallback-delayed') await wait(stretch(3700, scale));
-      const trace = {
-        mode,
-        scale,
-        began,
-        edge,
-        settledAt,
-        returned,
-        result,
-        pane: current.identity,
-        paneState: processState(current.identity),
-        launchedPid,
-        launchObservedAt,
-        fallbackIdentity,
-        fallbackState: fallbackIdentity ? processState(fallbackIdentity) : 'not observed alive',
-        recordPresent: !!readSession(current.name),
-        homePresent: existsSync(path.dirname(sessionFile(current.name))),
-        nativePresent: existsSync(current.native),
-        rows: rows().filter((row) => row.name === current.name),
+      const windowEnd = returned + stretch(3700, scale);
+      return async () => {
+        if (mode === 'fallback-delayed') await wait(Math.max(0, windowEnd - Date.now()));
+        const trace = {
+          mode,
+          scale,
+          began,
+          edge,
+          settledAt,
+          returned,
+          result,
+          pane: current.identity,
+          paneState: processState(current.identity),
+          launchedPid,
+          launchObservedAt,
+          fallbackIdentity,
+          fallbackState: fallbackIdentity ? processState(fallbackIdentity) : 'not observed alive',
+          recordPresent: !!readSession(current.name),
+          homePresent: existsSync(path.dirname(sessionFile(current.name))),
+          nativePresent: existsSync(current.native),
+          rows: rows().filter((row) => row.name === current.name),
+        };
+        writeSync(1, `  · bounded-fallback-receipt: ${JSON.stringify(trace)}\n`);
+        if (mode === 'fallback-delayed')
+          assert.ok(
+            result.ok === false &&
+              result.stopped === false &&
+              trace.fallbackState === 'dead' &&
+              trace.paneState === 'alive' &&
+              trace.recordPresent &&
+              trace.homePresent &&
+              trace.nativePresent &&
+              !trace.rows.some((row) => row.kind === 'fallback/mutated'),
+            `expired fallback is terminated with no later native mutation and UNKNOWN retains its pane/record/home — ${JSON.stringify(trace)}`,
+          );
+        else
+          assert.ok(
+            result.ok === true &&
+              result.stopped === true &&
+              trace.paneState === 'dead' &&
+              !trace.recordPresent &&
+              trace.rows.some((row) => row.kind === 'native/refused') &&
+              trace.rows.some((row) => row.kind === 'fallback/mutated'),
+            `ordinary positive owned fallback still confirms actual pane death and retires the exact record — ${JSON.stringify(trace)}`,
+          );
       };
-      writeSync(1, `  · bounded-fallback-receipt: ${JSON.stringify(trace)}\n`);
-      if (mode === 'fallback-delayed')
-        check(
-          'expired fallback is terminated with no later native mutation and UNKNOWN retains its pane/record/home',
-          result.ok === false &&
-            result.stopped === false &&
-            trace.fallbackState === 'dead' &&
-            trace.paneState === 'alive' &&
-            trace.recordPresent &&
-            trace.homePresent &&
-            trace.nativePresent &&
-            !trace.rows.some((row) => row.kind === 'fallback/mutated'),
-          JSON.stringify(trace),
-        );
-      else
-        check(
-          'ordinary positive owned fallback still confirms actual pane death and retires the exact record',
-          result.ok === true &&
-            result.stopped === true &&
-            trace.paneState === 'dead' &&
-            !trace.recordPresent &&
-            trace.rows.some((row) => row.kind === 'native/refused') &&
-            trace.rows.some((row) => row.kind === 'fallback/mutated'),
-          JSON.stringify(trace),
-        );
     }
-    for (const mode of ['observation-exhausted', 'observation-replaced']) {
+    async function stopWhileObserving(mode) {
       const scale = await loadScale(),
         first = await actor(mode, mode, { holdMs: stretch(3500, scale) });
       const second = mode === 'observation-replaced' ? await actor(`${mode}-second`, 'native-positive') : null;
@@ -273,10 +306,9 @@ esac
           otherPaneState,
           confirmedBeforeRelease,
         };
-        check(
-          'another owned participant initiates and confirms native Stop while post-native observation remains held',
+        assert.ok(
           confirmedBeforeRelease,
-          JSON.stringify({ mode, ...concurrent, firstSettled, firstSettledAt, observerIdentity, held, edge }),
+          `another owned participant initiates and confirms native Stop while post-native observation remains held — ${JSON.stringify({ mode, ...concurrent, firstSettled, firstSettledAt, observerIdentity, held, edge })}`,
         );
         const file = sessionFile(first.name);
         if (existsSync(file)) writeFileSync(file, readFileSync(file));
@@ -302,8 +334,7 @@ esac
         rows: rows().filter((row) => row.name === first.name),
       };
       writeSync(1, `  · bounded-observation-receipt: ${JSON.stringify(trace)}\n`);
-      check(
-        'expired or replaced post-native observation grants no fallback authority and retains UNKNOWN',
+      assert.ok(
         result.ok === false &&
           result.stopped === false &&
           trace.firstPaneState === 'alive' &&
@@ -314,32 +345,8 @@ esac
           (mode === 'observation-exhausted'
             ? /deadline/i.test(result.note) && !trace.rows.some((row) => row.kind === 'observation/expired')
             : /registry revision changed/i.test(result.note)),
-        JSON.stringify(trace),
+        `expired or replaced post-native observation grants no fallback authority and retains UNKNOWN — ${JSON.stringify(trace)}`,
       );
     }
-  } finally {
-    note('fixture/insurance-after-verdict', { identities });
-    writeSync(1, `  · bounded-stop-command-ledger: ${JSON.stringify(rows())}\n`);
-    for (const current of actors) {
-      const running = current.child.exitCode === null && current.child.signalCode === null;
-      const done = running ? new Promise((resolve) => current.child.once('close', resolve)) : Promise.resolve();
-      if (processState(current.identity) === 'alive') process.kill(current.identity.pid, 'SIGKILL');
-      if (running) current.child.stdin.end();
-      await done;
-      dropSession(current.name);
-    }
-    for (const child of children)
-      if (child.exitCode === null && child.signalCode === null) {
-        const done = new Promise((resolve) => child.once('close', resolve));
-        child.stdin.end();
-        await done;
-      }
-    check(
-      'verified-owned fixture disposal ends every remaining pane after the Stop verdicts',
-      identities.every((identity) => processState(identity) === 'dead'),
-    );
-    restore();
-    if (previousHome === undefined) delete process.env.PROMPTOBUS_CURSOR_HOME;
-    else process.env.PROMPTOBUS_CURSOR_HOME = previousHome;
-  }
+  });
 }
