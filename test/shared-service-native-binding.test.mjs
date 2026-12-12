@@ -153,6 +153,18 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     gates.set(name, value);
     return value;
   };
+  async function duringProof(held, request, change) {
+    const settled = Promise.allSettled([request]);
+    try {
+      await until(() => held.entered);
+      await change();
+    } finally {
+      held.release();
+      birthGate = null;
+      await settled;
+    }
+    return request;
+  }
   const snapshot = (directory) => {
     if (!existsSync(directory)) return [];
     return readdirSync(directory, { withFileTypes: true })
@@ -351,16 +363,14 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         const held = (birthGate = { ...gate(`discovery-${scenario}`), pid: process.pid });
         const inFlight =
           scenario === 'tools/call' ? tool(credential, route, 'promptobus_task') : rpc(credential, route, 'tools/list');
-        await until(() => held.entered);
-        const grant = readPrivate(credential.credentialFile);
-        writePrivate(credential.credentialFile, {
-          ...grant,
-          nativeBinding: { kind: 'codex', state: 'bound', threadId: nativeId },
-          ...(scenario === 'changed scope' ? { env: { ...grant.env, PROMPTOBUS_TASK: 'other-task' } } : {}),
+        const response = await duringProof(held, inFlight, () => {
+          const grant = readPrivate(credential.credentialFile);
+          writePrivate(credential.credentialFile, {
+            ...grant,
+            nativeBinding: { kind: 'codex', state: 'bound', threadId: nativeId },
+            ...(scenario === 'changed scope' ? { env: { ...grant.env, PROMPTOBUS_TASK: 'other-task' } } : {}),
+          });
         });
-        held.release();
-        birthGate = null;
-        const response = await inFlight;
         assert.ok(
           scenario === 'tools/list'
             ? response.status === 200 && response.json.result?.tools.length === mcpTools(registryOf(host)).length
@@ -736,11 +746,9 @@ if (!['darwin', 'linux'].includes(process.platform)) {
           name,
           name === 'promptobus_send' ? { to: 'orchestrator', type: 'status', body } : {},
         );
-        await until(() => held.entered);
-        writeSession({ ...publishedLaunch, lastEvent: 'account/rateLimits/updated' }, codexEnv);
-        held.release();
-        birthGate = null;
-        const refreshed = await inFlight;
+        const refreshed = await duringProof(held, inFlight, () => {
+          writeSession({ ...publishedLaunch, lastEvent: 'account/rateLimits/updated' }, codexEnv);
+        });
         const committed = strictTaskFacts(home, task, { statusLine: true }).messages.filter(
           (message) => message.firstLine === body,
         ).length;
@@ -762,11 +770,9 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         type: 'status',
         body: replacedBody,
       });
-      await until(() => heldNative.entered);
-      writeSession({ ...publishedLaunch, launchId: 'replaced-native-proof-launch' }, codexEnv);
-      heldNative.release();
-      birthGate = null;
-      const nativeReplaced = await nativeRequest;
+      const nativeReplaced = await duringProof(heldNative, nativeRequest, () => {
+        writeSession({ ...publishedLaunch, launchId: 'replaced-native-proof-launch' }, codexEnv);
+      });
       assert.ok(
         nativeReplaced.status === 401 &&
           !strictTaskFacts(home, task, { statusLine: true }).messages.some(
@@ -817,18 +823,23 @@ if (!['darwin', 'linux'].includes(process.platform)) {
           type: 'status',
           body: `${name} factory must not commit`,
         });
-        await until(() => factories.length > started);
-        const saved = readPrivate(credential.credentialFile);
-        const changes = {
-          replaced: { nativeBinding: { kind: 'codex', state: 'bound', threadId: 'replacement-native' } },
-          environment: { env: { ...saved.env, ROOT_CONSUMER_SETTING: 'replacement' } },
-          'poll environment': { pollEnv: { ...saved.pollEnv, ROOT_CONSUMER_SETTING: 'replacement' } },
-          'review files': { files: { roots: [otherRoot], canonicalFiles: [] } },
-          lifetime: { lifetime: { kind: 'reservation', expiresAt: Date.now() + 60000 } },
-        };
-        if (name === 'revoked') await revokeServiceClient(host, credential.clientId, options);
-        else writePrivate(credential.credentialFile, { ...saved, ...changes[name] });
-        held.release();
+        const settled = Promise.allSettled([inFlight]);
+        try {
+          await until(() => factories.length > started);
+          const saved = readPrivate(credential.credentialFile);
+          const changes = {
+            replaced: { nativeBinding: { kind: 'codex', state: 'bound', threadId: 'replacement-native' } },
+            environment: { env: { ...saved.env, ROOT_CONSUMER_SETTING: 'replacement' } },
+            'poll environment': { pollEnv: { ...saved.pollEnv, ROOT_CONSUMER_SETTING: 'replacement' } },
+            'review files': { files: { roots: [otherRoot], canonicalFiles: [] } },
+            lifetime: { lifetime: { kind: 'reservation', expiresAt: Date.now() + 60000 } },
+          };
+          if (name === 'revoked') await revokeServiceClient(host, credential.clientId, options);
+          else writePrivate(credential.credentialFile, { ...saved, ...changes[name] });
+        } finally {
+          held.release();
+          await settled;
+        }
         const refused = await inFlight;
         assert.equal(refused.status, 401, refused.text);
         assert.ok(state() === priorState, 'journal, wake or request changed');
@@ -865,21 +876,31 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         type: 'status',
         body: 'pending during birth must not commit',
       });
-      await until(() => factories.length > started);
-      birthGate = gate('async-birth');
-      birthFactory.release();
-      await until(() => birthGate.entered);
-      assert.ok(
-        validations.length === validationCount && state() === beforeBirth,
-        'post-factory Host compatibility waits for actual asynchronous process proof' +
-          ': ' +
-          JSON.stringify({ validations, validationCount }),
-      );
-      const bound = readPrivate(birthCredential.credentialFile);
-      writePrivate(birthCredential.credentialFile, { ...bound, nativeBinding: { kind: 'codex', state: 'pending' } });
-      birthGate.release();
-      birthGate = null;
-      const pendingDuringBirth = await validating;
+      const settled = Promise.allSettled([validating]);
+      let pendingDuringBirth;
+      holdHousekeeping = true;
+      try {
+        await until(() => factories.length > started);
+        birthGate = gate('async-birth');
+        birthFactory.release();
+        pendingDuringBirth = await duringProof(birthGate, validating, () => {
+          assert.equal(validations.length, validationCount, 'Host compatibility ran before process proof');
+          assert.equal(state(), beforeBirth, 'journal, wake or request changed before process proof');
+          const bound = readPrivate(birthCredential.credentialFile);
+          writePrivate(birthCredential.credentialFile, {
+            ...bound,
+            nativeBinding: { kind: 'codex', state: 'pending' },
+          });
+        });
+      } finally {
+        birthFactory.release();
+        await settled;
+        holdHousekeeping = false;
+        if (pendingHousekeeping) {
+          pendingHousekeeping = false;
+          housekeeping();
+        }
+      }
       assert.ok(
         pendingDuringBirth.status === 401 && state() === beforeBirth && validations.length === validationCount,
         'a grant returned to pending during asynchronous birth cannot install context or commit' +

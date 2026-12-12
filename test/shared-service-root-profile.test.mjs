@@ -1,7 +1,10 @@
+import './home.mjs';
+import test, { describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
-import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import {
   chmodSync,
@@ -43,54 +46,84 @@ import {
 } from '../lib/service-state.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
-if (!['darwin', 'linux'].includes(process.platform)) {
-  skip('BB native root profile', 'This platform has no implemented process-birth observer');
-} else {
-  const root = realpathSync(makeSandbox('promptobus-root-profile-'));
-  const serviceHome = makeServiceTestDirectory('pb-root-profile-');
-  const home = path.join(root, '.promptobus'),
-    nativeStore = path.join(root, 'native-store'),
-    nativeOther = path.join(root, 'native-other');
-  for (const directory of [nativeStore, nativeOther]) mkdirSync(directory, { recursive: true });
-  const bb = path.join(root, 'bb');
-  writeFileSync(bb, '#!/bin/sh\nexit 93\n', { mode: 0o700 });
-  check('generated BB launcher shell syntax is valid before use', spawnSync('/bin/sh', ['-n', bb]).status === 0);
-  const binPath = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
-  const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  const env = {
-    ...process.env,
-    BB_CLI: bb,
-    PROMPTOBUS_HOME: home,
-    PROMPTOBUS_SERVICE_HOME: serviceHome,
-    PROMPTOBUS_SERVICE_IDLE_MS: '60000',
-    PROMPTOBUS_WARDEN: 'off',
+function observeStatus(t, onStatus) {
+  const request = http.request;
+  t.after(() => {
+    http.request = request;
+    syncBuiltinESMExports();
+  });
+  http.request = function (...args) {
+    const call = request.apply(this, args),
+      end = call.end;
+    call.end = function (body, ...rest) {
+      if (typeof body === 'string' && JSON.parse(body).operation === 'status') onStatus();
+      return end.call(this, body, ...rest);
+    };
+    return call;
   };
-  for (const key of Object.keys(env))
-    if (/^PROMPTOBUS_(CLIENT_|OWNER_ENV_FILE$|ROLE$|TASK$|.*_SESSION$)/.test(key)) delete env[key];
-  writeHostConfig(root, { tools: [] });
-  const host = createStandaloneHost({ cwd: root, binPath, version }),
-    paths = servicePaths(host, env);
-  const wrapper = fileURLToPath(new URL('../bin/promptobus-root', import.meta.url));
-  const launcher = path.join(root, 'launcher-link');
-  symlinkSync(wrapper, launcher);
-  const run = (args, extra = {}) => {
-    const child = spawn('/bin/sh', [launcher, ...args], {
-      cwd: root,
-      env: { ...env, ...extra },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let out = '',
-      err = '';
-    child.stdout.on('data', (chunk) => {
-      out += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      err += chunk;
-    });
-    return new Promise((resolve) =>
-      child.once('close', (code, signal) => resolve({ code, signal, out, err, pid: child.pid })),
-    );
+  syncBuiltinESMExports();
+}
+
+function modelAppAncestry(t) {
+  const spawnSync0 = childProcess.spawnSync;
+  // Only the app-server ancestry query is modeled; birth and service observations stay real.
+  const ancestry = new Map([
+    [process.ppid, `${process.pid} /fixture/bridge /fixture/bridge\n`],
+    [process.pid, `${process.ppid} /fixture/codex /fixture/codex app-server\n`],
+  ]);
+  childProcess.spawnSync = function (command, args, ...rest) {
+    for (const [pid, stdout] of ancestry) {
+      const query = ['-p', String(pid), '-o', 'ppid=', '-o', 'comm=', '-o', 'args='];
+      if (command === 'ps' && JSON.stringify(args) === JSON.stringify(query)) return { status: 0, stdout, stderr: '' };
+    }
+    return spawnSync0.call(this, command, args, ...rest);
   };
+  syncBuiltinESMExports();
+
+  t.after(() => {
+    childProcess.spawnSync = spawnSync0;
+    syncBuiltinESMExports();
+  });
+}
+
+function writeMeta(transcript, id, source) {
+  writeFileSync(transcript, JSON.stringify({ type: 'session_meta', payload: { id, source } }) + '\n', { mode: 0o600 });
+}
+
+async function rejectExecTranscript(t, hook, evidence, attempt) {
+  const { transcript, nativeId, credential } = hook;
+  const original = readFileSync(transcript);
+  t.after(() => writeFileSync(transcript, original));
+  const saved = evidence.map((file) => [file, readFileSync(file)]);
+  writeMeta(transcript, nativeId, 'exec');
+  await assert.rejects(async () => attempt(), /BB root requires a cli or vscode/);
+  for (const [file, bytes] of saved)
+    assert.ok(readFileSync(file).equals(bytes), `changed retained proof: ${path.basename(file)}`);
+  assert.equal(readPrivate(credential.credentialFile).nativeBinding.state, 'pending');
+}
+
+async function pendingStatus(paths, { credential, nativeId }) {
+  const pending = await fetch(readDiscovery(paths).url + 'mcp/bus', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${credential.token}`,
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      'codex-thread-id': nativeId,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'promptobus_status', arguments: {} },
+    }),
+  });
+
+  const body = await pending.text();
+  assert.equal(pending.status, 403, `pending HTTP status: ${body.replaceAll(credential.token, '[redacted]')}`);
+}
+
+function startOwner(root, binPath, env, paths, host) {
   let failure;
   let stopped = false;
   const owner = spawn(process.execPath, [binPath, 'service', 'run'], {
@@ -106,15 +139,33 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     failure = error;
   });
   const running = new Promise((resolve) => owner.once('close', (code, signal) => resolve({ code, signal })));
-  const refused = async (action, pattern) => {
-    try {
-      await action();
-      return false;
-    } catch (error) {
-      return !pattern || pattern.test(error.message);
+
+  async function close() {
+    if (!stopped && owner.exitCode === null && owner.signalCode === null) {
+      if (readDiscovery(paths)?.process.pid === owner.pid)
+        await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
+      else owner.kill('SIGTERM');
     }
-  };
-  try {
+    await running;
+    if (stopped && readDiscovery(paths)) {
+      const cleanup = spawn(process.execPath, [binPath, 'service', 'stop', '--json'], {
+        cwd: root,
+        env,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let err = '';
+      cleanup.stderr.on('data', (chunk) => {
+        err += chunk;
+      });
+      const code = await new Promise((resolve) => cleanup.once('close', resolve));
+      if (code !== 0) {
+        throw new Error(`Owned root fixture cleanup failed (${code}): ${err}`);
+      }
+    }
+
+    if (failure) throw failure;
+  }
+  async function ready() {
     const deadline = Date.now() + 5000;
     while (
       readDiscovery(paths)?.process.pid !== owner.pid &&
@@ -128,788 +179,741 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     const initialOwner = readDiscovery(paths);
     if (initialOwner?.process.pid !== owner.pid)
       throw new Error(`Root profile fixture service did not become ready: ${ownerError}`);
-    const input = { id: 'bb-native', nativeStore };
-    check(
-      'root profiles refuse unsafe IDs',
-      await refused(() => approveCodexRootProfile(host, { ...input, id: '../escape' }, env)),
-    );
-    check(
-      'root profiles require an absolute native account store',
-      await refused(() => approveCodexRootProfile(host, { ...input, nativeStore: 'native-store' }, env)),
-    );
-    for (const marker of [
-      { PROMPTOBUS_ROLE: 'worker:foreign' },
-      { PROMPTOBUS_CLAUDE_SESSION: '/owned/record' },
-      { PROMPTOBUS_CLIENT_FILE: '/owned/client' },
-    ]) {
-      check(
-        'managed launch evidence refuses root approval before snapshot creation',
-        (await refused(() => approveCodexRootProfile(host, input, { ...env, ...marker }))) &&
-          !existsSync(path.join(paths.directory, 'root-profile-bb-native.json')),
-      );
-    }
-    const result = await approveCodexRootProfile(host, input, env),
-      file = path.join(paths.directory, 'root-profile-bb-native.json');
-    const profile = readPrivate(file),
-      snapshot = readPrivate(profile.ownerEnvironment);
-    check(
-      'approval records exact canonical root store runtime and native account',
-      profile.root === paths.root &&
-        profile.home === paths.home &&
-        profile.runtime === runtimeIdentity(host) &&
-        profile.nativeStore === realpathSync(nativeStore) &&
-        path.isAbsolute(profile.bb),
-    );
-    check(
-      'profile and full owner snapshot remain private',
-      (statSync(file).mode & 0o777) === 0o600 &&
-        (statSync(profile.ownerEnvironment).mode & 0o777) === 0o600 &&
-        snapshot.root === paths.root &&
-        snapshot.home === paths.home,
-    );
-    check(
-      'returned HTTP and ordered hook configuration contain references and no credential',
-      result.server.url === `${readDiscovery(paths).url}mcp/bus` &&
-        result.server.http_headers_helper.includes('headers') &&
-        result.server.http_headers_helper.includes('--profile') &&
-        result.server.http_headers_helper.includes('bb-native') &&
-        result.startHook.command.includes('--root-profile') &&
-        result.startHook.command.includes('--service-home') &&
-        result.execPlanCommand.includes('exec-plan') &&
-        result.execPlanCommand.includes('--profile') &&
-        readdirSync(paths.clients).length === 0 &&
-        !JSON.stringify(result).includes('Bearer'),
-    );
-    const rootBeforePlanning = readdirSync(root, { recursive: true }).sort();
-    const planned = planHookInstall(host, root, ['claude', 'codex'], { rootProfile: result });
-    const codexHooks = JSON.parse(
-      planned.writes.find((write) => write.rel === path.join('.codex', 'hooks.json')).text,
-    ).hooks;
-    const claudeHooks = JSON.parse(
-      planned.writes.find((write) => write.rel === path.join('.claude', 'settings.json')).text,
-    ).hooks;
-    check(
-      'pure install planning uses one supplied ordered Codex start hook and keeps ordinary Stop',
-      codexHooks.SessionStart.length === 1 &&
-        codexHooks.SessionStart[0].hooks.length === 1 &&
-        codexHooks.SessionStart[0].hooks[0].command === result.startHook.command &&
-        !codexHooks.Stop[0].hooks[0].command.includes('--root-profile') &&
-        !claudeHooks.SessionStart[0].hooks[0].command.includes('--root-profile'),
-    );
-    check(
-      'root hook planning leaves native MCP configuration to the consumer without writing files',
-      !planned.writes.some((write) => write.rel === path.join('.codex', 'config.toml')) &&
-        JSON.stringify(rootBeforePlanning) === JSON.stringify(readdirSync(root, { recursive: true }).sort()),
-    );
-    check(
-      'a Codex root descriptor cannot select another root harness',
-      await refused(() => planHookInstall(host, root, ['claude'], { rootProfile: result })),
-    );
-    const before = readdirSync(paths.directory).filter((name) => name.startsWith('owner-environment-'));
-    await approveCodexRootProfile(host, input, env);
-    check(
-      'reapproving the exact profile preserves its original owner snapshot',
-      JSON.stringify(before) ===
-        JSON.stringify(readdirSync(paths.directory).filter((name) => name.startsWith('owner-environment-'))) &&
-        readPrivate(file).ownerEnvironment === profile.ownerEnvironment,
-    );
-    check(
-      'an existing profile cannot switch account stores',
-      await refused(() => approveCodexRootProfile(host, { ...input, nativeStore: nativeOther }, env)),
-    );
-    check(
-      'headers cannot be requested outside a real native app-server ancestry',
-      (await refused(() => codexRootHeaders(host, input.id, env))) && readdirSync(paths.clients).length === 0,
-    );
-    await authorizeCodexRootStart(host, 'absent-profile', { hook_event_name: 'Stop' }, env);
-    check('ordinary Stop does not open a root profile or native capability', readdirSync(paths.clients).length === 0);
-    check(
-      'inherited native env cannot replace root SessionStart proof',
-      await refused(() =>
-        authorizeCodexRootStart(
-          host,
-          input.id,
-          { hook_event_name: 'SessionStart' },
-          { ...env, CODEX_THREAD_ID: 'inherited-native' },
-        ),
-      ),
-    );
-    for (const change of [{ root: `${root}-foreign` }, { home: `${home}-foreign` }, { runtime: 'foreign-runtime' }]) {
-      writePrivate(file, { ...profile, ...change });
-      check(
-        'root headers refuse a changed canonical profile scope before native ancestry lookup',
-        await refused(() => codexRootHeaders(host, input.id, env), /not approved/),
-      );
-    }
-    writePrivate(file, profile);
-    chmodSync(file, 0o644);
-    check(
-      'public-readable root manifests refuse before credential allocation',
-      (await refused(() => codexRootHeaders(host, input.id, env))) && readdirSync(paths.clients).length === 0,
-    );
-    chmodSync(file, 0o600);
-    for (const exists of [true, false]) {
-      const id = exists ? 'first-await-existing' : 'first-await-new',
-        firstFile = path.join(paths.directory, `root-profile-${id}.json`);
-      if (exists) await approveCodexRootProfile(host, { id, nativeStore }, env);
-      const release = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
-      if (!release) throw new Error('First-await fixture did not own the admission lock');
-      let calls = 0,
-        settled = false,
-        pending;
-      try {
-        pending = approveCodexRootProfile(
-          host,
-          {
-            id,
-            nativeStore,
-            createRoot: async () => {
-              calls += 1;
-              return { id: 'thr_foreign_baseline' };
-            },
-          },
-          env,
-        ).then(
-          () => {
-            settled = true;
-            return null;
-          },
-          (error) => {
-            settled = true;
-            return error;
-          },
-        );
-        await new Promise((resolve) => setImmediate(resolve));
-        check('profile approval actually waits on the held first admission lock', !settled && calls === 0);
-        const replacement = {
-          ...profile,
-          id,
-          ownerEnvironment: createOwnerEnvironment(host, { ...env, APPROVAL_FIXTURE: 'replacement' }),
-        };
-        writePrivate(firstFile, replacement);
-        const changed = readFileSync(firstFile, 'utf8'),
-          state = readFileSync(path.join(paths.directory, 'root-admission', 'state.json'), 'utf8');
-        const snapshots = readdirSync(paths.directory)
-          .filter((name) => name.startsWith('owner-environment-'))
-          .sort();
-        release();
-        const error = await pending;
-        check(
-          `${exists ? 'existing' : 'absent'} profile cannot adopt a foreign owner snapshot during its first approval await`,
-          /owner or approved profile changed/.test(error?.message ?? '') &&
-            calls === 0 &&
-            readFileSync(firstFile, 'utf8') === changed &&
-            readFileSync(path.join(paths.directory, 'root-admission', 'state.json'), 'utf8') === state &&
-            JSON.stringify(snapshots) ===
-              JSON.stringify(
-                readdirSync(paths.directory)
-                  .filter((name) => name.startsWith('owner-environment-'))
-                  .sort(),
-              ) &&
-            readdirSync(paths.clients).length === 0,
-        );
-      } finally {
-        release();
-        if (pending) await pending;
-      }
-    }
-    const driftInput = { id: 'await-profile-drift', nativeStore };
-    await approveCodexRootProfile(host, driftInput, env);
-    const driftFile = path.join(paths.directory, 'root-profile-await-profile-drift.json');
-    const request = http.request;
-    let entered,
-      calls = 0,
-      resumed = false;
-    const statusEntered = new Promise((resolve) => {
-      entered = resolve;
-    });
-    http.request = function (...args) {
-      const call = request.apply(this, args),
-        end = call.end;
-      call.end = function (body, ...rest) {
-        if (typeof body === 'string' && JSON.parse(body).operation === 'status') entered();
-        return end.call(this, body, ...rest);
-      };
-      return call;
-    };
-    syncBuiltinESMExports();
-    process.kill(owner.pid, 'SIGSTOP');
-    try {
-      const pending = approveCodexRootProfile(
-        host,
-        {
-          ...driftInput,
-          createRoot: async () => {
-            calls += 1;
-            return { id: 'thr_stale_approval' };
-          },
-        },
-        env,
-      ).then(
-        () => null,
-        (error) => error,
-      );
-      let timer;
-      const reached = await Promise.race([
-        statusEntered.then(() => true),
-        pending.then(() => false),
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve(false), 10000);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (!reached) throw new Error('Profile drift fixture did not reach the controlled actual readiness await');
-      writePrivate(driftFile, { ...readPrivate(driftFile), nativeStore: nativeOther });
-      const changed = readFileSync(driftFile, 'utf8');
-      process.kill(owner.pid, 'SIGCONT');
-      resumed = true;
-      const error = await pending;
-      check(
-        'profile drift during actual owner readiness await cannot become a new baseline for stale approval',
-        /owner or approved profile changed/.test(error?.message ?? '') &&
-          calls === 0 &&
-          readFileSync(driftFile, 'utf8') === changed &&
-          readdirSync(paths.clients).length === 0 &&
-          !readPrivate(path.join(paths.directory, 'root-admission', 'state.json')).profiles.find(
-            (value) => value.id === driftInput.id,
-          ).creation,
-      );
-    } finally {
-      if (!resumed) process.kill(owner.pid, 'SIGCONT');
-      http.request = request;
-      syncBuiltinESMExports();
-    }
-    const native = path.join(root, 'native.mjs'),
-      output = path.join(root, 'native-result.json');
-    writeFileSync(
-      native,
-      `import{writeFileSync,readdirSync}from'node:fs';
-writeFileSync(process.argv[2],JSON.stringify({pid:process.pid,args:process.argv.slice(3),native:process.env.CLAUDE_CODE_SESSION_ID,
-token:process.env.PROMPTOBUS_CLIENT_TOKEN,task:process.env.PROMPTOBUS_TASK,bb:process.env.BB_THREAD_ID,
-owner:process.env.PROMPTOBUS_OWNER_ENV_FILE,plans:readdirSync(process.env.PROMPTOBUS_SERVICE_HOME,{recursive:true}).filter(name=>/exec-.*\\.sh$/.test(name))}));\n`,
-    );
-    check(
-      'generated native handoff JavaScript syntax is valid before use',
-      spawnSync(process.execPath, ['--check', native]).status === 0,
-    );
-    const command = { file: process.execPath, args: [native, output, 'literal $(touch NEVER)', ''] };
-    for (const marker of [{ PROMPTOBUS_ROLE: 'worker:foreign' }, { PROMPTOBUS_CLIENT_FILE: '/owned/client' }]) {
-      check(
-        'managed evidence refuses ordinary root preflight before writing a plan',
-        await refused(() => codexRootExecPlan(host, input.id, command, { env: { ...env, ...marker } })),
-      );
-    }
-    check(
-      'root preflight refuses a missing approved BB profile',
-      await refused(() => codexRootExecPlan(host, 'missing', command, { env })),
-    );
-    const staged = await codexRootExecPlan(host, input.id, command, { env });
-    check(
-      'root preflight stages a private plan and grants no native capability',
-      path.dirname(staged) === paths.directory &&
-        (statSync(staged).mode & 0o777) === 0o600 &&
-        readdirSync(paths.clients).length === 0,
-    );
-    check(
-      'private plan consumption does not expose its pathname in transient helper argv',
-      !readFileSync(staged, 'utf8').split('\n')[0].includes(staged) &&
-        !readFileSync(staged, 'utf8').includes('/bin/rm -f --'),
-    );
-    check(
-      'generated one-shot plan shell syntax is valid before consumption',
-      spawnSync('/bin/sh', ['-n', staged]).status === 0,
-    );
-    rmSync(staged);
+
+    return initialOwner;
+  }
+  async function stop(initialOwner) {
     await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
     const exited = await running;
     stopped = true;
-    check(
-      'the initial owned service child positively exits before the cold handoff',
+    assert.ok(
       exited.code === 0 && exited.signal === null && (await processStateAsync(initialOwner.process)) === 'dead',
-      ownerError,
+      'the initial owned service child positively exits before the cold handoff' + ' — ' + ownerError,
     );
-    const retainedDiscovery = readFileSync(paths.discovery, 'utf8');
-    const beforePreview = readdirSync(paths.directory, { recursive: true }).sort();
-    const preview = await codexRootExecPlan(host, input.id, command, { env, dryRun: true });
-    check(
-      'a cold dry-run neither ensures the service nor stages an exec plan',
-      preview.preflight === 'notRun' &&
-        preview.nativeAuthorization === 'notRun' &&
-        readFileSync(paths.discovery, 'utf8') === retainedDiscovery &&
-        JSON.stringify(beforePreview) === JSON.stringify(readdirSync(paths.directory, { recursive: true }).sort()),
-    );
-    const dry = await run([
-      '--profile',
-      input.id,
-      '--service-home',
-      serviceHome,
-      '--dry-run',
-      '--',
-      ...[command.file, ...command.args],
-    ]);
-    check(
-      'the POSIX launcher dry-run prints only the pure plan without running native code',
-      dry.code === 0 &&
-        JSON.parse(dry.out).nativeAuthorization === 'notRun' &&
-        !existsSync(output) &&
-        readFileSync(paths.discovery, 'utf8') === retainedDiscovery,
-      dry.err,
-    );
-    const executed = await run(
-      ['--profile', input.id, '--service-home', serviceHome, '--', command.file, ...command.args],
-      {
-        CLAUDE_CODE_SESSION_ID: 'ancestor-native',
-        PROMPTOBUS_CLIENT_TOKEN: 'ancestor-token',
-        PROMPTOBUS_TASK: 'ancestor-task',
-        BB_THREAD_ID: 'ancestor-bb',
-      },
-    );
-    check(
-      'the POSIX launcher cold preflight hands off through a package-bin symlink',
-      executed.code === 0 && executed.signal === null,
-      executed.err,
-    );
-    const receipt = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')) : {};
-    check(
-      'native exec keeps the launcher PID and exact literal arguments without a Node proxy',
-      receipt.pid === executed.pid &&
-        JSON.stringify(receipt.args) === JSON.stringify(command.args.slice(2)) &&
-        !existsSync(path.join(root, 'NEVER')),
-    );
-    check(
-      'exec removes inherited actor credentials and deletes its private plan before native execution',
-      receipt.native === undefined &&
-        receipt.token === undefined &&
-        receipt.task === undefined &&
-        receipt.bb === undefined &&
-        receipt.owner === profile.ownerEnvironment &&
-        receipt.plans?.length === 0,
-    );
-    check(
-      'preflight starts one service without claiming a native binding from the shell PID',
-      readDiscovery(paths) && readdirSync(paths.clients).length === 0,
-    );
-    for (const ordering of ['normal', 'early']) {
-      const id = `created-${ordering}`,
-        bbThreadId = `thr_created_${ordering}`,
-        nativeId = randomUUID();
-      const executionScope = { project: 'project-owned', environment: `environment-${ordering}` };
-      const admission = createRootAdmission(host, { env }),
-        appServer = requireProcess(),
-        nonce = randomUUID();
-      let calls = 0,
-        credential;
-      const cacheVerifiedHookFixture = async () => {
-        const profile = readPrivate(path.join(paths.directory, `root-profile-${id}.json`));
-        const actorEnv = { ...env, PROMPTOBUS_OWNER_ENV_FILE: profile.ownerEnvironment };
-        for (const name of [
-          ...actorIdentityVariables(),
-          'BB_THREAD_ID',
-          'BB_ENVIRONMENT_ID',
-          'BB_PROJECT_ID',
-          'BB_THREAD_STORAGE',
-        ])
-          delete actorEnv[name];
-        credential = await registerServiceClient(
-          host,
-          {
-            cwd: root,
-            env: actorEnv,
-            pollEnv: env,
-            lifetime: { kind: 'process', process: appServer },
-            nativeBinding: { kind: 'codex', state: 'pending' },
-            bbRootNonce: nonce,
-          },
-          { env, pollEnv: env },
-        );
-        const transcript = path.join(nativeStore, `${nativeId}.jsonl`);
-        writeFileSync(
-          transcript,
-          JSON.stringify({ type: 'session_meta', payload: { id: nativeId, source: 'vscode' } }) + '\n',
-          { mode: 0o600 },
-        );
-        const file = path.join(
-          paths.directory,
-          `root-client-${createHash('sha256')
-            .update(JSON.stringify([id, appServer]))
-            .digest('hex')}.json`,
-        );
-        // This private fixture represents a previously verified hook; it is not native creation evidence.
-        writePrivate(file, {
-          schemaVersion: 1,
-          profile: id,
-          runtime: runtimeIdentity(host),
-          appServer,
-          nonce,
-          clientId: credential.clientId,
-          credentialFile: credential.credentialFile,
-          nativeStart: { nativeThreadId: nativeId, transcript },
+  }
+  return { owner, ready, stop, close };
+}
+
+function writeNativeProbe(native) {
+  writeFileSync(
+    native,
+    `import{writeFileSync,readdirSync}from'node:fs';
+writeFileSync(process.argv[2],JSON.stringify({pid:process.pid,args:process.argv.slice(3),native:process.env.CLAUDE_CODE_SESSION_ID,
+token:process.env.PROMPTOBUS_CLIENT_TOKEN,task:process.env.PROMPTOBUS_TASK,bb:process.env.BB_THREAD_ID,
+owner:process.env.PROMPTOBUS_OWNER_ENV_FILE,plans:readdirSync(process.env.PROMPTOBUS_SERVICE_HOME,{recursive:true}).filter(name=>/exec-.*\\.sh$/.test(name))}));\n`,
+  );
+  assert.equal(
+    spawnSync(process.execPath, ['--check', native]).status,
+    0,
+    'generated native handoff JavaScript syntax is valid before use',
+  );
+}
+
+if (!['darwin', 'linux'].includes(process.platform)) {
+  test('BB native root profile', { skip: 'This platform has no implemented process-birth observer' });
+} else {
+  describe('BB root profile pins approval, execution scope and physical owner', () => {
+    const root = realpathSync(makeSandbox('promptobus-root-profile-'));
+    const serviceHome = makeServiceTestDirectory('pb-root-profile-');
+    let service, initialOwner, profile;
+    after(async () => {
+      await service?.close();
+      rmSync(serviceHome, { recursive: true, force: true });
+    });
+    const home = path.join(root, '.promptobus'),
+      nativeStore = path.join(root, 'native-store'),
+      nativeOther = path.join(root, 'native-other');
+    for (const directory of [nativeStore, nativeOther]) mkdirSync(directory, { recursive: true });
+    const bb = path.join(root, 'bb');
+    writeFileSync(bb, '#!/bin/sh\nexit 93\n', { mode: 0o700 });
+    assert.equal(spawnSync('/bin/sh', ['-n', bb]).status, 0, 'generated BB launcher shell syntax is valid before use');
+    const binPath = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
+    const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+    const env = {
+      ...process.env,
+      BB_CLI: bb,
+      PROMPTOBUS_HOME: home,
+      PROMPTOBUS_SERVICE_HOME: serviceHome,
+      PROMPTOBUS_SERVICE_IDLE_MS: '60000',
+      PROMPTOBUS_WARDEN: 'off',
+    };
+    for (const key of Object.keys(env))
+      if (/^PROMPTOBUS_(CLIENT_|OWNER_ENV_FILE$|ROLE$|TASK$|.*_SESSION$)/.test(key)) delete env[key];
+    writeHostConfig(root, { tools: [] });
+    const host = createStandaloneHost({ cwd: root, binPath, version }),
+      paths = servicePaths(host, env);
+    const wrapper = fileURLToPath(new URL('../bin/promptobus-root', import.meta.url));
+    const launcher = path.join(root, 'launcher-link');
+    symlinkSync(wrapper, launcher);
+    const run = (args, extra = {}) => {
+      const child = spawn('/bin/sh', [launcher, ...args], {
+        cwd: root,
+        env: { ...env, ...extra },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '',
+        err = '';
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        err += chunk;
+      });
+      return new Promise((resolve) =>
+        child.once('close', (code, signal) => resolve({ code, signal, out, err, pid: child.pid })),
+      );
+    };
+
+    const input = { id: 'bb-native', nativeStore };
+    const file = path.join(paths.directory, 'root-profile-bb-native.json');
+    const stateFile = path.join(paths.directory, 'root-admission', 'state.json');
+    const ledgerFile = path.join(paths.directory, 'native-admission.json');
+    const clients = () => readdirSync(paths.clients).sort();
+    const snapshots = () => readdirSync(paths.directory).filter((name) => name.startsWith('owner-environment-'));
+    const approve = (subject) => approveCodexRootProfile(host, subject, env);
+    const headers = () => codexRootHeaders(host, input.id, env);
+    before(async () => {
+      service = startOwner(root, binPath, env, paths, host);
+      initialOwner = await service.ready();
+    });
+
+    describe('approval before any credential exists', () => {
+      for (const [name, change] of [
+        ['unsafe profile id', { id: '../escape' }],
+        ['relative native store', { nativeStore: 'native-store' }],
+      ]) {
+        test(`reject ${name}`, async () => {
+          await assert.rejects(async () => approve({ ...input, ...change }));
         });
-        if (ordering === 'early') {
-          const original = readFileSync(transcript),
-            launchBefore = readFileSync(file);
-          const stateFile = path.join(paths.directory, 'root-admission', 'state.json'),
-            stateBefore = readFileSync(stateFile);
-          writeFileSync(
-            transcript,
-            JSON.stringify({ type: 'session_meta', payload: { id: nativeId, source: 'exec' } }) + '\n',
-          );
-          const spawnSync0 = childProcess.spawnSync;
-          // Only the app-server ancestry query is modeled; birth and service observations stay real.
-          childProcess.spawnSync = function (command, args, ...rest) {
-            if (
-              command === 'ps' &&
-              JSON.stringify(args) ===
-                JSON.stringify(['-p', String(process.ppid), '-o', 'ppid=', '-o', 'comm=', '-o', 'args='])
-            ) {
-              return { status: 0, stdout: `${process.pid} /fixture/bridge /fixture/bridge\n`, stderr: '' };
-            }
-            if (
-              command === 'ps' &&
-              JSON.stringify(args) ===
-                JSON.stringify(['-p', String(process.pid), '-o', 'ppid=', '-o', 'comm=', '-o', 'args='])
-            ) {
-              return { status: 0, stdout: `${process.ppid} /fixture/codex /fixture/codex app-server\n`, stderr: '' };
-            }
-            return spawnSync0.call(this, command, args, ...rest);
-          };
-          syncBuiltinESMExports();
-          try {
-            check(
-              'BB hook rejects exec SessionMeta before deferring creation or changing retained proof',
-              (await refused(
-                () =>
-                  authorizeCodexRootStart(
-                    host,
-                    id,
-                    { hook_event_name: 'SessionStart', session_id: nativeId, transcript_path: transcript },
-                    env,
-                  ),
-                /BB root requires a cli or vscode/,
-              )) &&
-                readFileSync(file).equals(launchBefore) &&
-                readFileSync(stateFile).equals(stateBefore) &&
-                readPrivate(credential.credentialFile).nativeBinding.state === 'pending',
-            );
-          } finally {
-            childProcess.spawnSync = spawnSync0;
-            syncBuiltinESMExports();
-            writeFileSync(transcript, original);
-          }
-        }
-        return admission.deferRootCreation(id, file, { nativeThreadId: nativeId, appServer, nonce });
-      };
-      const createRoot = async (descriptor) => {
-        calls += 1;
-        const unlock = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
-        check('trusted ordinary create runs outside the owner lock', !!unlock && descriptor.profile === id);
-        unlock?.();
-        const duplicate = await approveCodexRootProfile(
-          host,
-          {
+      }
+      for (const marker of [
+        { PROMPTOBUS_ROLE: 'worker:foreign' },
+        { PROMPTOBUS_CLAUDE_SESSION: '/owned/record' },
+        { PROMPTOBUS_CLIENT_FILE: '/owned/client' },
+      ]) {
+        test(`actor marker ${Object.keys(marker)} cannot approve a profile`, async () => {
+          await assert.rejects(async () => approveCodexRootProfile(host, input, { ...env, ...marker }));
+          assert.ok(!existsSync(file), 'managed launch evidence cannot create a snapshot');
+        });
+      }
+    });
+
+    describe('approved profile and hook policy', () => {
+      let result;
+      before(async () => {
+        result = await approve(input);
+        profile = readPrivate(file);
+      });
+      test('approval pins the canonical root, runtime, native store and private owner snapshot', () => {
+        const snapshot = readPrivate(profile.ownerEnvironment);
+        assert.partialDeepStrictEqual(profile, {
+          root: paths.root,
+          home: paths.home,
+          runtime: runtimeIdentity(host),
+          nativeStore: realpathSync(nativeStore),
+        });
+        assert.ok(path.isAbsolute(profile.bb));
+        for (const entry of [file, profile.ownerEnvironment]) assert.equal(statSync(entry).mode & 0o777, 0o600, entry);
+        assert.equal(snapshot.root, paths.root);
+        assert.equal(snapshot.home, paths.home);
+      });
+
+      test('HTTP and ordered hook configuration return references without a credential', () => {
+        assert.ok(
+          result.server.url === `${readDiscovery(paths).url}mcp/bus` &&
+            result.server.http_headers_helper.includes('headers') &&
+            result.server.http_headers_helper.includes('--profile') &&
+            result.server.http_headers_helper.includes('bb-native') &&
+            result.startHook.command.includes('--root-profile') &&
+            result.startHook.command.includes('--service-home') &&
+            result.execPlanCommand.includes('exec-plan') &&
+            result.execPlanCommand.includes('--profile') &&
+            readdirSync(paths.clients).length === 0 &&
+            !JSON.stringify(result).includes('Bearer'),
+          'returned HTTP and ordered hook configuration contain references and no credential',
+        );
+      });
+
+      test('hook planning is read-only and binds both runtimes', async () => {
+        const rootBeforePlanning = readdirSync(root, { recursive: true }).sort();
+        const planned = planHookInstall(host, root, ['claude', 'codex'], { rootProfile: result });
+        const codexHooks = JSON.parse(
+          planned.writes.find((write) => write.rel === path.join('.codex', 'hooks.json')).text,
+        ).hooks;
+        const claudeHooks = JSON.parse(
+          planned.writes.find((write) => write.rel === path.join('.claude', 'settings.json')).text,
+        ).hooks;
+        assert.ok(
+          codexHooks.SessionStart.length === 1 &&
+            codexHooks.SessionStart[0].hooks.length === 1 &&
+            codexHooks.SessionStart[0].hooks[0].command === result.startHook.command &&
+            !codexHooks.Stop[0].hooks[0].command.includes('--root-profile') &&
+            !claudeHooks.SessionStart[0].hooks[0].command.includes('--root-profile'),
+          'pure install planning uses one supplied ordered Codex start hook and keeps ordinary Stop',
+        );
+
+        assert.ok(!planned.writes.some((write) => write.rel === path.join('.codex', 'config.toml')));
+        assert.deepEqual(readdirSync(root, { recursive: true }).sort(), rootBeforePlanning);
+
+        await assert.rejects(
+          async () => planHookInstall(host, root, ['claude'], { rootProfile: result }),
+          'a Codex root descriptor cannot select another root harness',
+        );
+      });
+      test('reapproval keeps the exact owner snapshot', async () => {
+        const originalSnapshots = snapshots();
+        await approve(input);
+        assert.deepEqual(snapshots(), originalSnapshots);
+        assert.equal(readPrivate(file).ownerEnvironment, profile.ownerEnvironment);
+      });
+
+      test('an approved profile cannot switch its account store', async () => {
+        await assert.rejects(async () => approve({ ...input, nativeStore: nativeOther }));
+      });
+
+      test('headers require real app-server ancestry', async () => {
+        await assert.rejects(async () => headers());
+        assert.deepEqual(clients(), []);
+      });
+
+      test('Stop without a profile does not allocate a client', async () => {
+        await authorizeCodexRootStart(host, 'absent-profile', { hook_event_name: 'Stop' }, env);
+        assert.equal(
+          readdirSync(paths.clients).length,
+          0,
+          'ordinary Stop does not open a root profile or native capability',
+        );
+      });
+
+      test('inherited thread ID cannot authorize SessionStart', async () => {
+        await assert.rejects(async () =>
+          authorizeCodexRootStart(
+            host,
+            input.id,
+            { hook_event_name: 'SessionStart' },
+            { ...env, CODEX_THREAD_ID: 'inherited-native' },
+          ),
+        );
+      });
+
+      for (const change of [{ root: `${root}-foreign` }, { home: `${home}-foreign` }, { runtime: 'foreign-runtime' }]) {
+        test(`headers refuse changed ${Object.keys(change)} before native ancestry lookup`, async (t) => {
+          t.after(() => writePrivate(file, profile));
+          writePrivate(file, { ...profile, ...change });
+          await assert.rejects(async () => headers(), /not approved/);
+        });
+      }
+      test('public-readable manifests refuse before credential allocation', async (t) => {
+        t.after(() => chmodSync(file, 0o600));
+        chmodSync(file, 0o644);
+        await assert.rejects(async () => headers());
+        assert.deepEqual(clients(), []);
+      });
+    });
+
+    describe('profile authority across waits', () => {
+      for (const exists of [true, false]) {
+        test(`root scope drift with existing store: ${exists}`, async (t) => {
+          const id = exists ? 'first-await-existing' : 'first-await-new',
+            firstFile = path.join(paths.directory, `root-profile-${id}.json`);
+          if (exists) await approveCodexRootProfile(host, { id, nativeStore }, env);
+          const release = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
+          if (!release) throw new Error('First-await fixture did not own the admission lock');
+
+          let calls = 0,
+            settled = false;
+          const pending = approve({
             id,
             nativeStore,
-            executionScope,
             createRoot: async () => {
-              calls += 1;
-              throw new Error('duplicate spawn');
+              calls++;
+              return { id: 'thr_foreign_baseline' };
             },
-          },
-          env,
-        );
-        check(
-          'concurrent approval of a pending operation does not repeat create',
-          duplicate.creation.state === 'pending' && calls === 1,
-        );
-        if (ordering === 'early') {
-          check(
-            'an early retained hook remains pending before its actual BB creation returns',
-            (await cacheVerifiedHookFixture()) &&
-              readPrivate(credential.credentialFile).nativeBinding.state === 'pending',
-          );
-          const pending = await fetch(readDiscovery(paths).url + 'mcp/bus', {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${credential.token}`,
-              accept: 'application/json, text/event-stream',
-              'content-type': 'application/json',
-              'codex-thread-id': nativeId,
-            },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 1,
-              method: 'tools/call',
-              params: { name: 'promptobus_status', arguments: {} },
-            }),
+          })
+            .then(
+              () => null,
+              (error) => error,
+            )
+            .finally(() => {
+              settled = true;
+            });
+          let locked = true;
+          t.after(async () => {
+            if (locked) release();
+            await pending;
           });
-          const pendingBody = await pending.text();
-          check(
-            'no capability is granted while the early creation is pending',
-            pending.status === 403,
-            JSON.stringify({ status: pending.status, body: pendingBody }),
-          );
-        }
-        writeFileSync(
-          bb,
-          "#!/bin/sh\nprintf '%s\\n' '" +
-            JSON.stringify({ root, home, complete: true, eligibility: 'eligible', bbThreadId }) +
-            "'\n",
-          { mode: 0o700 },
-        );
-        return { id: bbThreadId };
-      };
-      const created = await approveCodexRootProfile(host, { id, nativeStore, executionScope, createRoot }, env);
-      if (ordering === 'normal') {
-        check('a post-bind hook uses the same approved created BB thread', !(await cacheVerifiedHookFixture()));
-        const descriptor = await approveCodexRootProfile(host, { id, nativeStore, executionScope }, env);
-        check(
-          'callback-free scoped approval cannot realize the retained pending native proof',
-          descriptor.creation === undefined &&
-            calls === 1 &&
-            readPrivate(credential.credentialFile).nativeBinding.state === 'pending',
-        );
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.ok(!settled && calls === 0, 'profile approval actually waits on the held first admission lock');
+          const replacement = {
+            ...profile,
+            id,
+            ownerEnvironment: createOwnerEnvironment(host, { ...env, APPROVAL_FIXTURE: 'replacement' }),
+          };
+          writePrivate(firstFile, replacement);
+
+          const changed = readFileSync(firstFile, 'utf8');
+          const state = readFileSync(stateFile, 'utf8');
+          const retained = snapshots().sort();
+          release();
+          locked = false;
+          assert.match((await pending)?.message ?? '', /owner or approved profile changed/);
+          assert.equal(calls, 0);
+          assert.ok(readFileSync(firstFile, 'utf8') === changed, 'foreign owner snapshot was replaced');
+          assert.ok(readFileSync(stateFile, 'utf8') === state, 'approval state was replaced');
+          assert.deepEqual(snapshots().sort(), retained);
+          assert.deepEqual(clients(), []);
+        });
       }
-      if (ordering === 'normal') {
-        const transcript = path.join(nativeStore, `${nativeId}.jsonl`),
-          original = readFileSync(transcript);
-        const stateFile = path.join(paths.directory, 'root-admission', 'state.json'),
-          stateBefore = readFileSync(stateFile);
-        const ledgerFile = path.join(paths.directory, 'native-admission.json'),
-          ledgerBefore = readFileSync(ledgerFile);
-        writeFileSync(
-          transcript,
-          JSON.stringify({ type: 'session_meta', payload: { id: nativeId, source: 'exec' } }) + '\n',
+      test('profile replacement across awaited status invalidates approval', async (t) => {
+        const driftInput = { id: 'await-profile-drift', nativeStore };
+        await approveCodexRootProfile(host, driftInput, env);
+        const driftFile = path.join(paths.directory, 'root-profile-await-profile-drift.json');
+
+        const { owner } = service;
+        let calls = 0;
+        const { promise: statusEntered, resolve: entered } = Promise.withResolvers();
+        observeStatus(t, entered);
+        assert.equal(await processStateAsync(initialOwner.process), 'alive');
+        assert.ok(owner.kill('SIGSTOP'), 'could not pause owned service');
+        let paused = true,
+          pending;
+        t.after(async () => {
+          if (paused) owner.kill('SIGCONT');
+          await pending;
+        });
+        pending = approve({
+          ...driftInput,
+          createRoot: async () => {
+            calls++;
+            return { id: 'thr_stale_approval' };
+          },
+        }).then(
+          () => null,
+          (error) => error,
         );
-        try {
-          check(
-            'BB retained-proof realization rejects exec SessionMeta without binding or replacing owner state',
-            (await refused(
-              () => approveCodexRootProfile(host, { id, nativeStore, executionScope, createRoot }, env),
-              /BB root requires a cli or vscode/,
-            )) &&
-              readPrivate(credential.credentialFile).nativeBinding.state === 'pending' &&
-              calls === 1 &&
-              readFileSync(stateFile).equals(stateBefore) &&
-              readFileSync(ledgerFile).equals(ledgerBefore),
-          );
-        } finally {
-          writeFileSync(transcript, original);
-        }
+        let timer;
+        const reached = await Promise.race([
+          statusEntered.then(() => true),
+          pending.then(() => false),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), 10000);
+          }),
+        ]);
+        clearTimeout(timer);
+        if (!reached) throw new Error('Profile drift fixture did not reach the controlled actual readiness await');
+        writePrivate(driftFile, { ...readPrivate(driftFile), nativeStore: nativeOther });
+        const changed = readFileSync(driftFile, 'utf8');
+        assert.ok(owner.kill('SIGCONT'), 'could not resume owned service');
+        paused = false;
+        const error = await pending;
+        assert.ok(
+          /owner or approved profile changed/.test(error?.message ?? '') &&
+            calls === 0 &&
+            readFileSync(driftFile, 'utf8') === changed &&
+            readdirSync(paths.clients).length === 0 &&
+            !readPrivate(stateFile).profiles.find((value) => value.id === driftInput.id).creation,
+          'profile drift during actual owner readiness await cannot become a new baseline for stale approval',
+        );
+      });
+    });
+
+    const native = path.join(root, 'native.mjs'),
+      output = path.join(root, 'native-result.json');
+    const command = { file: process.execPath, args: [native, output, 'literal $(touch NEVER)', ''] };
+
+    describe('private launch plan', () => {
+      before(() => writeNativeProbe(native));
+      for (const marker of [{ PROMPTOBUS_ROLE: 'worker:foreign' }, { PROMPTOBUS_CLIENT_FILE: '/owned/client' }]) {
+        test(`preflight refuses actor marker ${Object.keys(marker)}`, async () => {
+          await assert.rejects(async () => codexRootExecPlan(host, input.id, command, { env: { ...env, ...marker } }));
+        });
       }
-      const recovered = await approveCodexRootProfile(host, { id, nativeStore, executionScope, createRoot }, env);
-      check(
-        `${ordering} ordering realizes the retained same native proof without repeating ordinary create`,
-        calls === 1 &&
-          created.creation.bbThreadId === bbThreadId &&
-          recovered.creation.bbThreadId === bbThreadId &&
-          readPrivate(credential.credentialFile).nativeBinding.state === 'bound' &&
-          readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.some(
-            (binding) => binding.nativeId === nativeId && binding.ownerKey === bbThreadId && binding.nonce === nonce,
-          ),
+      test('preflight refuses a missing approved profile', async () => {
+        await assert.rejects(async () => codexRootExecPlan(host, 'missing', command, { env }));
+      });
+
+      test('preflight stages a private one-shot plan without a native capability', async (t) => {
+        const staged = await codexRootExecPlan(host, input.id, command, { env });
+        t.after(() => rmSync(staged, { force: true }));
+        assert.ok(
+          path.dirname(staged) === paths.directory &&
+            (statSync(staged).mode & 0o777) === 0o600 &&
+            readdirSync(paths.clients).length === 0,
+          'root preflight stages a private plan and grants no native capability',
+        );
+
+        assert.ok(
+          !readFileSync(staged, 'utf8').split('\n')[0].includes(staged) &&
+            !readFileSync(staged, 'utf8').includes('/bin/rm -f --'),
+          'private plan consumption does not expose its pathname in transient helper argv',
+        );
+
+        assert.equal(
+          spawnSync('/bin/sh', ['-n', staged]).status,
+          0,
+          'generated one-shot plan shell syntax is valid before consumption',
+        );
+      });
+    });
+
+    describe('cold POSIX handoff', () => {
+      let retainedDiscovery;
+      before(async () => {
+        await service.stop(initialOwner);
+        retainedDiscovery = readFileSync(paths.discovery, 'utf8');
+      });
+      test('API dry-run stages nothing and leaves discovery untouched', async () => {
+        const beforePreview = readdirSync(paths.directory, { recursive: true }).sort();
+        const preview = await codexRootExecPlan(host, input.id, command, { env, dryRun: true });
+        assert.ok(
+          preview.preflight === 'notRun' &&
+            preview.nativeAuthorization === 'notRun' &&
+            readFileSync(paths.discovery, 'utf8') === retainedDiscovery &&
+            JSON.stringify(beforePreview) === JSON.stringify(readdirSync(paths.directory, { recursive: true }).sort()),
+          'a cold dry-run neither ensures the service nor stages an exec plan',
+        );
+      });
+
+      test('launcher dry-run does not execute native code', async () => {
+        const dry = await run([
+          '--profile',
+          input.id,
+          '--service-home',
+          serviceHome,
+          '--dry-run',
+          '--',
+          command.file,
+          ...command.args,
+        ]);
+        assert.ok(
+          dry.code === 0 &&
+            JSON.parse(dry.out).nativeAuthorization === 'notRun' &&
+            !existsSync(output) &&
+            readFileSync(paths.discovery, 'utf8') === retainedDiscovery,
+          'the POSIX launcher dry-run prints only the pure plan without running native code' + ' — ' + dry.err,
+        );
+      });
+
+      test('real launcher preserves PID and literal args while dropping inherited credentials', async () => {
+        const executed = await run(
+          ['--profile', input.id, '--service-home', serviceHome, '--', command.file, ...command.args],
+          {
+            CLAUDE_CODE_SESSION_ID: 'ancestor-native',
+            PROMPTOBUS_CLIENT_TOKEN: 'ancestor-token',
+            PROMPTOBUS_TASK: 'ancestor-task',
+            BB_THREAD_ID: 'ancestor-bb',
+          },
+        );
+        assert.ok(
+          executed.code === 0 && executed.signal === null,
+          'the POSIX launcher cold preflight hands off through a package-bin symlink' + ' — ' + executed.err,
+        );
+
+        const receipt = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')) : {};
+        assert.ok(
+          receipt.pid === executed.pid &&
+            JSON.stringify(receipt.args) === JSON.stringify(command.args.slice(2)) &&
+            !existsSync(path.join(root, 'NEVER')),
+          'native exec keeps the launcher PID and exact literal arguments without a Node proxy',
+        );
+
+        assert.ok(
+          receipt.native === undefined &&
+            receipt.token === undefined &&
+            receipt.task === undefined &&
+            receipt.bb === undefined &&
+            receipt.owner === profile.ownerEnvironment &&
+            receipt.plans?.length === 0,
+          'exec removes inherited actor credentials and deletes its private plan before native execution',
+        );
+
+        assert.ok(
+          readDiscovery(paths) && readdirSync(paths.clients).length === 0,
+          'preflight starts one service without claiming a native binding from the shell PID',
+        );
+      });
+    });
+
+    async function retainHook(t, id, nativeId, appServer, nonce) {
+      const profile = readPrivate(path.join(paths.directory, `root-profile-${id}.json`));
+      const actorEnv = { ...env, PROMPTOBUS_OWNER_ENV_FILE: profile.ownerEnvironment };
+      for (const name of [
+        ...actorIdentityVariables(),
+        'BB_THREAD_ID',
+        'BB_ENVIRONMENT_ID',
+        'BB_PROJECT_ID',
+        'BB_THREAD_STORAGE',
+      ])
+        delete actorEnv[name];
+      const credential = await registerServiceClient(
+        host,
+        {
+          cwd: root,
+          env: actorEnv,
+          pollEnv: env,
+          lifetime: { kind: 'process', process: appServer },
+          nativeBinding: { kind: 'codex', state: 'pending' },
+          bbRootNonce: nonce,
+        },
+        { env, pollEnv: env },
       );
-      await revokeServiceClient(host, credential.clientId, { env, pollEnv: env });
+
+      t.after(() => revokeServiceClient(host, credential.clientId, { env, pollEnv: env }));
+      const transcript = path.join(nativeStore, `${nativeId}.jsonl`);
+      writeMeta(transcript, nativeId, 'vscode');
+      const file = path.join(
+        paths.directory,
+        `root-client-${createHash('sha256')
+          .update(JSON.stringify([id, appServer]))
+          .digest('hex')}.json`,
+      );
+      // This private fixture represents a previously verified hook; it is not native creation evidence.
+      writePrivate(file, {
+        schemaVersion: 1,
+        profile: id,
+        runtime: runtimeIdentity(host),
+        appServer,
+        nonce,
+        clientId: credential.clientId,
+        credentialFile: credential.credentialFile,
+        nativeStart: { nativeThreadId: nativeId, transcript },
+      });
+
+      return { credential, nativeId, transcript, file };
     }
-    const stateFile = path.join(paths.directory, 'root-admission', 'state.json');
+    for (const ordering of ['normal', 'early']) {
+      test(`root launch ordering: ${ordering}`, async (t) => {
+        const id = `created-${ordering}`,
+          bbThreadId = `thr_created_${ordering}`,
+          nativeId = randomUUID();
+        const executionScope = { project: 'project-owned', environment: `environment-${ordering}` };
+        const admission = createRootAdmission(host, { env }),
+          appServer = requireProcess(),
+          nonce = randomUUID();
+
+        const subject = { id, nativeStore, executionScope };
+        let calls = 0,
+          hook;
+        const defer = () => admission.deferRootCreation(id, hook.file, { nativeThreadId: nativeId, appServer, nonce });
+        const binding = () => readPrivate(hook.credential.credentialFile).nativeBinding.state;
+        async function createRoot(descriptor) {
+          calls++;
+          await t.test('concurrent approval observes pending creation outside the owner lock', async () => {
+            const unlock = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
+            assert.ok(unlock, 'create must run outside the owner lock');
+            unlock();
+            assert.equal(descriptor.profile, id);
+            const duplicate = await approve({
+              ...subject,
+              createRoot: async () => {
+                calls++;
+                throw new Error('duplicate spawn');
+              },
+            });
+            assert.equal(duplicate.creation.state, 'pending');
+            assert.equal(calls, 1);
+          });
+          if (ordering === 'early') {
+            hook = await retainHook(t, id, nativeId, appServer, nonce);
+            await t.test('exec SessionMeta cannot replace the early hook proof', async (t) => {
+              modelAppAncestry(t);
+              await rejectExecTranscript(t, hook, [hook.file, stateFile], () =>
+                authorizeCodexRootStart(
+                  host,
+                  id,
+                  { hook_event_name: 'SessionStart', session_id: nativeId, transcript_path: hook.transcript },
+                  env,
+                ),
+              );
+            });
+            assert.ok(await defer(), 'early retained hook must be deferred');
+            assert.equal(binding(), 'pending');
+            await t.test('pending creation cannot grant HTTP status', () => pendingStatus(paths, hook));
+          }
+          writeFileSync(
+            bb,
+            "#!/bin/sh\nprintf '%s\\n' '" +
+              JSON.stringify({ root, home, complete: true, eligibility: 'eligible', bbThreadId }) +
+              "'\n",
+            { mode: 0o700 },
+          );
+          return { id: bbThreadId };
+        }
+        const created = await approve({ ...subject, createRoot });
+        if (ordering === 'normal') {
+          hook = await retainHook(t, id, nativeId, appServer, nonce);
+          assert.ok(!(await defer()), 'post-bind hook must use the created BB thread');
+          await t.test('callback-free approval cannot realize pending proof', async () => {
+            const descriptor = await approve(subject);
+            assert.equal(descriptor.creation, undefined);
+            assert.equal(calls, 1);
+            assert.equal(binding(), 'pending');
+          });
+          await t.test('retained proof refuses exec SessionMeta without replacing owner state', async (t) => {
+            await rejectExecTranscript(t, hook, [stateFile, ledgerFile], () => approve({ ...subject, createRoot }));
+            assert.equal(calls, 1);
+          });
+        }
+        const recovered = await approve({ ...subject, createRoot });
+        assert.equal(calls, 1);
+        assert.equal(created.creation.bbThreadId, bbThreadId);
+        assert.equal(recovered.creation.bbThreadId, bbThreadId);
+        assert.equal(binding(), 'bound');
+        assert.ok(
+          readPrivate(ledgerFile).bindings.some(
+            (entry) => entry.nativeId === nativeId && entry.ownerKey === bbThreadId && entry.nonce === nonce,
+          ),
+          'binding must retain the exact BB owner and nonce',
+        );
+      });
+    }
     const scopedA = { project: 'project-A', environment: 'environment-A' };
     for (const initialScope of [scopedA, undefined]) {
       for (const phase of ['pending', 'bound', 'uncertain']) {
         const id = `scope-${initialScope ? 'scoped' : 'unscoped'}-${phase}`;
-        let calls = 0,
-          entered,
-          complete;
-        const started = new Promise((resolve) => {
-          entered = resolve;
-        });
-        const result = new Promise((resolve) => {
-          complete = resolve;
-        });
-        const first = approveCodexRootProfile(
-          host,
-          {
-            id,
-            nativeStore,
+        test(`${id} rejects retargeting before any owner preflight`, async (t) => {
+          let calls = 0;
+          const started = Promise.withResolvers(),
+            result = Promise.withResolvers();
+          const scopedApproval = (options) => approve({ id, nativeStore, ...options });
+          const first = scopedApproval({
             executionScope: initialScope,
             createRoot: async () => {
-              calls += 1;
-              entered();
-              if (phase === 'pending') return result;
+              calls++;
+              started.resolve();
+              if (phase === 'pending') return result.promise;
               if (phase === 'uncertain') throw new Error('scope fixture partial creation');
               return { id: `thr_${id}` };
             },
-          },
-          env,
-        ).then(
-          (value) => value,
-          (error) => error,
-        );
-        await started;
-        if (phase !== 'pending') await first;
-        const request0 = http.request;
-        let ownerPreflights = 0;
-        http.request = function (...args) {
-          const call = request0.apply(this, args),
-            end = call.end;
-          call.end = function (body, ...rest) {
-            if (typeof body === 'string' && JSON.parse(body).operation === 'status') ownerPreflights += 1;
-            return end.call(this, body, ...rest);
-          };
-          return call;
-        };
-        syncBuiltinESMExports();
-        try {
+          }).catch((error) => error);
+
+          await Promise.race([
+            started.promise,
+            first.then((value) => {
+              if (value instanceof Error) throw value;
+              assert.fail('first approval skipped creation');
+            }),
+          ]);
+          if (phase !== 'pending') await first;
+          let ownerPreflights = 0;
+          observeStatus(t, () => ownerPreflights++);
+          t.after(async () => {
+            result.resolve({ id: `thr_${id}` });
+            await first;
+          });
           const mismatches = initialScope
             ? [undefined, { ...scopedA, project: 'project-B' }, { ...scopedA, environment: 'environment-B' }]
             : [scopedA];
           for (const executionScope of mismatches) {
             for (const callback of [false, true]) {
-              const before = readFileSync(stateFile, 'utf8'),
-                clients = readdirSync(paths.clients).sort();
-              ownerPreflights = 0;
-              check(
-                `${phase} ${initialScope ? 'scoped' : 'unscoped'} operation refuses changed or omitted selectors before any preflight`,
-                (await refused(
-                  () =>
-                    approveCodexRootProfile(
-                      host,
-                      {
-                        id,
-                        nativeStore,
-                        executionScope,
-                        ...(callback
-                          ? {
-                              createRoot: async () => {
-                                calls += 1;
-                                return { id: 'thr_forbidden_retarget' };
-                              },
-                            }
-                          : {}),
-                      },
-                      env,
-                    ),
-                  /execution scope/,
-                )) &&
-                  ownerPreflights === 0 &&
-                  calls === 1 &&
-                  readFileSync(stateFile, 'utf8') === before &&
-                  JSON.stringify(readdirSync(paths.clients).sort()) === JSON.stringify(clients),
-              );
+              const label = JSON.stringify({ executionScope: executionScope ?? 'omitted', callback });
+              await t.test(`reject ${label}`, async () => {
+                const stateBefore = readFileSync(stateFile, 'utf8'),
+                  clientsBefore = clients();
+                ownerPreflights = 0;
+                const input = { executionScope };
+                if (callback)
+                  input.createRoot = async () => {
+                    calls++;
+                    return { id: 'thr_forbidden_retarget' };
+                  };
+                await assert.rejects(async () => scopedApproval(input), /execution scope/, label);
+                assert.equal(ownerPreflights, 0, label);
+                assert.equal(calls, 1, label);
+                assert.ok(readFileSync(stateFile, 'utf8') === stateBefore, label);
+                assert.deepEqual(clients(), clientsBefore, label);
+              });
             }
           }
-          const repeated = await approveCodexRootProfile(
-            host,
-            {
-              id,
-              nativeStore,
-              executionScope: initialScope,
-              createRoot: async () => {
-                calls += 1;
-                throw new Error('duplicate scoped create');
-              },
+          const repeated = await scopedApproval({
+            executionScope: initialScope,
+            createRoot: async () => {
+              calls++;
+              throw new Error('duplicate scoped create');
             },
-            env,
-          );
-          check(
-            `unchanged ${phase} execution scope retains the same operation without another create`,
-            calls === 1 && repeated.creation.state === phase,
-          );
-        } finally {
-          http.request = request0;
-          syncBuiltinESMExports();
-          complete({ id: `thr_${id}` });
-          await first;
-        }
+          });
+          assert.equal(calls, 1);
+          assert.equal(repeated.creation.state, phase);
+        });
       }
     }
-    const mutableScope = { ...scopedA },
-      mutableInput = {
-        id: 'scope-input-copy',
-        nativeStore,
-        executionScope: mutableScope,
-        createRoot: async () => ({ id: 'thr_scope_input_copy' }),
-      };
-    const copied = approveCodexRootProfile(host, mutableInput, env);
-    mutableScope.project = 'project-B';
-    mutableScope.environment = 'environment-B';
-    mutableInput.id = 'scope-input-foreign';
-    const copiedResult = await copied;
-    check(
-      'input object mutation after the first await cannot retarget the copied execution scope',
-      copiedResult.profile === 'scope-input-copy' &&
-        JSON.stringify(
-          readPrivate(stateFile).profiles.find((value) => value.id === 'scope-input-copy').creation.executionScope,
-        ) === JSON.stringify(scopedA) &&
-        !existsSync(path.join(paths.directory, 'root-profile-scope-input-foreign.json')),
-    );
+    test('execution scope is copied before awaits', async () => {
+      const mutableScope = { ...scopedA },
+        mutableInput = {
+          id: 'scope-input-copy',
+          nativeStore,
+          executionScope: mutableScope,
+          createRoot: async () => ({ id: 'thr_scope_input_copy' }),
+        };
+      const copied = approveCodexRootProfile(host, mutableInput, env);
+      mutableScope.project = 'project-B';
+      mutableScope.environment = 'environment-B';
+      mutableInput.id = 'scope-input-foreign';
+      const copiedResult = await copied;
+      assert.ok(
+        copiedResult.profile === 'scope-input-copy' &&
+          JSON.stringify(
+            readPrivate(stateFile).profiles.find((value) => value.id === 'scope-input-copy').creation.executionScope,
+          ) === JSON.stringify(scopedA) &&
+          !existsSync(path.join(paths.directory, 'root-profile-scope-input-foreign.json')),
+        'input object mutation after the first await cannot retarget the copied execution scope',
+      );
+    });
     for (const executionScope of [
       null,
       {},
       { project: '', environment: 'environment-A' },
       { project: 'project-A', environment: ' environment-A' },
     ]) {
-      check(
-        'invalid execution scope refuses before publishing an approval',
-        (await refused(
-          () => approveCodexRootProfile(host, { id: 'invalid-scope', nativeStore, executionScope }, env),
+      test(`reject invalid scope ${JSON.stringify(executionScope)} before publication`, async () => {
+        await assert.rejects(
+          async () => approve({ id: 'invalid-scope', nativeStore, executionScope }),
           /exact project and environment/,
-        )) && !existsSync(path.join(paths.directory, 'root-profile-invalid-scope.json')),
-      );
+        );
+        assert.ok(!existsSync(path.join(paths.directory, 'root-profile-invalid-scope.json')));
+      });
     }
-    let uncertainCalls = 0;
-    const uncertainInput = {
-      id: 'created-uncertain',
-      nativeStore,
-      createRoot: async () => {
-        uncertainCalls += 1;
-        throw new Error('partial creation unknown');
-      },
-    };
-    check(
-      'a partial creation failure is surfaced',
-      await refused(() => approveCodexRootProfile(host, uncertainInput, env), /partial creation unknown/),
-    );
-    const uncertain = await approveCodexRootProfile(host, uncertainInput, env);
-    check(
-      'repeating an uncertain operation retains it without auto-spawning',
-      uncertainCalls === 1 && uncertain.creation.state === 'uncertain' && uncertain.creation.bbThreadId === null,
-    );
+    test('uncertain creation is retained without automatically retrying the callback', async () => {
+      let uncertainCalls = 0;
+      const uncertainInput = {
+        id: 'created-uncertain',
+        nativeStore,
+        createRoot: async () => {
+          uncertainCalls += 1;
+          throw new Error('partial creation unknown');
+        },
+      };
+
+      await assert.rejects(async () => approve(uncertainInput), /partial creation unknown/);
+      const uncertain = await approve(uncertainInput);
+      assert.equal(uncertainCalls, 1);
+      assert.equal(uncertain.creation.state, 'uncertain');
+      assert.equal(uncertain.creation.bbThreadId, null);
+    });
+
     for (const drift of ['profile', 'operation', 'execution-scope']) {
-      const id = `late-${drift}`,
-        stateFile = path.join(paths.directory, 'root-admission', 'state.json');
-      let changedFile, changedBytes;
-      check(
-        'a late callback cannot write after profile or operation replacement',
-        (await refused(() =>
-          approveCodexRootProfile(
-            host,
-            {
-              id,
-              nativeStore,
-              executionScope: scopedA,
-              createRoot: async () => {
-                changedFile = drift === 'profile' ? path.join(paths.directory, `root-profile-${id}.json`) : stateFile;
-                const current = readPrivate(changedFile);
-                if (drift === 'profile') current.nativeStore = nativeOther;
-                else if (drift === 'operation')
-                  current.profiles.find((value) => value.id === id).creation.revision = randomUUID();
-                else
-                  current.profiles.find((value) => value.id === id).creation.executionScope = {
-                    ...scopedA,
-                    environment: 'environment-B',
-                  };
-                writePrivate(changedFile, current);
-                changedBytes = readFileSync(changedFile, 'utf8');
-                return { id: `thr_late_${drift}` };
-              },
-            },
-            env,
-          ),
-        )) && readFileSync(changedFile, 'utf8') === changedBytes,
-      );
+      test(`approval drift: ${drift}`, async () => {
+        const id = `late-${drift}`;
+        const changedFile = drift === 'profile' ? path.join(paths.directory, `root-profile-${id}.json`) : stateFile;
+        let changedBytes;
+        const createRoot = async () => {
+          const current = readPrivate(changedFile);
+          if (drift === 'profile') current.nativeStore = nativeOther;
+          else if (drift === 'operation')
+            current.profiles.find((value) => value.id === id).creation.revision = randomUUID();
+          else
+            current.profiles.find((value) => value.id === id).creation.executionScope = {
+              ...scopedA,
+              environment: 'environment-B',
+            };
+          writePrivate(changedFile, current);
+          changedBytes = readFileSync(changedFile, 'utf8');
+          return { id: `thr_late_${drift}` };
+        };
+        await assert.rejects(async () => approve({ id, nativeStore, executionScope: scopedA, createRoot }));
+        assert.ok(readFileSync(changedFile, 'utf8') === changedBytes, 'late callback replaced newer evidence');
+      });
     }
-    const clientsBeforeStrictBb = readdirSync(paths.clients).sort();
-    const plansBeforeStrictBb = readdirSync(paths.directory)
-      .filter((name) => /^exec-.*\.sh$/.test(name))
-      .sort();
     const runStrictBbCli = (mode) =>
       spawnSync(
         process.execPath,
@@ -933,51 +937,29 @@ await runPromptobus(${JSON.stringify(['service', 'exec-plan', '--profile', input
         ],
         { cwd: root, env, encoding: 'utf8' },
       );
-    const strictBbCallsFile = path.join(root, 'strict-bb-calls.txt');
-    const bbStrictRes = runStrictBbCli('strict');
-    check(
-      'BB root profile refuses when a strict launch policy Host invokes service exec-plan',
-      bbStrictRes.status !== 0 &&
-        /policy-conflict/.test(bbStrictRes.stderr) &&
-        !existsSync(strictBbCallsFile) &&
-        JSON.stringify(readdirSync(paths.clients).sort()) === JSON.stringify(clientsBeforeStrictBb) &&
-        JSON.stringify(
-          readdirSync(paths.directory)
-            .filter((name) => /^exec-.*\.sh$/.test(name))
-            .sort(),
-        ) === JSON.stringify(plansBeforeStrictBb),
-      bbStrictRes.stderr,
-    );
-    const badVersionRes = runStrictBbCli('bad-version');
-    check(
-      'service exec-plan refuses an unsupported strictLaunchPolicy version before opening a BB root profile',
-      badVersionRes.status !== 0 && /Unsupported strictLaunchPolicy version/.test(badVersionRes.stderr),
-      badVersionRes.stderr,
-    );
-  } finally {
-    if (!stopped && owner.exitCode === null && owner.signalCode === null) {
-      if (readDiscovery(paths)?.process.pid === owner.pid)
-        await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
-      else owner.kill('SIGTERM');
-    }
-    await running;
-    if (stopped && readDiscovery(paths)) {
-      const cleanup = spawn(process.execPath, [binPath, 'service', 'stop', '--json'], {
-        cwd: root,
-        env,
-        stdio: ['ignore', 'ignore', 'pipe'],
-      });
-      let err = '';
-      cleanup.stderr.on('data', (chunk) => {
-        err += chunk;
-      });
-      const code = await new Promise((resolve) => cleanup.once('close', resolve));
-      if (code !== 0) {
-        // oxlint-disable-next-line no-unsafe-finally -- Do not remove the workspace when its service failed to stop.
-        throw new Error(`Owned root fixture cleanup failed (${code}): ${err}`);
-      }
-    }
-    rmSync(serviceHome, { recursive: true, force: true });
-  }
-  if (failure) throw failure;
+    test('strict BB policy conflict occurs before authorization or launch planning', () => {
+      const plans = () =>
+        readdirSync(paths.directory)
+          .filter((name) => /^exec-.*\.sh$/.test(name))
+          .sort();
+      const beforePlans = plans(),
+        beforeClients = clients();
+      const result = runStrictBbCli('strict');
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /policy-conflict/);
+      assert.ok(!existsSync(path.join(root, 'strict-bb-calls.txt')));
+      assert.deepEqual(clients(), beforeClients);
+      assert.deepEqual(plans(), beforePlans);
+    });
+
+    test('unsupported policy version refuses before opening a BB profile', () => {
+      const badVersionRes = runStrictBbCli('bad-version');
+      assert.ok(
+        badVersionRes.status !== 0 && /Unsupported strictLaunchPolicy version/.test(badVersionRes.stderr),
+        'service exec-plan refuses an unsupported strictLaunchPolicy version before opening a BB root profile' +
+          ' — ' +
+          badVersionRes.stderr,
+      );
+    });
+  });
 }

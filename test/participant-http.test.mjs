@@ -158,21 +158,25 @@ test('configured SessionStart precedes real HTTP initialization, scoped tool rea
   }
 });
 
-test('a missing native hook cannot initialize or read through the scripted client', async () => {
-  const server = await endpoint();
-  try {
+for (const [id, options, pattern, methods] of [
+  ['missing', {}, /SessionStart hook/, []],
+  ['foreign', { foreign: true }, /does not belong/],
+  ['pending', { pending: true }, /tools\/call: HTTP 403/, ['initialize', 'notifications/initialized', 'tools/call']],
+]) {
+  test(`scripted HTTP refuses ${id} admission`, async (t) => {
+    const server = await endpoint(options);
+    t.after(server.close);
     await assert.rejects(
       openScriptedHttp(
         { type: 'http', url: server.url, headers: { Authorization: `Bearer ${server.token}` } },
-        { settings: {}, cwd: root, env: process.env, nativeId: 'actual-native-missing' },
+        { settings: id === 'missing' ? {} : settings, cwd: root, env: process.env, nativeId: `actual-native-${id}` },
       ),
-      /SessionStart hook/,
+      pattern,
     );
-    assert.deepEqual(server.observed.methods, []);
-  } finally {
-    await server.close();
-  }
-});
+    if (methods) assert.deepEqual(server.observed.methods, methods);
+    if (options.foreign) assert.equal(server.observed.close, true);
+  });
+}
 
 test('a daemon bearer from an earlier background launch is not replaced with config.env', async () => {
   const server = await endpoint();
@@ -186,22 +190,6 @@ test('a daemon bearer from an earlier background launch is not replaced with con
     );
     assert.equal(server.observed.headerMatch, false);
     assert.deepEqual(server.observed.methods, []);
-  } finally {
-    await server.close();
-  }
-});
-
-test('an authenticated response for another participant is rejected rather than selecting its script', async () => {
-  const server = await endpoint({ foreign: true });
-  try {
-    await assert.rejects(
-      openScriptedHttp(
-        { type: 'http', url: server.url, headers: { Authorization: `Bearer ${server.token}` } },
-        { settings, cwd: root, env: process.env, nativeId: 'actual-native-foreign' },
-      ),
-      /does not belong/,
-    );
-    assert.equal(server.observed.close, true);
   } finally {
     await server.close();
   }
@@ -234,22 +222,6 @@ test('headersHelper runs as configured in the primary cwd and overrides static h
     });
   } finally {
     await client?.close();
-    await server.close();
-  }
-});
-
-test('HTTP tool denial remains a failure after protocol initialization', async () => {
-  const server = await endpoint({ pending: true });
-  try {
-    await assert.rejects(
-      openScriptedHttp(
-        { type: 'http', url: server.url, headers: { Authorization: `Bearer ${server.token}` } },
-        { settings, cwd: root, env: process.env, nativeId: 'actual-native-pending' },
-      ),
-      /tools\/call: HTTP 403/,
-    );
-    assert.deepEqual(server.observed.methods, ['initialize', 'notifications/initialized', 'tools/call']);
-  } finally {
     await server.close();
   }
 });

@@ -1,19 +1,5 @@
-// Golden protocol of the bus MCP server at its own boundary. Run with `npm test`.
-//
-// There is no parent repository here at all: no workspace rules, no Git, no
-// harness binary, no consumer modules. The server is raised by the factory with
-// in-memory streams, and everything it knows about the workspace arrives as
-// stand-in callbacks — exactly those the adapter uses to raise it. That is how
-// the boundary promise is checked: the transport and the dispatcher work
-// without a harness.
-//
-// The `tools/list` snapshot sits next to this file ([fixtures/tools.json](fixtures/tools.json)).
-// It was taken from a live `v0.61.0` server by the same stdio conversation
-// Claude Code uses, and rewritten by hand on the hard rename to the new names
-// — nothing else: a mismatch with it means the surface has moved.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
+// Exercise the factory over in-memory streams without the CLI adapter.
+// The golden tool list comes from live v0.61.0, updated for the tool rename.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,14 +28,7 @@ const {
   MESSAGE_TYPES,
 } = await import('../dist/index.js');
 
-// **The service is passed to the factory, and it has no default**: half the list
-// rests on session identity — mailbox ownership, the binding, active-task resolve,
-// and the reply heading — and only the adapter reads the environment. There is no
-// adapter here, and a stand-in set plays its part: the service assembled below is
-// a second, CLI-independent implementation of the same interface, and that is how
-// it is checked. A routing policy is required when the engine is opened for the
-// same reason; the sample policy ("a worker must not write to a worker") lives
-// in the CLI and is checked there.
+// The stand-in supplies identity and routing independently of the CLI.
 const engines = new Map();
 const at = (home) => {
   if (!engines.has(home)) engines.set(home, openEngine({ home, policy: () => ({ allow: true }) }));
@@ -79,9 +58,7 @@ const upsertParticipant = (home, task, { address, ...fields }) => at(home).putPa
 const taskFile = (home, task) => at(home).taskFile(task);
 const filesDir = (home, task) => path.join(home, 'tasks', task, 'files');
 const brokenLines = (notes) => notes.map((n) => `BROKEN MESSAGE ${n.name}: ${n.note}`);
-// A v1 refusal to a person is a `GateError`: that is how both the task entry
-// (a lawful refusal stays inside there, a breakage goes outward) and the
-// top-level CLI catch read it.
+// A damaged journal is a lawful entry refusal only when surfaced as GateError.
 const readTask = (home, task) => {
   try {
     return at(home).readTask(task);
@@ -187,17 +164,10 @@ upsertParticipant(home, TASK, {
   session: 'bg-42',
 });
 
-// Protocol versions arrive as config: their home is at the consumer, and the
-// package does not keep its own list. Here the list is this suite's own — and
-// that is part of the check: negotiation works by the list that was passed,
-// not by a baked-in one.
+// A caller-supplied list catches negotiation against built-in adapter versions.
 const VERSIONS = ['2026-01-01', '2025-06-18', '2024-11-05'];
 
-// Event texts are the same as at the CLI adapter: the package names the event
-// by type and sets the JSON-RPC code, the words stay with the consumer. The
-// branches are named explicitly, and `default` does not read event fields: a
-// stand-in `errorText` that failed where the real one does not would be
-// checking the wrong thing.
+// The consumer owns event wording, the engine owns JSON-RPC codes.
 function errorText(event) {
   switch (event.kind) {
     case 'parse':
@@ -213,9 +183,7 @@ function errorText(event) {
   }
 }
 
-// One stdio conversation: lines go out as a single write, replies are collected
-// in arrival order. Streams are in memory, not a process: the subject here is
-// the protocol itself.
+// One buffered input, with replies captured in wire order.
 async function talk(lines, { role = 'orchestrator', session = OWNER, declaredTask = TASK, options = {} } = {}) {
   const calls = { identity: 0, info: 0, joins: [], decorated: [], stalls: [] };
   const text = lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n';
@@ -251,6 +219,7 @@ async function talk(lines, { role = 'orchestrator', session = OWNER, declaredTas
 }
 
 const rpc = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+const callTool = (id, name, args = {}) => rpc(id, 'tools/call', { name, arguments: args });
 const textOf = (res) => res.result?.content?.map((c) => c.text).join('\n') ?? '';
 
 test('negotiation: a version from the served list is returned, an unknown one — the first of it', async () => {
@@ -262,16 +231,12 @@ test('negotiation: a version from the served list is returned, an unknown one �
   assert.equal(responses[0].result.protocolVersion, '2024-11-05');
   assert.equal(responses[1].result.protocolVersion, VERSIONS[0]);
   assert.equal(responses[2].result.protocolVersion, VERSIONS[0]);
-  // Process identity is asked once per connection, the server name — on every
-  // `initialize`: the consumer version changes with its release, not with the
-  // course of the conversation.
+  // Identity is connection-scoped, server information is refreshed on each initialize.
   assert.equal(calls.identity, 1);
   assert.equal(calls.info, 3);
 });
 
 test('an empty version list is a refusal at server creation, not undefined in initialize', () => {
-  // The gate sits at the factory: before the first connection, where the list
-  // arrives as config.
   const opts = {
     service: busService,
     resolveIdentity: () => ({ role: 'orchestrator', home, declaredTask: TASK, session: OWNER }),
@@ -299,28 +264,17 @@ test('initialize: the server named itself by the consumer callback and declared 
 });
 
 test('the contact point is handed over on initialize and is not handed over a second time in the connection', async () => {
-  // before this task, task entry hung only on `tools/call`, and a session that
-  // shook hands and called no tool stayed deaf to the warden — it lawfully
-  // fell back to `self-wake`. Identity is already resolved at `initialize`,
-  // there is no need to wait for a tool.
   const one = await talk([rpc(1, 'initialize', { capabilities: {} })]);
   assert.deepEqual(one.calls.joins, [
     { home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
   ]);
-  // A repeat is not work: `onJoin` writes to the store and raises a process,
-  // and a session enters a task once per connection. It is counted by task,
-  // so three `initialize`s and two tool calls in a row give exactly one entry.
-  //
-  // It is counted BY TASK, not "once per connection": the last call is
-  // `promptobus_task` with a DIFFERENT task as the argument, and its entry is
-  // lawful — a boolean connection flag would have passed everything except
-  // this line (review remark).
+  // Repeated entry is suppressed per task, not per connection.
   const many = await talk([
     rpc(1, 'initialize', { capabilities: {} }),
     rpc(2, 'initialize', { capabilities: {} }),
-    rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-    rpc(4, 'tools/call', { name: 'promptobus_task', arguments: { task: TASK } }),
-    rpc(5, 'tools/call', { name: 'promptobus_task', arguments: { task: SECOND } }),
+    callTool(3, 'promptobus_task'),
+    callTool(4, 'promptobus_task', { task: TASK }),
+    callTool(5, 'promptobus_task', { task: SECOND }),
   ]);
   assert.deepEqual(many.calls.joins, [
     { home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
@@ -336,9 +290,9 @@ test('a handover the binding gate refused is not an entry: the next call tries a
   await talk(
     [
       rpc(1, 'initialize', { capabilities: {} }),
-      rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-      rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-      rpc(4, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+      callTool(2, 'promptobus_task'),
+      callTool(3, 'promptobus_task'),
+      callTool(4, 'promptobus_task'),
     ],
     {
       options: {
@@ -353,27 +307,15 @@ test('a handover the binding gate refused is not an entry: the next call tries a
 });
 
 test('an entry that refused on the handshake leaves no mark — the next call enters', async () => {
-  // `ownership` is the first real journal read: `resolveTaskId` only checks
-  // that it exists. On an unparsed journal the entry lawfully refuses, and
-  // the whole cost of the error is whether a mark was left behind: if it
-  // was, the session would be counted as having entered without entering,
-  // and the contact point would never be handed over in its lifetime
-  // (review remark).
   //
-  // The journal is repaired MID-conversation, and the seam for that is
-  // `serverInfo`: it is called on the same `initialize`, but AFTER entry.
-  // A hook between stream lines is no good here at all: the lines go out
-  // as a single write, and `Readable` buffers them before the consumer
-  // parses the first — the repair would land before the handshake, and the
-  // check would be green under any mark implementation (verified by a
-  // mutation probe: with a mark BEFORE entry it did not go red).
+  // Repair in serverInfo after entry. Readable buffers every line before the first handshake.
   const brokenHome = path.join(SB, 'broken', '.promptobus');
   createTask(brokenHome, { id: TASK, title: 'a journal repaired mid-conversation', owner: OWNER });
   const file = taskFile(brokenHome, TASK);
   const good = readFileSync(file, 'utf8');
   writeFileSync(file, '{ this is not json');
   const { responses, calls } = await talk(
-    [rpc(1, 'initialize', { capabilities: {} }), rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} })],
+    [rpc(1, 'initialize', { capabilities: {} }), callTool(2, 'promptobus_task')],
     {
       options: {
         resolveIdentity: () => ({ role: 'orchestrator', home: brokenHome, declaredTask: TASK, session: OWNER }),
@@ -384,9 +326,6 @@ test('an entry that refused on the handshake leaves no mark — the next call en
       },
     },
   );
-  // The handshake is alive: a lawful entry refusal does not bring it down —
-  // the session would have been left without a bus exactly because it had
-  // nothing to hand the contact point over with.
   assert.equal(responses[0].result.protocolVersion, VERSIONS[0]);
   assert.deepEqual(calls.joins, [
     { home: brokenHome, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
@@ -395,11 +334,6 @@ test('an entry that refused on the handshake leaves no mark — the next call en
 });
 
 test('initialize without a resolvable task does not bring the handshake down — there is nowhere to enter', async () => {
-  // The orchestrator server is raised with its session when there is no task
-  // in the home yet at all: `resolveTaskId` lawfully refuses there, and the
-  // refusal must stay inside the entry. Were it to escape — the session would
-  // be left without a bus entirely, because it had nothing to hand the
-  // contact point over with.
   const empty = path.join(SB, 'no-tasks', '.promptobus');
   const { responses, calls } = await talk([rpc(1, 'initialize', { capabilities: {} }), rpc(2, 'ping', {})], {
     options: { resolveIdentity: () => ({ role: 'orchestrator', home: empty, declaredTask: null, session: OWNER }) },
@@ -438,34 +372,23 @@ test('tools/list names only recipients in the registry handed to this server', a
 
 test('tools/call: send puts the message and names the recipient, the address, and the mailbox', async () => {
   const { responses, calls } = await talk([
-    rpc(1, 'tools/call', {
-      name: 'promptobus_send',
-      arguments: { to: 'worker:orders-api', type: 'task', body: 'go through the contract' },
-    }),
+    callTool(1, 'promptobus_send', { to: 'worker:orders-api', type: 'task', body: 'go through the contract' }),
   ]);
   const said = textOf(responses[0]);
   assert.match(said, /^sent task → orders-api/);
   assert.ok(said.includes(`${ADDR_MARK}worker:orders-api`));
   assert.ok(said.includes(`task=${TASK}`));
-  // Task entry is before the tool work, and ownership is counted by the
-  // package: the consumer hands over the contact point and raises the
-  // listener, but only it knows with what.
   assert.deepEqual(calls.joins, [
     { home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
   ]);
 });
 
 test('tools/call: mailbox returns what arrived and glues on the stalled diagnostic', async () => {
-  await talk(
-    [
-      rpc(1, 'tools/call', {
-        name: 'promptobus_send',
-        arguments: { to: 'orchestrator', type: 'status', body: 'taking it on' },
-      }),
-    ],
-    { role: 'worker:orders-api', session: 'bg-42' },
-  );
-  const { responses, calls } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  await talk([callTool(1, 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'taking it on' })], {
+    role: 'worker:orders-api',
+    session: 'bg-42',
+  });
+  const { responses, calls } = await talk([callTool(1, 'promptobus_mailbox')]);
   const said = textOf(responses[0]);
   assert.match(said, /^messages 1: status from worker:orders-api/);
   assert.ok(said.endsWith('STALLED worker:orders-api'));
@@ -473,23 +396,14 @@ test('tools/call: mailbox returns what arrived and glues on the stalled diagnost
 });
 
 test('tools/call: an orchestrator mailbox with no session identity is a copy, and the originals stay', async () => {
-  await talk(
-    [
-      rpc(1, 'tools/call', {
-        name: 'promptobus_send',
-        arguments: { to: 'orchestrator', type: 'status', body: 'left for the owner' },
-      }),
-    ],
-    { role: 'worker:orders-api', session: 'bg-42' },
-  );
+  await talk([callTool(1, 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'left for the owner' })], {
+    role: 'worker:orders-api',
+    session: 'bg-42',
+  });
   const before = at(home).unread(TASK, addrDir('orchestrator'));
-  const { responses, calls } = await talk(
-    [
-      rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-      rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-    ],
-    { session: null },
-  );
+  const { responses, calls } = await talk([callTool(1, 'promptobus_mailbox'), callTool(2, 'promptobus_mailbox')], {
+    session: null,
+  });
   const said = textOf(responses[0]);
   assert.match(said, /carries no session identity/);
   assert.equal(said.includes('FOREIGN MAILBOX'), false);
@@ -504,7 +418,7 @@ test('tools/call: an orchestrator mailbox with no session identity is a copy, an
   ]);
   // Consume "left for the owner" with a real owner read: `home` is shared
   // across this file's tests, and a peek would leave it unread for the next one.
-  await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  await talk([callTool(1, 'promptobus_mailbox')]);
 });
 
 test('tools/call: a participant address with no session identity still fetches its own mailbox', async () => {
@@ -515,17 +429,20 @@ test('tools/call: a participant address with no session identity still fetches i
   });
   await talk(
     [
-      rpc(1, 'tools/call', {
-        name: 'promptobus_send',
-        arguments: { to: 'worker:orders-api', type: 'task', body: "the participant's own mail", task: SECOND },
+      callTool(1, 'promptobus_send', {
+        to: 'worker:orders-api',
+        type: 'task',
+        body: "the participant's own mail",
+        task: SECOND,
       }),
     ],
     { declaredTask: SECOND },
   );
-  const { responses, calls } = await talk(
-    [rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { task: SECOND } })],
-    { role: 'worker:orders-api', session: null, declaredTask: SECOND },
-  );
+  const { responses, calls } = await talk([callTool(1, 'promptobus_mailbox', { task: SECOND })], {
+    role: 'worker:orders-api',
+    session: null,
+    declaredTask: SECOND,
+  });
   const said = textOf(responses[0]);
   assert.equal(said.includes("the participant's own mail"), true);
   assert.equal(/carries no session identity/.test(said), false);
@@ -538,7 +455,7 @@ test('tools/call: a participant address with no session identity still fetches i
 test('join permits contact handoff only for the listed participant held by this session', async () => {
   const address = 'worker:join-fixture';
   upsertParticipant(home, SECOND, { address, session: 'join-fixture-session' });
-  const request = (task) => rpc(1, 'tools/call', { name: 'promptobus_task', arguments: { task } });
+  const request = (task) => callTool(1, 'promptobus_task', { task });
   for (const [task, session, mayRegister] of [
     [TASK, 'join-fixture-session', false],
     [SECOND, 'another-session', false],
@@ -555,7 +472,7 @@ test('join permits contact handoff only for the listed participant held by this 
 });
 
 test('tools/call: a foreign session mailbox is a copy with a loud heading, originals stay with the owner', async () => {
-  const { responses, calls } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })], {
+  const { responses, calls } = await talk([callTool(1, 'promptobus_mailbox')], {
     session: 'session-foreign',
   });
   const said = textOf(responses[0]);
@@ -570,10 +487,10 @@ test('tools/call: a foreign session mailbox is a copy with a loud heading, origi
 
 // Worker mail to the orchestrator for the checks below; the id comes off the store, not the reply.
 async function statusFromWorker(body) {
-  await talk(
-    [rpc(1, 'tools/call', { name: 'promptobus_send', arguments: { to: 'orchestrator', type: 'status', body } })],
-    { role: 'worker:orders-api', session: 'bg-42' },
-  );
+  await talk([callTool(1, 'promptobus_send', { to: 'orchestrator', type: 'status', body })], {
+    role: 'worker:orders-api',
+    session: 'bg-42',
+  });
   return at(home)
     .glance(TASK, addrDir('orchestrator'))
     .find((m) => m.body === body);
@@ -583,9 +500,9 @@ test('tools/call: mailbox lists headers — id, size, first line — and marks t
   const body = 'status first line\nsecond line only the body carries';
   const sent = await statusFromWorker(body);
   const { responses } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-    rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } }),
-    rpc(3, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } }),
+    callTool(1, 'promptobus_mailbox'),
+    callTool(2, 'promptobus_mailbox', { message: sent.id }),
+    callTool(3, 'promptobus_mailbox', { message: sent.id }),
   ]);
   const headers = textOf(responses[0]);
   assert.ok(headers.includes('### status from orders-api · address worker:orders-api · '), headers);
@@ -602,7 +519,7 @@ test('tools/call: mailbox lists headers — id, size, first line — and marks t
 test('tools/call: a header cuts a long first line at a word boundary and still names the whole size', async () => {
   const body = `${'word '.repeat(40)}tail`;
   const sent = await statusFromWorker(body);
-  const { responses } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  const { responses } = await talk([callTool(1, 'promptobus_mailbox')]);
   const line =
     textOf(responses[0])
       .split('\n')
@@ -615,8 +532,8 @@ test('tools/call: a header cuts a long first line at a word boundary and still n
 test('tools/call: a body by id of mail still unread is refused, and the refusal takes nothing', async () => {
   const sent = await statusFromWorker('not yet listed');
   const { responses } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } }),
-    rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: 'no-such-id' } }),
+    callTool(1, 'promptobus_mailbox', { message: sent.id }),
+    callTool(2, 'promptobus_mailbox', { message: 'no-such-id' }),
   ]);
   assert.equal(responses[0].result.isError, true);
   assert.ok(
@@ -625,55 +542,44 @@ test('tools/call: a body by id of mail still unread is refused, and the refusal 
   );
   assert.equal(responses[1].result.isError, true);
   assert.equal(at(home).unread(TASK, addrDir('orchestrator')), 1);
-  await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  await talk([callTool(1, 'promptobus_mailbox')]);
 });
 
 test('tools/call: claim together with message is refused by both names, and nothing is taken', async () => {
   const sent = await statusFromWorker('claim and message');
-  const { responses } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { claim: true, message: sent.id } }),
-  ]);
+  const { responses } = await talk([callTool(1, 'promptobus_mailbox', { claim: true, message: sent.id })]);
   assert.equal(responses[0].result.isError, true);
   assert.match(textOf(responses[0]), /"claim" or "message", not both/);
   assert.equal(at(home).unread(TASK, addrDir('orchestrator')), 1);
-  await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  await talk([callTool(1, 'promptobus_mailbox')]);
 });
 
 test('tools/call: a session that only peeks gets an unread body by id as a copy, under its own heading', async () => {
   const sent = await statusFromWorker('a copy for the peeking session\nits second line');
-  const noIdentity = await talk(
-    [rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } })],
-    { session: null },
-  );
+  const noIdentity = await talk([callTool(1, 'promptobus_mailbox', { message: sent.id })], { session: null });
   const copy = textOf(noIdentity.responses[0]);
   assert.match(copy, /^this call carries no session identity/);
   assert.ok(copy.includes('its second line'), copy);
-  const foreign = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } })], {
+  const foreign = await talk([callTool(1, 'promptobus_mailbox', { message: sent.id })], {
     session: 'session-foreign',
   });
   const foreignCopy = textOf(foreign.responses[0]);
   assert.match(foreignCopy, /^FOREIGN MAILBOX: the orchestrator address of task /);
   assert.ok(foreignCopy.includes('its second line'), foreignCopy);
   assert.equal(at(home).unread(TASK, addrDir('orchestrator')), 1);
-  await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
+  await talk([callTool(1, 'promptobus_mailbox')]);
 });
 
 test('a foreign session gets no entry mark — once it becomes the owner, it enters on the same connection', async () => {
-  // `onJoin` of a foreign session does not write a contact point (ownership
-  // gate at the consumer), but it is entitled to become the owner on the
-  // same connection — `mailbox {claim: true}`. Mark the stranger's entry,
-  // and `wake/<address>.json` would point at the previous owner's socket
-  // until the end of the turn (review remark). The home is this suite's
-  // own: the claim rewrites the task owner, and neighbouring checks would
-  // then read a foreign outcome.
+  // A claim rewrites the owner. Its contact point must replace the previous one on this connection.
   const claimHome = path.join(SB, 'claim', '.promptobus');
   createTask(claimHome, { id: TASK, title: 'a claim mid-connection', owner: OWNER });
   const heir = 'session-preemnik';
   const { calls } = await talk(
     [
       rpc(1, 'initialize', { capabilities: {} }),
-      rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { claim: true } }),
-      rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+      callTool(2, 'promptobus_mailbox', { claim: true }),
+      callTool(3, 'promptobus_task'),
     ],
     {
       options: {
@@ -689,7 +595,7 @@ test('a foreign session gets no entry mark — once it becomes the owner, it ent
 });
 
 test('tools/call: task prints the participants, and the workspace lines are given by the consumer', async () => {
-  const { responses, calls } = await talk([rpc(1, 'tools/call', { name: 'promptobus_task', arguments: {} })]);
+  const { responses, calls } = await talk([callTool(1, 'promptobus_task')]);
   const said = textOf(responses[0]);
   assert.match(said, new RegExp(`^task ${TASK} · the OrderCreated event in two services\n`));
   assert.ok(said.includes(`- orchestrator · owner ${OWNER} · unread 0`));
@@ -709,10 +615,10 @@ test('promptobus_task reports the parent and children of a two-level task tree',
     owner: rec(ORCHESTRATOR, { owner: 'lead-session' }),
     teamlead: rec('teamlead:api', { sessionId: 'lead-session' }),
   });
-  const rootReply = await talk([rpc(1, 'tools/call', { name: 'promptobus_task', arguments: {} })], {
+  const rootReply = await talk([callTool(1, 'promptobus_task')], {
     options: { resolveIdentity: () => ({ role: ORCHESTRATOR, home: treeHome, declaredTask: root, session: OWNER }) },
   });
-  const childReply = await talk([rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} })], {
+  const childReply = await talk([callTool(2, 'promptobus_task')], {
     options: {
       resolveIdentity: () => ({ role: ORCHESTRATOR, home: treeHome, declaredTask: child, session: 'lead-session' }),
     },
@@ -725,10 +631,7 @@ test('a bad participant record is a finding in the reply, not the death of the t
   const spoiled = path.join(SB, 'spoiled');
   createTask(spoiled, { id: TASK, title: 'a journal with a spoiled record', owner: OWNER });
   const meta = JSON.parse(readFileSync(taskFile(spoiled, TASK), 'utf8'));
-  // The record is valid by the store schema and invalid by address: the
-  // address is an adapter field, and the schema does not look at it at all.
-  // It must be valid by the schema, otherwise the whole journal is spoiled,
-  // and that is a different case with its own reply ("task is damaged").
+  // Keep the journal schema valid so only adapter address validation fails.
   meta.participants.push({
     id: 'worker-spoiled',
     role: 'worker',
@@ -739,7 +642,7 @@ test('a bad participant record is a finding in the reply, not the death of the t
     metadata: { address: 'worker:NOT AN ADDRESS' },
   });
   writeFileSync(taskFile(spoiled, TASK), JSON.stringify(meta, null, 2) + '\n');
-  const { responses } = await talk([rpc(1, 'tools/call', { name: 'promptobus_task', arguments: {} })], {
+  const { responses } = await talk([callTool(1, 'promptobus_task')], {
     options: { resolveIdentity: () => ({ role: 'orchestrator', home: spoiled, declaredTask: TASK, session: OWNER }) },
   });
   const said = textOf(responses[0]);
@@ -762,7 +665,7 @@ test('an unknown method → −32601 in the consumer text', async () => {
 });
 
 test('an unknown tool is isError with the consumer text, not a protocol error', async () => {
-  const { responses } = await talk([rpc(1, 'tools/call', { name: 'nosuch', arguments: {} })]);
+  const { responses } = await talk([callTool(1, 'nosuch')]);
   assert.equal(responses[0].error, undefined);
   assert.equal(responses[0].result.isError, true);
   assert.equal(textOf(responses[0]), 'error: unknown tool «nosuch»');
@@ -770,10 +673,7 @@ test('an unknown tool is isError with the consumer text, not a protocol error', 
 
 test('a tool refusal arrives in the consumer text, the connection is not lost', async () => {
   const { responses } = await talk([
-    rpc(1, 'tools/call', {
-      name: 'promptobus_send',
-      arguments: { to: 'worker:orders-api', type: 'nope', body: 'x' },
-    }),
+    callTool(1, 'promptobus_send', { to: 'worker:orders-api', type: 'nope', body: 'x' }),
     rpc(2, 'ping', {}),
   ]);
   assert.equal(responses[0].result.isError, true);
@@ -786,7 +686,7 @@ test('reply order is request order, and there is nothing foreign in the stream',
     rpc(1, 'ping', {}),
     rpc(2, 'tools/list', {}),
     rpc(3, 'ping', {}),
-    rpc(4, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+    callTool(4, 'promptobus_task'),
   ]);
   assert.deepEqual(
     responses.map((r) => r.id),
@@ -800,15 +700,13 @@ test('reply order is request order, and there is nothing foreign in the stream',
 test('a task argument is stronger than the session declaration', async () => {
   const other = 't20260814-101010';
   createTask(home, { id: other, title: 'a second active task', owner: OWNER });
-  const { responses } = await talk([rpc(1, 'tools/call', { name: 'promptobus_task', arguments: { task: other } })]);
+  const { responses } = await talk([callTool(1, 'promptobus_task', { task: other })]);
   assert.match(textOf(responses[0]), new RegExp(`^task ${other} · a second active task\n`));
 });
 
 // --- the first line names, it does not count ---
 
-// The canon carries the participant-record ID, and the sender address is
-// assembled from the task journal. There is no journal here at all, and
-// `summarizeMessages` takes whoever it was given: by default — the id.
+// Without a journal, summarizeMessages receives sender IDs directly.
 const g = (type, from) => ({ type, sender: from });
 
 test('the first line names senders and types', () => {

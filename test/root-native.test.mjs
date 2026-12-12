@@ -1,102 +1,83 @@
-import { check, skip } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
 import { readCodexRootTranscript } from '../lib/root-native.js';
 
-const base = realpathSync(makeSandbox('promptobus-root-admission-native-'));
-const store = path.join(base, 'account'),
-  sessions = path.join(store, 'sessions');
-mkdirSync(sessions, { recursive: true });
-const transcript = path.join(sessions, 'root.jsonl');
 const meta = (source) => ({ type: 'session_meta', payload: { id: 'native-root', source } });
-const write = (records) => writeFileSync(transcript, `${records.map(JSON.stringify).join('\n')}\n`, { mode: 0o600 });
-const read = (changes = {}) =>
-  readCodexRootTranscript({ nativeStore: store, transcript, nativeThreadId: 'native-root', ...changes });
-const refused = (action) => {
-  try {
-    action();
-    return false;
-  } catch {
-    return true;
-  }
-};
-try {
-  for (const source of ['cli', 'vscode', 'exec']) {
-    write([meta(source), { type: 'event_msg' }]);
-    let proof = null;
-    try {
-      proof = read();
-    } catch {}
-    check(
-      `a first native ${source} SessionMeta supplies the exact root ID`,
-      proof?.nativeThreadId === 'native-root' && proof.source === source,
-    );
-  }
-  check(
-    'a caller cannot choose another native ID for the same transcript',
-    refused(() => read({ nativeThreadId: 'another-thread' })),
-  );
-  for (const source of [
-    ['cli'],
-    ['vscode'],
-    { value: 'cli' },
-    { subagent: { parent_thread_id: 'native-parent' } },
-    'subagent',
-    'unknown',
-    null,
-  ]) {
-    write([meta(source)]);
-    check(
-      `a non-root SessionMeta source ${JSON.stringify(source)} refuses`,
-      refused(() => read()),
-    );
-  }
-  write([{ ...meta('cli'), type: 'event_msg' }, meta('cli')]);
-  check(
-    'a later ordinary SessionMeta cannot replace the first native record',
-    refused(() => read()),
-  );
+function fixture(t) {
+  const base = realpathSync(makeSandbox('promptobus-root-admission-native-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const store = path.join(base, 'account');
+  const sessions = path.join(store, 'sessions');
+  mkdirSync(sessions, { recursive: true });
+  const transcript = path.join(sessions, 'root.jsonl');
+  const write = (...records) =>
+    writeFileSync(transcript, records.map(JSON.stringify).join('\n') + '\n', { mode: 0o600 });
+  const read = (changes = {}) =>
+    readCodexRootTranscript({ nativeStore: store, transcript, nativeThreadId: 'native-root', ...changes });
+  return { base, store, sessions, transcript, write, read };
+}
+
+for (const source of ['cli', 'vscode', 'exec']) {
+  test(`first ${source} SessionMeta binds the exact root ID`, (t) => {
+    const { write, read } = fixture(t);
+    write(meta(source), { type: 'event_msg' });
+    const proof = read();
+    assert.equal(proof.nativeThreadId, 'native-root');
+    assert.equal(proof.source, source);
+    assert.throws(() => read({ nativeThreadId: 'another-thread' }));
+  });
+}
+for (const source of [
+  ['cli'],
+  ['vscode'],
+  { value: 'cli' },
+  { subagent: { parent_thread_id: 'native-parent' } },
+  'subagent',
+  'unknown',
+  null,
+]) {
+  test(`refuse non-root SessionMeta source ${JSON.stringify(source)}`, (t) => {
+    const { write, read } = fixture(t);
+    write(meta(source));
+    assert.throws(read);
+  });
+}
+test('only a complete first SessionMeta in a private account transcript counts', (t) => {
+  const { base, write, read, transcript } = fixture(t);
+  write({ ...meta('cli'), type: 'event_msg' }, meta('cli'));
+  assert.throws(read, 'later metadata');
   writeFileSync(transcript, JSON.stringify(meta('cli')));
-  check(
-    'a partial first record refuses rather than searching later bytes',
-    refused(() => read()),
-  );
-  write([meta('cli')]);
+  assert.throws(read, 'partial line');
+  write(meta('cli'));
   chmodSync(transcript, 0o622);
-  check(
-    'a transcript writable by another user refuses',
-    refused(() => read()),
-  );
-  chmodSync(transcript, 0o600);
+  assert.throws(read, 'foreign writer');
   const outside = path.join(base, 'outside.jsonl');
-  writeFileSync(outside, `${JSON.stringify(meta('cli'))}\n`, { mode: 0o600 });
-  check(
-    'an ordinary-looking transcript outside the approved account store refuses',
-    refused(() => read({ transcript: outside })),
-  );
-  if (process.platform === 'win32') {
-    skip('native transcript path aliases', 'The fixture requires POSIX symlinks');
-  } else {
+  writeFileSync(outside, JSON.stringify(meta('cli')) + '\n', { mode: 0o600 });
+  assert.throws(() => read({ transcript: outside }), 'outside the approved store');
+});
+test(
+  'only the approved account root may be aliased',
+  { skip: process.platform === 'win32' && 'The fixture requires POSIX symlinks' },
+  (t) => {
+    const { base, store, sessions, transcript, write, read } = fixture(t);
+    write(meta('cli'));
     const alias = path.join(base, 'approved-account-alias');
     symlinkSync(store, alias);
-    check(
-      'an explicitly approved account-root alias has the same canonical store',
-      read({ nativeStore: alias, transcript: path.join(alias, 'sessions', 'root.jsonl') }).nativeStore === store,
+    assert.equal(
+      read({ nativeStore: alias, transcript: path.join(alias, 'sessions', 'root.jsonl') }).nativeStore,
+      store,
     );
+    const outside = path.join(base, 'outside.jsonl');
+    writeFileSync(outside, JSON.stringify(meta('cli')) + '\n', { mode: 0o600 });
     const link = path.join(sessions, 'linked.jsonl');
     symlinkSync(outside, link);
-    check(
-      'a transcript symlink inside the account refuses',
-      refused(() => read({ transcript: link })),
-    );
+    assert.throws(() => read({ transcript: link }));
     const directory = path.join(store, 'linked-sessions');
     symlinkSync(sessions, directory);
-    check(
-      'a symlink below the approved account root refuses',
-      refused(() => read({ transcript: path.join(directory, 'root.jsonl') })),
-    );
-  }
-} finally {
-  rmSync(base, { recursive: true, force: true });
-}
+    assert.throws(() => read({ transcript: path.join(directory, path.basename(transcript)) }));
+  },
+);

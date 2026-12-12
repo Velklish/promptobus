@@ -1,4 +1,7 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import cp from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -77,132 +80,153 @@ const ps = (file, args, options) => {
     stderr: denied ? 'ps: Operation not permitted\n' : stderr,
   };
 };
-const parity = async (identity, expected, name) =>
-  check(name, processState(identity) === expected && (await processStateAsync(identity)) === expected);
-try {
-  process.env.PROMPTOBUS_EXEC_TRACE = traceFile;
-  fs.readFileSync = read;
-  fs.readlinkSync = link;
-  fsp.readFile = async (file) => read(file);
-  fsp.readlink = async (file) => link(file);
-  cp.spawnSync = ps;
-  cp.spawn = (file, args, options) => {
-    const result = ps(file, args, options),
-      child = new EventEmitter();
-    child.stdout = new PassThrough();
-    child.stderr = new PassThrough();
-    child.kill = (signal) => {
-      signals.push({ observer: true, signal });
+const parity = async (identity, expected, name) => {
+  assert.equal(processState(identity), expected, `sync: ${name}`);
+  assert.equal(await processStateAsync(identity), expected, `async: ${name}`);
+};
+test('sync and async lifetime observers agree without probing foreign occupants', async (t) => {
+  try {
+    process.env.PROMPTOBUS_EXEC_TRACE = traceFile;
+    fs.readFileSync = read;
+    fs.readlinkSync = link;
+    fsp.readFile = async (file) => read(file);
+    fsp.readlink = async (file) => link(file);
+    cp.spawnSync = ps;
+    cp.spawn = (file, args, options) => {
+      const result = ps(file, args, options),
+        child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = (signal) => {
+        signals.push({ observer: true, signal });
+        return true;
+      };
+      queueMicrotask(() => {
+        child.stdout.end(result.stdout);
+        child.stderr.end(result.stderr);
+        child.emit('close', result.status, null);
+      });
+      return child;
+    };
+    process.kill = (id, signal) => {
+      signals.push({ id, signal });
+      if (denied) throw failure('EPERM');
+      if (absent) throw failure('ESRCH');
       return true;
     };
-    queueMicrotask(() => {
-      child.stdout.end(result.stdout);
-      child.stderr.end(result.stderr);
-      child.emit('close', result.status, null);
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    const linux = processIdentity(pid);
+    await t.test('Linux compares birth only within the observed boot and PID namespace', async () => {
+      assert.ok(
+        linux?.birth === `v2:linux:${boot}:4026531836:800` &&
+          JSON.stringify(await observeRootProcess(pid)) === JSON.stringify(linux),
+        'new Linux captures include versioned verified PID namespace and match async capture',
+      );
+
+      await parity(linux, 'alive', 'same captured Linux lifetime is alive in both observers');
+      targetTicks = '801';
+      signals.length = 0;
+      await parity(
+        linux,
+        'dead',
+        'reliable different birth in the same Linux kernel view proves the old lifetime ended',
+      );
+      assert.equal(signals.length, 0, 'positive different-birth observation never signals the reused occupant');
+      state = 'Z';
+      targetTicks = '800';
+      await parity(linux, 'dead', 'terminal Z of a comparable Linux lifetime is exited');
+      state = 'S';
+      malformed = true;
+      await parity(linux, 'unknown', 'incomplete Linux stat is unknown while the PID remains present');
+      malformed = false;
+      denied = true;
+      await parity(linux, 'unknown', 'permission-refused Linux birth observations remain unknown');
+      denied = false;
+      absent = true;
+      signals.length = 0;
+      await parity(
+        { pid, birth: `${boot}:800` },
+        'unknown',
+        'old Linux layouts do not gain death or reclamation from ESRCH in an unproved namespace',
+      );
+      assert.equal(signals.length, 0, 'old-layout authority never probes an occupant by PID-only fallback');
+      await parity(linux, 'dead', 'positive absent PID remains death only in the verified captured Linux view');
+      namespaceMismatch = true;
+      signals.length = 0;
+      await parity(
+        linux,
+        'unknown',
+        'another verified current namespace refuses death even when signal0 would say ESRCH',
+      );
+      assert.equal(signals.length, 0, 'namespace mismatch does not fall back to a signal in another numeric view');
+      namespaceMismatch = false;
+      viewMismatch = true;
+      await parity(linux, 'unknown', 'a mounted procfs ancestor PID view is not accepted from self namespace alone');
+      viewMismatch = false;
+      selfMismatch = true;
+      await parity(linux, 'unknown', 'procfs self PID mismatch is not guessed into a compatible namespace');
+      selfMismatch = false;
+      currentBoot = '00000000-0000-4000-8000-000000000002';
+      await parity(linux, 'unknown', 'another boot namespace is incomparable rather than assumed dead');
+      currentBoot = boot;
     });
-    return child;
-  };
-  process.kill = (id, signal) => {
-    signals.push({ id, signal });
-    if (denied) throw failure('EPERM');
-    if (absent) throw failure('ESRCH');
-    return true;
-  };
-  syncBuiltinESMExports();
-  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
-  const linux = processIdentity(pid);
-  check(
-    'new Linux captures include versioned verified PID namespace and match async capture',
-    linux?.birth === `v2:linux:${boot}:4026531836:800` &&
-      JSON.stringify(await observeRootProcess(pid)) === JSON.stringify(linux),
+
+    await t.test('Darwin compares protected UTC observations and rejects foreign formats', async () => {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+      absent = false;
+      const darwin = processIdentity(pid);
+      assert.ok(
+        darwin?.birth === 'v2:darwin:utc-c:Sun Nov 1 00:00:00 2026' &&
+          JSON.stringify(await observeRootProcess(pid)) === JSON.stringify(darwin),
+        'new Darwin captures use the full canonical stable UTC C-locale observation',
+      );
+
+      await parity(darwin, 'alive', 'same captured Darwin lifetime is alive in both observers');
+      start = 'Sun Nov 1 00:00:01 2026';
+      signals.length = 0;
+      await parity(darwin, 'dead', 'reliable different full Darwin birth proves only the old lifetime ended');
+      assert.equal(signals.length, 0, 'Darwin different-birth observation never signals the reused occupant');
+      state = 'Z';
+      start = 'Sun Nov 1 00:00:00 2026';
+      await parity(darwin, 'dead', 'terminal Z remains exited under stable Darwin parsing');
+      state = 'S';
+      malformed = true;
+      await parity(darwin, 'unknown', 'arbitrary nonempty Darwin birth output cannot become dead');
+      malformed = false;
+      stderr = 'ps: partial observation\n';
+      await parity(darwin, 'unknown', 'Darwin output with an observer error is unknown');
+      stderr = '';
+      await parity({ pid, birth: start }, 'unknown', 'old untagged Darwin formatter context remains unknown');
+      await parity(linux, 'unknown', 'a different platform birth layout cannot cross namespaces');
+      assert.ok(
+        calls.length > 0 &&
+          calls.every((options) => options.env.LC_ALL === 'C' && options.env.LANG === 'C' && options.env.TZ === 'UTC'),
+        'every Darwin observation fixes locale and timezone',
+      );
+    });
+  } finally {
+    if (inheritedTrace === undefined) delete process.env.PROMPTOBUS_EXEC_TRACE;
+    else process.env.PROMPTOBUS_EXEC_TRACE = inheritedTrace;
+    Object.defineProperty(process, 'platform', platform);
+    fs.readFileSync = originals.readFileSync;
+    fs.readlinkSync = originals.readlinkSync;
+    fsp.readFile = originals.readFile;
+    fsp.readlink = originals.readlink;
+    cp.spawn = originals.spawn;
+    cp.spawnSync = originals.spawnSync;
+    process.kill = originals.kill;
+    syncBuiltinESMExports();
+  }
+  const localTrace = traceLines(traceFile);
+  assert.ok(
+    localTrace.length > 0 && localTrace.every((line) => line === mockTrace),
+    'controlled Darwin observations reach only the fixture trace with their exact kernel shape',
   );
-  await parity(linux, 'alive', 'same captured Linux lifetime is alive in both observers');
-  targetTicks = '801';
-  signals.length = 0;
-  await parity(linux, 'dead', 'reliable different birth in the same Linux kernel view proves the old lifetime ended');
-  check('positive different-birth observation never signals the reused occupant', signals.length === 0);
-  state = 'Z';
-  targetTicks = '800';
-  await parity(linux, 'dead', 'terminal Z of a comparable Linux lifetime is exited');
-  state = 'S';
-  malformed = true;
-  await parity(linux, 'unknown', 'incomplete Linux stat is unknown while the PID remains present');
-  malformed = false;
-  denied = true;
-  await parity(linux, 'unknown', 'permission-refused Linux birth observations remain unknown');
-  denied = false;
-  absent = true;
-  signals.length = 0;
-  await parity(
-    { pid, birth: `${boot}:800` },
-    'unknown',
-    'old Linux layouts do not gain death or reclamation from ESRCH in an unproved namespace',
+
+  assert.equal(
+    traceLines(inheritedTrace).filter((line) => line === mockTrace).length,
+    inheritedMockCount,
+    'controlled Darwin observations do not append to the inherited runner trace',
   );
-  check('old-layout authority never probes an occupant by PID-only fallback', signals.length === 0);
-  await parity(linux, 'dead', 'positive absent PID remains death only in the verified captured Linux view');
-  namespaceMismatch = true;
-  signals.length = 0;
-  await parity(linux, 'unknown', 'another verified current namespace refuses death even when signal0 would say ESRCH');
-  check('namespace mismatch does not fall back to a signal in another numeric view', signals.length === 0);
-  namespaceMismatch = false;
-  viewMismatch = true;
-  await parity(linux, 'unknown', 'a mounted procfs ancestor PID view is not accepted from self namespace alone');
-  viewMismatch = false;
-  selfMismatch = true;
-  await parity(linux, 'unknown', 'procfs self PID mismatch is not guessed into a compatible namespace');
-  selfMismatch = false;
-  currentBoot = '00000000-0000-4000-8000-000000000002';
-  await parity(linux, 'unknown', 'another boot namespace is incomparable rather than assumed dead');
-  currentBoot = boot;
-  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
-  absent = false;
-  const darwin = processIdentity(pid);
-  check(
-    'new Darwin captures use the full canonical stable UTC C-locale observation',
-    darwin?.birth === 'v2:darwin:utc-c:Sun Nov 1 00:00:00 2026' &&
-      JSON.stringify(await observeRootProcess(pid)) === JSON.stringify(darwin),
-  );
-  await parity(darwin, 'alive', 'same captured Darwin lifetime is alive in both observers');
-  start = 'Sun Nov 1 00:00:01 2026';
-  signals.length = 0;
-  await parity(darwin, 'dead', 'reliable different full Darwin birth proves only the old lifetime ended');
-  check('Darwin different-birth observation never signals the reused occupant', signals.length === 0);
-  state = 'Z';
-  start = 'Sun Nov 1 00:00:00 2026';
-  await parity(darwin, 'dead', 'terminal Z remains exited under stable Darwin parsing');
-  state = 'S';
-  malformed = true;
-  await parity(darwin, 'unknown', 'arbitrary nonempty Darwin birth output cannot become dead');
-  malformed = false;
-  stderr = 'ps: partial observation\n';
-  await parity(darwin, 'unknown', 'Darwin output with an observer error is unknown');
-  stderr = '';
-  await parity({ pid, birth: start }, 'unknown', 'old untagged Darwin formatter context remains unknown');
-  await parity(linux, 'unknown', 'a different platform birth layout cannot cross namespaces');
-  check(
-    'every Darwin observation fixes locale and timezone',
-    calls.length > 0 &&
-      calls.every((options) => options.env.LC_ALL === 'C' && options.env.LANG === 'C' && options.env.TZ === 'UTC'),
-  );
-} finally {
-  if (inheritedTrace === undefined) delete process.env.PROMPTOBUS_EXEC_TRACE;
-  else process.env.PROMPTOBUS_EXEC_TRACE = inheritedTrace;
-  Object.defineProperty(process, 'platform', platform);
-  fs.readFileSync = originals.readFileSync;
-  fs.readlinkSync = originals.readlinkSync;
-  fsp.readFile = originals.readFile;
-  fsp.readlink = originals.readlink;
-  cp.spawn = originals.spawn;
-  cp.spawnSync = originals.spawnSync;
-  process.kill = originals.kill;
-  syncBuiltinESMExports();
-}
-const localTrace = traceLines(traceFile);
-check(
-  'controlled Darwin observations reach only the fixture trace with their exact kernel shape',
-  localTrace.length > 0 && localTrace.every((line) => line === mockTrace),
-);
-check(
-  'controlled Darwin observations do not append to the inherited runner trace',
-  traceLines(inheritedTrace).filter((line) => line === mockTrace).length === inheritedMockCount,
-);
+});

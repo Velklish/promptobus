@@ -1,4 +1,8 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import { priorBirth, refused } from './service-evidence.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,24 +16,29 @@ import {
 import { copyNodeExecutable, makeSandbox } from './sandbox.mjs';
 
 const identity = await observeRootProcess(process.pid);
-const before = process.title;
-try {
-  process.title = 'codex app-server';
-  check(
-    'kernel executable observation does not trust a native-looking process title',
-    identity !== null && (await processExecutable(identity)) === realpathSync(process.execPath),
-  );
-  check(
-    'a changed process birth never authorizes an existing PID image',
-    identity !== null && (await processExecutable({ ...identity, birth: `${identity.birth}:replaced` })) === null,
-  );
-  check(
-    'missing PID observation is unknown rather than a native executable',
-    (await observeRootProcess(2147483647)) === null,
-  );
-} finally {
-  process.title = before;
-}
+test('kernel identity wins over a forged title or reused PID', async () => {
+  const before = process.title;
+  try {
+    process.title = 'codex app-server';
+    assert.ok(
+      identity !== null && (await processExecutable(identity)) === realpathSync(process.execPath),
+      'kernel executable observation does not trust a native-looking process title',
+    );
+
+    assert.ok(
+      identity !== null && (await processExecutable({ ...identity, birth: `${identity.birth}:replaced` })) === null,
+      'a changed process birth never authorizes an existing PID image',
+    );
+
+    assert.equal(
+      await observeRootProcess(2147483647),
+      null,
+      'missing PID observation is unknown rather than a native executable',
+    );
+  } finally {
+    process.title = before;
+  }
+});
 
 if (['darwin', 'linux'].includes(process.platform)) {
   const root = realpathSync(makeSandbox('promptobus-root-process-'));
@@ -69,23 +78,7 @@ while(!existsSync(process.argv[3]))await new Promise(resolve=>setTimeout(resolve
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   };
-  const refused = async (action) => {
-    try {
-      await action();
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  const priorBirth = (birth) => {
-    if (birth.startsWith('v2:linux:'))
-      return birth.replace(/:(\d+)$/, (_, ticks) => `:${BigInt(ticks) > 0n ? BigInt(ticks) - 1n : 1n}`);
-    if (!birth.startsWith('v2:darwin:utc-c:')) throw new Error('Owned shell fixture requires a comparable birth');
-    const date = new Date(`${birth.slice('v2:darwin:utc-c:'.length)} GMT`);
-    date.setUTCSeconds(date.getUTCSeconds() - 1);
-    const [weekday, , month, year, time] = date.toUTCString().split(' ');
-    return `v2:darwin:utc-c:${weekday.slice(0, -1)} ${month} ${date.getUTCDate()} ${time} ${year}`;
-  };
+
   async function exercise(executable, label, allowed) {
     const ready = path.join(root, `${label}-hook.json`),
       release = path.join(root, `${label}-release`);
@@ -103,7 +96,7 @@ while(!existsSync(process.argv[3]))await new Promise(resolve=>setTimeout(resolve
     const closed = new Promise((resolve) => child.once('close', resolve));
     try {
       await until(() => existsSync(ready + '.writing') || child.exitCode !== null || child.signalCode !== null);
-      check(`${label}: incomplete hook packet is not published as ready`, !existsSync(ready));
+      assert.ok(!existsSync(ready), `${label}: incomplete hook packet is not published as ready`);
       writeFileSync(ready + '.observed', 'observed incomplete packet');
       await until(() => existsSync(ready + '.published') || child.exitCode !== null || child.signalCode !== null);
       if (!existsSync(ready + '.published'))
@@ -119,42 +112,46 @@ while(!existsSync(process.argv[3]))await new Promise(resolve=>setTimeout(resolve
         );
       const packet = JSON.parse(readFileSync(ready, 'utf8')),
         captured = await observeRootProcess(child.pid);
-      check(
-        `${label}: actual launcher and its own hook child follow the same protected shell policy`,
+      assert.ok(
         captured !== null &&
           packet.shell.pid === captured.pid &&
           packet.shell.birth === captured.birth &&
           packet.allowed === allowed &&
           (await isSupportedPosixShell(captured)) === allowed,
-        JSON.stringify(packet),
+        `${label}: actual launcher and its own hook child follow the same protected shell policy`,
       );
-      check(
-        `${label}: Cursor recognizes the protected hook shell and same birth`,
+
+      assert.ok(
         captured !== null &&
           (await isSupportedPosixShell(captured, 'cursor-hook')) &&
           !(await isSupportedPosixShell({ ...captured, birth: priorBirth(captured.birth) }, 'cursor-hook')),
+        `${label}: Cursor recognizes the protected hook shell and same birth`,
       );
-      check(
-        `${label}: a shell image is not the approved Node image before exec`,
+
+      assert.ok(
         captured !== null && (await processExecutable(captured)) !== realpathSync(process.execPath),
+        `${label}: a shell image is not the approved Node image before exec`,
       );
-      check(
-        `${label}: unavailable and incomparable launcher lifetimes never authorize a shell`,
+
+      assert.ok(
         captured !== null &&
           !(await isSupportedPosixShell({ ...captured, birth: 'not-a-comparable-process-birth' })) &&
           !(await isSupportedPosixShell({ ...captured, pid: 2147483647 })),
+        `${label}: unavailable and incomparable launcher lifetimes never authorize a shell`,
       );
-      check(
-        `${label}: a comparable different lifetime cannot borrow a shell or its native parent`,
+
+      assert.ok(
         captured !== null &&
           !(await isSupportedPosixShell({ ...captured, birth: priorBirth(captured.birth) })) &&
           (await refused(() =>
             requireNativeHookAncestor({ ...identity, birth: priorBirth(identity.birth) }, captured.pid),
           )),
+        `${label}: a comparable different lifetime cannot borrow a shell or its native parent`,
       );
+
       writeFileSync(release, 'release own hook');
       await until(() => existsSync(nativeReady + '.writing') || child.exitCode !== null || child.signalCode !== null);
-      check(`${label}: incomplete native packet is not published as ready`, !existsSync(nativeReady));
+      assert.ok(!existsSync(nativeReady), `${label}: incomplete native packet is not published as ready`);
       writeFileSync(nativeReady + '.observed', 'observed incomplete packet');
       await until(() => existsSync(nativeReady + '.published') || child.exitCode !== null || child.signalCode !== null);
       if (!existsSync(nativeReady + '.published'))
@@ -169,17 +166,18 @@ while(!existsSync(process.argv[3]))await new Promise(resolve=>setTimeout(resolve
           })}`,
         );
       const executed = JSON.parse(readFileSync(nativeReady, 'utf8'));
-      check(
-        `${label}: same-PID exec keeps birth but removes shell and hook-child authority`,
+      assert.ok(
         captured !== null &&
           executed.pid === captured.pid &&
           executed.birth === captured.birth &&
           (await processExecutable(captured)) === realpathSync(process.execPath) &&
           !(await isSupportedPosixShell(captured)) &&
           (await refused(() => requireNativeHookAncestor(identity, captured.pid))),
+        `${label}: same-PID exec keeps birth but removes shell and hook-child authority`,
       );
+
       writeFileSync(nativeRelease, 'end owned native image');
-      check(`${label}: owned fixture exits normally`, (await closed) === 0);
+      assert.equal(await closed, 0, `${label}: owned fixture exits normally`);
     } finally {
       writeFileSync(ready + '.observed', 'fixture cleanup');
       writeFileSync(nativeReady + '.observed', 'fixture cleanup');
@@ -189,113 +187,129 @@ while(!existsSync(process.argv[3]))await new Promise(resolve=>setTimeout(resolve
       await closed;
     }
   }
-  await exercise('/bin/sh', 'protected-bin-sh', true);
+  test('protected sh owns both hook and exec', async () => {
+    await exercise('/bin/sh', 'protected-bin-sh', true);
+  });
+
   if (process.platform === 'darwin') {
-    await exercise('/bin/bash', 'protected-bin-bash', true);
-    await exercise('/bin/zsh', 'protected-cursor-bin-zsh', false);
-    const actor = path.join(root, 'actor');
-    mkdirSync(path.join(actor, 'bin'), { recursive: true });
-    const custom = path.join(actor, 'bin', 'bash'),
-      node = realpathSync(process.execPath);
-    copyNodeExecutable(custom);
-    const holder = path.join(root, 'actor-holder.mjs'),
-      ready = path.join(root, 'actor-hook.json'),
-      release = path.join(root, 'actor-release');
-    writeFileSync(
-      holder,
-      `import{spawn}from'node:child_process';
+    test('protected bash can launch the root', async () => {
+      await exercise('/bin/bash', 'protected-bin-bash', true);
+    });
+
+    test('Cursor zsh cannot impersonate the root', async () => {
+      await exercise('/bin/zsh', 'protected-cursor-bin-zsh', false);
+    });
+
+    test('Darwin actor image does not establish protected ancestry', async () => {
+      const actor = path.join(root, 'actor');
+      mkdirSync(path.join(actor, 'bin'), { recursive: true });
+      const custom = path.join(actor, 'bin', 'bash'),
+        node = realpathSync(process.execPath);
+      copyNodeExecutable(custom);
+      const holder = path.join(root, 'actor-holder.mjs'),
+        ready = path.join(root, 'actor-hook.json'),
+        release = path.join(root, 'actor-release');
+      writeFileSync(
+        holder,
+        `import{spawn}from'node:child_process';
 const[node,hook,...args]=process.argv.slice(2),child=spawn(node,[hook,...args],{stdio:'inherit'});
 process.exitCode=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>resolve(code??1));});
 `,
-    );
-    const child = spawn(custom, [holder, node, hook, JSON.stringify(identity), ready, release], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    let stderr = '';
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    const closed = new Promise((resolve) => child.once('close', resolve));
-    try {
-      await until(() => existsSync(ready + '.writing') || child.exitCode !== null || child.signalCode !== null);
-      check('actor image: incomplete hook packet is not published as ready', !existsSync(ready));
-      writeFileSync(ready + '.observed', 'observed incomplete packet');
-      await until(() => existsSync(ready + '.published') || child.exitCode !== null || child.signalCode !== null);
-      if (!existsSync(ready + '.published'))
-        throw new Error(
-          `Owned actor image exited before its hook observation: ${JSON.stringify({
-            pid: child.pid,
-            exitCode: child.exitCode,
-            signalCode: child.signalCode,
-            stderr,
-          })}`,
+      );
+      const child = spawn(custom, [holder, node, hook, JSON.stringify(identity), ready, release], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      const closed = new Promise((resolve) => child.once('close', resolve));
+      try {
+        await until(() => existsSync(ready + '.writing') || child.exitCode !== null || child.signalCode !== null);
+        assert.ok(!existsSync(ready), 'actor image: incomplete hook packet is not published as ready');
+        writeFileSync(ready + '.observed', 'observed incomplete packet');
+        await until(() => existsSync(ready + '.published') || child.exitCode !== null || child.signalCode !== null);
+        if (!existsSync(ready + '.published'))
+          throw new Error(
+            `Owned actor image exited before its hook observation: ${JSON.stringify({
+              pid: child.pid,
+              exitCode: child.exitCode,
+              signalCode: child.signalCode,
+              stderr,
+            })}`,
+          );
+        const captured = await observeRootProcess(child.pid),
+          packet = JSON.parse(readFileSync(ready, 'utf8'));
+        assert.ok(
+          captured !== null &&
+            packet.shell.pid === captured.pid &&
+            packet.shell.birth === captured.birth &&
+            packet.allowed === false &&
+            !(await isSupportedPosixShell(captured)) &&
+            !(await isSupportedPosixShell(captured, 'cursor-hook')),
+          'an actual actor-owned image named bash cannot authorize its own hook child as a protected shell',
         );
-      const captured = await observeRootProcess(child.pid),
-        packet = JSON.parse(readFileSync(ready, 'utf8'));
-      check(
-        'an actual actor-owned image named bash cannot authorize its own hook child as a protected shell',
-        captured !== null &&
-          packet.shell.pid === captured.pid &&
-          packet.shell.birth === captured.birth &&
-          packet.allowed === false &&
-          !(await isSupportedPosixShell(captured)) &&
-          !(await isSupportedPosixShell(captured, 'cursor-hook')),
-        JSON.stringify(packet),
+
+        assert.ok(
+          captured !== null &&
+            (await processExecutable(captured)) === realpathSync(custom) &&
+            realpathSync(custom) !== node,
+          'the actor negative reaches its exact nonprotected kernel image rather than a launch refusal',
+        );
+
+        assert.ok(
+          captured !== null &&
+            !(await isSupportedPosixShell({ ...captured, birth: 'not-a-comparable-process-birth' })) &&
+            !(await isSupportedPosixShell({ ...captured, pid: 2147483647 })),
+          'unavailable and incomparable actor image lifetimes remain refused',
+        );
+
+        assert.ok(
+          captured !== null &&
+            !(await isSupportedPosixShell({ ...captured, birth: priorBirth(captured.birth) })) &&
+            (await refused(() =>
+              requireNativeHookAncestor({ ...identity, birth: priorBirth(identity.birth) }, captured.pid),
+            )),
+          'a comparable replaced actor lifetime cannot borrow native ancestry',
+        );
+
+        writeFileSync(release, 'release actor hook');
+        assert.equal(await closed, 0, 'the owned actor image and its hook exit normally');
+      } finally {
+        writeFileSync(ready + '.observed', 'actor fixture cleanup');
+        writeFileSync(release, 'actor fixture cleanup');
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+        await closed;
+      }
+    });
+  }
+  test('Node and actor PATH cannot replace a trusted shell', async () => {
+    assert.ok(!(await isSupportedPosixShell(identity)), 'an actual Node runtime cannot become a POSIX launcher');
+    const traps = path.join(root, 'traps'),
+      marker = path.join(root, 'forged-observer-used');
+    mkdirSync(traps);
+    for (const name of ['osascript', 'ps'])
+      writeFileSync(
+        path.join(traps, name),
+        '#!/bin/sh\nprintf forged >> "$PB_BAD_OBSERVER"\nprintf "%s\\n" /bin/bash\n',
+        { mode: 0o700 },
       );
-      check(
-        'the actor negative reaches its exact nonprotected kernel image rather than a launch refusal',
-        captured !== null &&
-          (await processExecutable(captured)) === realpathSync(custom) &&
-          realpathSync(custom) !== node,
+    const oldPath = process.env.PATH,
+      oldMarker = process.env.PB_BAD_OBSERVER;
+    try {
+      process.env.PATH = `${traps}${path.delimiter}${oldPath ?? ''}`;
+      process.env.PB_BAD_OBSERVER = marker;
+      assert.ok(
+        (await processExecutable(identity)) === realpathSync(process.execPath) &&
+          (await processParent(process.pid)) === process.ppid &&
+          !existsSync(marker),
+        'actor PATH cannot forge the actual image or parent metadata',
       );
-      check(
-        'unavailable and incomparable actor image lifetimes remain refused',
-        captured !== null &&
-          !(await isSupportedPosixShell({ ...captured, birth: 'not-a-comparable-process-birth' })) &&
-          !(await isSupportedPosixShell({ ...captured, pid: 2147483647 })),
-      );
-      check(
-        'a comparable replaced actor lifetime cannot borrow native ancestry',
-        captured !== null &&
-          !(await isSupportedPosixShell({ ...captured, birth: priorBirth(captured.birth) })) &&
-          (await refused(() =>
-            requireNativeHookAncestor({ ...identity, birth: priorBirth(identity.birth) }, captured.pid),
-          )),
-      );
-      writeFileSync(release, 'release actor hook');
-      check('the owned actor image and its hook exit normally', (await closed) === 0);
     } finally {
-      writeFileSync(ready + '.observed', 'actor fixture cleanup');
-      writeFileSync(release, 'actor fixture cleanup');
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-      await closed;
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldMarker === undefined) delete process.env.PB_BAD_OBSERVER;
+      else process.env.PB_BAD_OBSERVER = oldMarker;
     }
-  }
-  check('an actual Node runtime cannot become a POSIX launcher', !(await isSupportedPosixShell(identity)));
-  const traps = path.join(root, 'traps'),
-    marker = path.join(root, 'forged-observer-used');
-  mkdirSync(traps);
-  for (const name of ['osascript', 'ps'])
-    writeFileSync(
-      path.join(traps, name),
-      '#!/bin/sh\nprintf forged >> "$PB_BAD_OBSERVER"\nprintf "%s\\n" /bin/bash\n',
-      { mode: 0o700 },
-    );
-  const oldPath = process.env.PATH,
-    oldMarker = process.env.PB_BAD_OBSERVER;
-  try {
-    process.env.PATH = `${traps}${path.delimiter}${oldPath ?? ''}`;
-    process.env.PB_BAD_OBSERVER = marker;
-    check(
-      'actor PATH cannot forge the actual image or parent metadata',
-      (await processExecutable(identity)) === realpathSync(process.execPath) &&
-        (await processParent(process.pid)) === process.ppid &&
-        !existsSync(marker),
-    );
-  } finally {
-    if (oldPath === undefined) delete process.env.PATH;
-    else process.env.PATH = oldPath;
-    if (oldMarker === undefined) delete process.env.PB_BAD_OBSERVER;
-    else process.env.PB_BAD_OBSERVER = oldMarker;
-  }
+  });
 }
