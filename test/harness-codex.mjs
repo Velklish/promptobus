@@ -27,22 +27,18 @@ import Ajv from 'ajv';
 import { protocolThread, protocolThreadResponse, protocolTurn } from './codex-contract-witnesses.mjs';
 import { deliveryBarrier } from './delivery-wait.mjs';
 import { diagnoseTrace as formatTraceDiagnosis } from './harness-shared.mjs';
-import { DEFAULT_MODEL, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
+import { protocol } from './codex-protocol.mjs';
+import { DEFAULT_MODEL } from '../lib/driver-codex.js';
 import { TURN_STARTED_TIMEOUT_MS } from '../lib/codex-session.js';
 import { readPrivate } from '../lib/service-state.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// The directory is named off the constant, not spelled again: a bumped `PROVEN_CODEX_VERSION`
-// with the old fixtures still underneath would validate a protocol nobody ships (`PB-242`).
-export const codexFixtureDir = path.join(here, 'fixtures', 'codex-app-server', PROVEN_CODEX_VERSION);
 const codexFixtureAjv = new Ajv({
   strict: false,
   allErrors: true,
   formats: { int64: true, uint64: true, uint32: true, uint: true, double: true },
 });
-const validateServerRequest = codexFixtureAjv.compile(
-  JSON.parse(readFileSync(path.join(codexFixtureDir, 'ServerRequest.json'), 'utf8')),
-);
+const validateServerRequest = codexFixtureAjv.compile(protocol.get('ServerRequest.json'));
 const approvalResponseNames = {
   applyPatchApproval: 'ApplyPatchApproval',
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApproval',
@@ -54,15 +50,13 @@ const approvalResponseNames = {
 const validateApprovalResponse = new Map(
   Object.entries(approvalResponseNames).map(([method, name]) => [
     method,
-    codexFixtureAjv.compile(JSON.parse(readFileSync(path.join(codexFixtureDir, `${name}Response.json`), 'utf8'))),
+    codexFixtureAjv.compile(protocol.get(`${name}Response.json`)),
   ]),
 );
 
 function validateCodexFixture(label, validate, value) {
   if (validate(value)) return;
-  throw new Error(
-    `${label} does not match the codex-cli ${PROVEN_CODEX_VERSION} fixture: ${codexFixtureAjv.errorsText(validate.errors)}`,
-  );
+  throw new Error(`${label} does not match the Codex contract: ${codexFixtureAjv.errorsText(validate.errors)}`);
 }
 
 export const CODEX_HOME_VAR = 'PROMPTOBUS_E2E_CODEX';
@@ -81,7 +75,7 @@ export const THREAD_DELAY_VAR = 'CODEX_STUB_THREAD_DELAY_MS';
 export const FIRST_DELAY_VAR = 'CODEX_STUB_FIRST_DELAY_MS';
 export const HANG_FIRST_VAR = 'CODEX_STUB_HANG_FIRST';
 export const HANG_AFTER_START_VAR = 'CODEX_STUB_HANG_AFTER_START';
-export const HARNESS_VERSION = `codex-cli ${PROVEN_CODEX_VERSION}`;
+export const HARNESS_VERSION = 'codex-cli 0.0.0-fixture';
 
 // What the availability probe meets before any thread exists. One variable with a
 // comma-separated set rather than six switches: these are all shapes of the same

@@ -9,12 +9,8 @@ codex app-server generate-json-schema --out <dir>
 The command was run with `codex --version` reporting `codex-cli 0.156.1`, and exited 0
 with 39 entries. The [original schema files](https://github.com/Velklish/promptobus/tree/0d0b37b0ebecc28dd6f9f200f74aeaccb05c8127/test/fixtures/codex-app-server/0.156.1)
 keep the measured approval requests and responses, `ServerRequest` and the `requestUserInput`
-response schema, copied byte for byte. This directory retains the dated measurements and the
-two schemas still referenced by the driver guide. The capture excludes `ClientRequest` and unrelated schemas.
-
-`ToolRequestUserInputResponse.json` was added from the same 0.156.1 generator on
-2026-09-25. The stand compiles it with the approval replies so the holder's answer stays
-schema-valid.
+response schema, copied byte for byte. This directory retains the dated measurements.
+The [offline examples](../../../codex-protocol.mjs) cover the holder replies.
 
 What changed against 0.146.0, compared as parsed JSON with the `description` fields left out:
 

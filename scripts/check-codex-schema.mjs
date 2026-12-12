@@ -1,67 +1,44 @@
-// Validate committed provenance and finite consumed protocol, then measure the installed generator.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MIN_CODEX_VERSION, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
-import {
-  readCapture,
-  readConsumedContract,
-  consumedContract,
-  validateConsumedContract,
-} from './codex-schema-contract.mjs';
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { protocol } from '../test/codex-protocol.mjs';
+import { readCapture, validateConsumedContract } from './codex-schema-contract.mjs';
 
 export function checkCodexSchema({
-  captureDir = path.join(ROOT, 'test/fixtures/codex-app-server', PROVEN_CODEX_VERSION),
+  local = protocol,
   run = spawnSync,
   say = (s) => process.stdout.write(`${s}\n`),
-  raw = (s) => process.stderr.write(s),
 } = {}) {
   let temporary;
   try {
-    const minimum = readConsumedContract(
-      path.join(ROOT, 'test/fixtures/codex-app-server', MIN_CODEX_VERSION),
-      MIN_CODEX_VERSION,
-    );
-    validateConsumedContract(minimum);
-    const committed = readConsumedContract(captureDir, PROVEN_CODEX_VERSION);
-    const counts = validateConsumedContract(committed, { requireRegistrationScope: true });
+    const counts = validateConsumedContract(local);
     say(
-      `✔ committed Codex ${PROVEN_CODEX_VERSION}: ${committed.size} schemas; consumed ${counts.requests} requests, ${counts.responses} responses, ${counts.notifications} notifications, ${counts.serverRequests} server requests`,
+      `✔ offline Codex contract: ${counts.requests} requests, ${counts.responses} responses, ${counts.notifications} notifications, ${counts.serverRequests} server requests`,
     );
-    const options = { encoding: 'utf8', timeout: 20_000, maxBuffer: 2 * 1024 * 1024 };
+    temporary = mkdtempSync(path.join(tmpdir(), 'promptobus-codex-schema-'));
+    const output = path.join(temporary, 'schemas');
+    const env = { PATH: process.env.PATH, HOME: temporary, CODEX_HOME: path.join(temporary, 'codex') };
+    mkdirSync(env.CODEX_HOME);
+    mkdirSync(output);
+    const options = { cwd: temporary, env, encoding: 'utf8', timeout: 20_000, maxBuffer: 2 * 1024 * 1024 };
     const version = run('codex', ['--version'], options);
     if (version.error?.code === 'ENOENT') {
-      say('installed comparison notRun: codex binary missing; committed contract validated');
+      say('installed comparison notRun: codex binary missing; offline contract validated');
       return 0;
     }
-    if (version.stderr) raw(version.stderr);
-    say(
-      `Codex version telemetry: ${JSON.stringify(version.stdout?.trim() ?? '')}; exit ${version.status ?? 'unknown'}`,
-    );
-    if (version.error) say(`version telemetry warning: ${version.error.message}`);
-    temporary = mkdtempSync(path.join(tmpdir(), 'promptobus-codex-schema-'));
-    const generated = run('codex', ['app-server', 'generate-json-schema', '--out', temporary], options);
-    if (generated.stdout) raw(generated.stdout);
-    if (generated.stderr) raw(generated.stderr);
+    const label = /^codex-cli (\d+\.\d+\.\d+)$/.exec(version.stdout?.trim())?.[1] ?? 'unknown';
+    say(`Codex version telemetry: ${label}; exit ${version.status ?? 'unknown'}`);
+    const generated = run('codex', ['app-server', 'generate-json-schema', '--out', output], options);
     if (generated.error || generated.status !== 0 || generated.signal) {
       throw new Error(
-        `codex app-server generate-json-schema failed: exit ${generated.status}, signal ${generated.signal ?? 'none'}, ${generated.error?.message ?? 'see raw output'}`,
+        `codex app-server generate-json-schema failed: exit ${generated.status}, signal ${generated.signal ?? 'none'}, ${generated.error?.code ?? 'no error code'}`,
       );
     }
-    const installed = consumedContract(readCapture(temporary));
-    validateConsumedContract(installed, { requireRegistrationScope: true });
-    for (const [name, schema] of installed) {
-      if (JSON.stringify(schema) !== JSON.stringify(committed.get(name))) {
-        throw new Error(`${name}: regenerated consumed contract differs from committed Codex ${PROVEN_CODEX_VERSION}`);
-      }
-    }
-    say(
-      `✔ installed consumed protocol matches committed contract (${installed.size} schemas); version label is informational`,
-    );
+    const installed = readCapture(output);
+    validateConsumedContract(installed);
+    say('✔ installed Codex supports the consumed protocol');
     return 0;
   } catch (error) {
     say(`✖ ${error.message}`);

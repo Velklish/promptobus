@@ -6,7 +6,7 @@ import test from 'node:test';
 import { codexValidator } from './codex-validator.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { approvalReply, codexInitParams, decideApproval } from '../lib/codex-session.js';
-import { readConsumedContract } from '../scripts/codex-schema-contract.mjs';
+import { protocol } from './codex-protocol.mjs';
 
 const method = 'item/commandExecution/requestApproval';
 const box = makeSandbox('promptobus-codex-');
@@ -87,35 +87,27 @@ for (const kind of [undefined, 'command', 'writeStdin']) {
   }
 }
 
-for (const version of ['0.158.0', '0.166.0', '0.167.2', '0.170.0', '0.173.0', '0.174.0']) {
-  test(`Codex ${version} exact approval kind alternatives in both schema locations`, () => {
-    const schemas = readConsumedContract(`test/fixtures/codex-app-server/${version}`, version);
-    const ajv = codexValidator();
-    for (const name of ['ServerRequest', 'CommandExecutionRequestApprovalParams']) {
-      const schema = schemas.get(`${name}.json`);
-      const validate = ajv.compile({
-        $ref: '#/definitions/CommandExecutionApprovalKind',
-        definitions: schema.definitions,
-      });
-      for (const kind of ['command', 'writeStdin', 'humanCommand']) {
-        assert.equal(
-          validate(kind),
-          kind !== 'humanCommand' || ['0.167.2', '0.170.0', '0.173.0', '0.174.0'].includes(version),
-          `${name}: ${kind}`,
-        );
-      }
-      for (const kind of [null, false, 1, '', 'futureCommand', [], ['humanCommand'], {}, { type: 'humanCommand' }]) {
-        assert.equal(validate(kind), false, `${name}: malformed ${JSON.stringify(kind)}`);
-      }
+test('Codex exact approval kind alternatives in both schema locations', () => {
+  const ajv = codexValidator();
+  for (const name of ['ServerRequest', 'CommandExecutionRequestApprovalParams']) {
+    const schema = protocol.get(`${name}.json`);
+    const validate = ajv.compile({
+      $ref: '#/definitions/CommandExecutionApprovalKind',
+      definitions: schema.definitions,
+    });
+    for (const kind of ['command', 'writeStdin', 'humanCommand']) {
+      assert.equal(validate(kind), true, `${name}: ${kind}`);
     }
-  });
-}
+    for (const kind of [null, false, 1, '', 'futureCommand', [], ['humanCommand'], {}, { type: 'humanCommand' }]) {
+      assert.equal(validate(kind), false, `${name}: malformed ${JSON.stringify(kind)}`);
+    }
+  }
+});
 
-test('Codex 0.167.2 human capability is an optional boolean in both schema locations', () => {
-  const schemas = readConsumedContract('test/fixtures/codex-app-server/0.167.2', '0.167.2');
+test('Codex human capability is an optional boolean in both schema locations', () => {
   const ajv = codexValidator({ allErrors: false });
   for (const name of ['ClientRequest', 'v1/InitializeParams']) {
-    const schema = schemas.get(`${name}.json`);
+    const schema = protocol.get(`${name}.json`);
     const validate = ajv.compile({ $ref: '#/definitions/InitializeCapabilities', definitions: schema.definitions });
     for (const capabilities of [
       {},
@@ -133,10 +125,9 @@ test('Codex 0.167.2 human capability is an optional boolean in both schema locat
   }
 });
 
-test('Codex 0.167.2 audio witnesses retain exact fileId or url alternatives without changing holder input', () => {
-  const schemas = readConsumedContract('test/fixtures/codex-app-server/0.167.2', '0.167.2');
+test('Codex audio witnesses retain exact fileId or url alternatives without changing holder input', () => {
   const ajv = codexValidator({ allErrors: false });
-  for (const [name, schema] of schemas) {
+  for (const [name, schema] of protocol) {
     if (!schema.definitions?.UserInput) continue;
     const validate = ajv.compile({ $ref: '#/definitions/UserInput', definitions: schema.definitions });
     for (const audio of [
@@ -159,9 +150,9 @@ test('Codex 0.167.2 audio witnesses retain exact fileId or url alternatives with
   }
 });
 
-test('current holder documentation selects 0.174.0 and keeps historical approval measurements scoped', () => {
+test('holder documentation keeps historical approval measurements scoped', () => {
   const cli = readFileSync('docs/reference/03-cli.md', 'utf8');
-  assert.match(cli, /current consumed contract is codex-cli 0\.174\.0/);
+  assert.match(cli, /consumed operations/);
   assert.match(cli, /humanCommand.*fresh human decision/);
   assert.match(cli, /Historical approval measurements on codex-cli 0\.156\.1/);
 });

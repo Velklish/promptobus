@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 // Codex elicitation: one method, several questions — 03-cli § The Codex holder. Run: npm test
 // Asserts the REPLY on the wire, not the decision: PB-161.4 is where the two disagree.
 
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv from 'ajv';
 
-import { codexFixtureDir } from './harness-codex.mjs';
+import { protocol } from './codex-protocol.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { codexHomeConfig } from '../lib/driver-codex.js';
 import {
@@ -278,8 +278,8 @@ await test('requestUserInput stays allowed', () => {
 });
 
 {
-  const schema = JSON.parse(readFileSync(path.join(codexFixtureDir, 'ToolRequestUserInputResponse.json'), 'utf8'));
-  await test('requestUserInput replies use the proven schema and invent no human answer', () => {
+  const schema = protocol.get('ToolRequestUserInputResponse.json');
+  await test('requestUserInput replies match the consumed contract and invent no human answer', () => {
     const validates = new Ajv({ strict: false }).compile(schema);
     const questions = [
       { id: 'choice', options: [{ label: 'Approve', description: 'Proceed' }] },

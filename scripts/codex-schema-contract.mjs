@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import Ajv from 'ajv';
 import { approvalReply } from '../lib/codex-session.js';
@@ -13,10 +13,9 @@ const formats = Object.fromEntries(
   ['int64', 'uint64', 'uint32', 'uint', 'double', 'int32', 'uint16', 'uint8'].map((n) => [n, true]),
 );
 const fail = (where, reason) => {
-  throw new Error(`${where}: ${reason}; regenerate the capture or review the consumed protocol`);
+  throw new Error(`${where}: ${reason}; review the consumed protocol`);
 };
-const datedEvidence = (name) => /-\d+\.\d+\.\d+-\d{4}-\d{2}-\d{2}\.json$/.test(name);
-const requests = {
+export const requests = {
   initialize: 'InitializeParams',
   'thread/start': 'ThreadStartParams',
   'thread/resume': 'ThreadResumeParams',
@@ -34,7 +33,7 @@ const requests = {
   'account/read': 'GetAccountParams',
   'account/rateLimits/read': 'GetAccountRateLimitsParams',
 };
-const approvals = {
+export const approvals = {
   execCommandApproval: 'ExecCommandApproval',
   applyPatchApproval: 'ApplyPatchApproval',
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApproval',
@@ -43,7 +42,7 @@ const approvals = {
   'item/tool/requestUserInput': 'ToolRequestUserInput',
   'mcpServer/elicitation/request': 'McpServerElicitationRequest',
 };
-const unhandled = ['account/chatgptAuthTokens/refresh', 'attestation/generate', 'item/tool/call'];
+export const unhandled = ['account/chatgptAuthTokens/refresh', 'attestation/generate', 'item/tool/call'];
 const responses = [
   'InitializeResponse',
   'ThreadStartResponse',
@@ -62,12 +61,12 @@ const responses = [
   'GetAccountResponse',
   'GetAccountRateLimitsResponse',
 ];
-const notifications = [
-  'TurnStartedNotification',
-  'TurnCompletedNotification',
-  'ThreadStatusChangedNotification',
-  'AccountRateLimitsUpdatedNotification',
-];
+export const notifications = {
+  'turn/started': 'TurnStartedNotification',
+  'turn/completed': 'TurnCompletedNotification',
+  'thread/status/changed': 'ThreadStatusChangedNotification',
+  'account/rateLimits/updated': 'AccountRateLimitsUpdatedNotification',
+};
 export const consumedSchemaNames = Object.freeze(
   [
     ...new Set([
@@ -79,7 +78,7 @@ export const consumedSchemaNames = Object.freeze(
         .map((name) => `${name === 'InitializeParams' ? 'v1' : 'v2'}/${name}`),
       ...Object.values(approvals).flatMap((name) => [`${name}Params`, `${name}Response`]),
       ...responses.map((name) => `${name === 'InitializeResponse' ? 'v1' : 'v2'}/${name}`),
-      ...notifications.map((name) => `v2/${name}`),
+      ...Object.values(notifications).map((name) => `v2/${name}`),
     ]),
   ].sort(),
 );
@@ -90,15 +89,15 @@ export function consumedContract(schemas) {
     const file = `${name}.json`;
     const source = schemas.get(file) ?? fail(name, 'required schema missing');
     const schema = structuredClone(source);
+    if ((name === 'ClientRequest' || name === 'ServerNotification') && !Array.isArray(schema.oneOf))
+      fail(name, 'missing method list');
     if (name === 'ClientRequest')
       schema.oneOf = schema.oneOf.filter((arm) =>
         arm.properties?.method?.enum?.some((method) => Object.hasOwn(requests, method)),
       );
     if (name === 'ServerNotification')
       schema.oneOf = schema.oneOf.filter((arm) =>
-        ['turn/started', 'turn/completed', 'thread/status/changed', 'account/rateLimits/updated'].some((method) =>
-          arm.properties?.method?.enum?.includes(method),
-        ),
+        Object.keys(notifications).some((method) => arm.properties?.method?.enum?.includes(method)),
       );
     const definitions = schema.definitions ?? {};
     const used = new Set(
@@ -129,81 +128,26 @@ export function consumedContract(schemas) {
   return contract;
 }
 
-export function writeConsumedContract(schemas, dir, version) {
-  const contract = consumedContract(schemas);
-  validateConsumedContract(contract);
-  mkdirSync(dir, { recursive: true });
-  for (const [name, schema] of contract) {
-    const file = path.join(dir, name);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(schema)}\n`);
-  }
-  writeFileSync(
-    path.join(dir, 'contract-provenance.json'),
-    `${JSON.stringify(
-      {
-        version,
-        generator: 'codex app-server generate-json-schema --out <directory>',
-        schemas: [...contract.keys()],
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  return contract;
-}
-
-export function readConsumedContract(dir, version) {
-  const files = readdirSync(dir, { recursive: true })
-    .filter((name) => {
-      if (!name.endsWith('.json') || name === 'capture-provenance.json' || !lstatSync(path.join(dir, name)).isFile())
-        return false;
-      if (name === 'contract-provenance.json') return true;
-      const schema = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-      return Boolean(schema.$schema) || !datedEvidence(name);
-    })
-    .sort();
-  const expected = [...consumedSchemaNames.map((name) => `${name}.json`), 'contract-provenance.json'].sort();
-  if (JSON.stringify(files) !== JSON.stringify(expected)) fail(dir, 'consumed contract file set differs');
-  const provenance = JSON.parse(readFileSync(path.join(dir, 'contract-provenance.json'), 'utf8'));
-  if (
-    provenance.version !== version ||
-    provenance.generator !== 'codex app-server generate-json-schema --out <directory>' ||
-    JSON.stringify(provenance.schemas) !== JSON.stringify(consumedSchemaNames.map((name) => `${name}.json`))
-  ) {
-    fail(dir, 'contract provenance differs');
-  }
-  const schemas = readCapture(dir, { allowEvidence: true });
-  const canonical = consumedContract(schemas);
-  for (const [name, schema] of canonical) {
-    if (JSON.stringify(schema) !== JSON.stringify(schemas.get(name)))
-      fail(name, 'contract includes unconsumed schema content');
-  }
-  return schemas;
-}
-
-export function readCapture(dir, { allowEvidence = false } = {}) {
-  const entries = readdirSync(dir, { recursive: true }).map((n) => n.split(path.sep).join('/'));
-  for (const name of entries) if (lstatSync(path.join(dir, name)).isSymbolicLink()) fail(name, 'symlink in capture');
-  const files = entries.filter((n) => lstatSync(path.join(dir, n)).isFile()).sort();
-  const generated = files.filter(
-    (n) => n.endsWith('.json') && !['capture-provenance.json', 'contract-provenance.json'].includes(n),
-  );
-  const schemas = new Map();
-  for (const name of generated) {
-    const bytes = readFileSync(path.join(dir, name));
+export function readCapture(dir) {
+  if (!lstatSync(dir).isDirectory()) fail('schema output', 'expected an isolated directory');
+  const root = realpathSync(dir);
+  const documents = new Map();
+  for (const name of consumedSchemaNames) {
+    const file = name + '.json';
+    const target = path.join(root, file);
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) fail(name, 'required schema missing');
+    if (!stat.isFile() || realpathSync(target) !== target) fail(file, 'expected a regular file without symlinks');
     let schema;
     try {
-      schema = JSON.parse(bytes);
-    } catch (error) {
-      fail(name, `malformed JSON (${error.message})`);
+      schema = JSON.parse(readFileSync(target, 'utf8'));
+    } catch {
+      fail(file, 'malformed JSON');
     }
-    if (!schema || typeof schema !== 'object' || !schema.$schema) {
-      if (allowEvidence && datedEvidence(name)) continue;
-      fail(name, 'missing schema document');
-    }
-    schemas.set(name, schema);
+    if (!schema?.$schema) fail(file, 'missing schema document');
+    documents.set(file, schema);
   }
+  const schemas = consumedContract(documents);
   const ajv = new Ajv({ strict: false, allErrors: true, formats });
   for (const [name, schema] of schemas) {
     if (!ajv.validateSchema(schema)) fail(name, `invalid schema (${ajv.errorsText()})`);
@@ -232,7 +176,7 @@ const definitionsKey = (root) => {
   return definitionsKeys.get(root);
 };
 
-export function validateConsumedContract(schemas, { requireRegistrationScope = false } = {}) {
+export function validateConsumedContract(schemas) {
   const load = (name) => schemas.get(`${name}.json`) ?? fail(name, 'required schema missing');
   const ajv = new Ajv({ strict: false, allErrors: true, formats });
   const validators = new WeakMap();
@@ -408,6 +352,18 @@ export function validateConsumedContract(schemas, { requireRegistrationScope = f
     witness(`ClientRequest/${method}`, { id: 1, method, params }, armFor('ClientRequest', method));
     if (method !== 'account/rateLimits/read') witness(`${method === 'initialize' ? 'v1' : 'v2'}/${name}`, params);
   }
+  for (const [method, params] of [
+    ['thread/start', {}],
+    ['thread/start', { cwd: null }],
+    ['thread/resume', { threadId: 'fixture-thread' }],
+    ['thread/read', { threadId: 'fixture-thread' }],
+    ['turn/start', { threadId: 'fixture-thread', input: holderParams.TurnStartParams.input }],
+    ['model/list', {}],
+    ['skills/list', {}],
+  ]) {
+    witness('v2/' + requests[method], params);
+    witness('ClientRequest/' + method, { id: 1, method, params }, armFor('ClientRequest', method));
+  }
   for (const sandbox of ['read-only', 'workspace-write', 'danger-full-access']) {
     witness(
       'ClientRequest/thread/start',
@@ -423,9 +379,18 @@ export function validateConsumedContract(schemas, { requireRegistrationScope = f
     );
   }
   const server = load('ServerRequest');
-  const methods = (server.oneOf ?? []).flatMap((a) => a.properties?.method?.enum ?? []).sort();
-  if (JSON.stringify(methods) !== JSON.stringify([...Object.keys(approvals), ...unhandled].sort()))
-    fail('ServerRequest', 'handler/security inventory changed; explicit security review required');
+  const methods = (server.oneOf ?? []).map((arm) => {
+    const names = arm.properties?.method?.enum;
+    return names?.length === 1 ? names[0] : null;
+  });
+  const reviewed = [...Object.keys(approvals), ...unhandled];
+  const unexpected = methods.find((method) => !reviewed.includes(method));
+  const missing = reviewed.find((method) => !methods.includes(method));
+  if (methods.length !== reviewed.length || missing)
+    fail(
+      `ServerRequest/${unexpected ?? missing ?? 'method'}`,
+      'handler/security inventory changed; explicit security review required',
+    );
   for (const method of unhandled)
     if (approvalReply(method, false).__error?.code !== -32601)
       fail(method, 'unknown request must remain refused with -32601');
@@ -568,16 +533,16 @@ export function validateConsumedContract(schemas, { requireRegistrationScope = f
     {},
     armFor('ServerRequest', 'item/commandExecution/requestApproval'),
   );
-  if (requireRegistrationScope) {
+  {
     const method = 'mcpServer/elicitation/request';
     const arm = armFor('ServerRequest', method);
-    for (const [name, params] of [
-      ['McpServerElicitationRequestParams', load('McpServerElicitationRequestParams')],
-      ['ServerRequest', deref(arm.schema.properties.params, arm.root)],
+    const standalone = load('McpServerElicitationRequestParams');
+    for (const [name, params, root] of [
+      ['McpServerElicitationRequestParams', standalone, standalone],
+      ['ServerRequest', deref(arm.schema.properties.params, arm.root), arm.root],
     ]) {
-      const types = params.properties?.environmentId?.type;
+      const types = typesOf(params.properties?.environmentId ?? false, root);
       if (
-        !Array.isArray(types) ||
         types.length !== 2 ||
         !types.includes('string') ||
         !types.includes('null') ||
@@ -599,49 +564,29 @@ export function validateConsumedContract(schemas, { requireRegistrationScope = f
     if (!keys.every((key) => command.definitions?.[name]?.required?.includes(key)))
       fail(name, 'required security fields changed');
   }
-  const kindDescription = 'Distinguishes a command approval from input sent to an existing terminal.';
-  const legacyKind = { description: kindDescription, enum: ['command', 'writeStdin'], type: 'string' };
-  const humanKind = {
-    description: kindDescription,
-    oneOf: [
-      { enum: ['command', 'writeStdin'], type: 'string' },
-      {
-        description:
-          'A managed checkpoint requiring a fresh human decision. Only `accept`, `decline`, and `cancel` are valid. Requires the `requiredHumanApproval` initialize capability. This prompt does not itself start a command execution item.',
-        enum: ['humanCommand'],
-        type: 'string',
-      },
-    ],
-  };
-  const humanApproval = Boolean(command.definitions?.CommandExecutionApprovalKind?.oneOf);
   for (const [name, root] of [
     ['CommandExecutionRequestApprovalParams', command],
     ['ServerRequest', server],
   ]) {
-    if (
-      JSON.stringify(root.definitions?.CommandExecutionApprovalKind) !==
-      JSON.stringify(humanApproval ? humanKind : legacyKind)
-    ) {
+    const schema = root.definitions?.CommandExecutionApprovalKind;
+    const kinds = (schema?.oneOf ?? schema?.anyOf ?? [schema]).flatMap((arm) =>
+      arm?.type === 'string' && Array.isArray(arm.enum) ? arm.enum : [null],
+    );
+    if (kinds.length !== 3 || !['command', 'writeStdin', 'humanCommand'].every((kind) => kinds.includes(kind)))
       fail(`${name}/CommandExecutionApprovalKind`, 'command/writeStdin/humanCommand security inventory changed');
-    }
-    const schema = root.definitions.CommandExecutionApprovalKind;
-    for (const kind of ['command', 'writeStdin', 'humanCommand']) {
-      witness(`${name}/kind/${kind}`, kind, { schema, root, negative: kind === 'humanCommand' && !humanApproval });
-    }
+    for (const kind of kinds) witness(`${name}/CommandExecutionApprovalKind`, kind, { schema, root });
     for (const kind of [null, false, 1, '', 'futureCommand', [], ['humanCommand'], {}, { type: 'humanCommand' }]) {
       witness(`${name}/kind`, kind, { schema, root, negative: true });
     }
   }
-  if (humanApproval) {
-    for (const name of ['ClientRequest', 'v1/InitializeParams']) {
-      const root = load(name),
-        capability = root.definitions?.InitializeCapabilities?.properties?.requiredHumanApproval;
-      if (capability?.type !== 'boolean')
-        fail(`${name}/requiredHumanApproval`, 'human approval capability must be boolean');
-      for (const value of [true, false]) witness(`${name}/requiredHumanApproval`, value, { schema: capability, root });
-      for (const value of [null, 'true', 1, [], {}])
-        witness(`${name}/requiredHumanApproval`, value, { schema: capability, root, negative: true });
-    }
+  for (const name of ['ClientRequest', 'v1/InitializeParams']) {
+    const root = load(name),
+      capability = root.definitions?.InitializeCapabilities?.properties?.requiredHumanApproval;
+    if (capability?.type !== 'boolean')
+      fail(`${name}/requiredHumanApproval`, 'human approval capability must be boolean');
+    for (const value of [true, false]) witness(`${name}/requiredHumanApproval`, value, { schema: capability, root });
+    for (const value of [null, 'true', 1, [], {}])
+      witness(`${name}/requiredHumanApproval`, value, { schema: capability, root, negative: true });
   }
   const thread = {
     id: 'fixture-thread',

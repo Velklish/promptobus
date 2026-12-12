@@ -453,7 +453,7 @@ export interface DriverOptions {
   /** Tools taken from a read-only participant (`denyTools` capability). */
   denyTools: string[];
   /** Harness version on which the wake channel was proven. Not a gate — evidence. */
-  provenVersion: string;
+  provenVersion?: string;
   /** The floor and the effort refusal need the binary's version. The preflight and a real lift
    * ask `readToolVersion` only when this is set. */
   readsVersion?: boolean;

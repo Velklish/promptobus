@@ -4,36 +4,23 @@ import assert from 'node:assert/strict';
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { codexValidator } from './codex-validator.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { waitFor } from './harness.mjs';
 import { CodexRpc } from '../lib/codex-rpc.js';
-import { MIN_CODEX_VERSION, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
+import { protocol } from './codex-protocol.mjs';
 import { HANG_AFTER_START_VAR, PROBE_VAR, installHarness, planParticipant, readTrace } from './harness-codex.mjs';
 
 const root = makeSandbox('promptobus-codex-');
 const harness = await installHarness({ binDir: path.join(root, 'bin') });
 const fixtureReplyMs = 15_000;
-const schemas = [MIN_CODEX_VERSION, PROVEN_CODEX_VERSION].map((version) => {
-  const ajv = codexValidator();
-  const cache = new Map();
-  return {
-    version,
-    validate(name, value) {
-      if (!cache.has(name))
-        cache.set(
-          name,
-          ajv.compile(
-            JSON.parse(readFileSync(path.resolve('test/fixtures/codex-app-server', version, `${name}.json`), 'utf8')),
-          ),
-        );
-      const validate = cache.get(name);
-      return { valid: validate(value), detail: ajv.errorsText(validate.errors) };
-    },
-  };
-});
+const ajv = codexValidator();
+function validate(name, value) {
+  const check = ajv.compile(protocol.get(name + '.json'));
+  assert.ok(check(value), name + ': ' + ajv.errorsText(check.errors));
+}
 let count = 0;
 async function run(probe, work, label = 'RPC responses') {
   await test(`app-server ${probe || 'default'}: ${label}`, async (t) => {
@@ -51,14 +38,11 @@ async function run(probe, work, label = 'RPC responses') {
     rpc.onNotification((msg) => events.push(msg));
     const request = async (label, method, params, name) => {
       const answer = await rpc.request(method, params, fixtureReplyMs);
-      for (const schema of schemas) {
-        await t.test(`Codex ${schema.version} actual mock ${label} response matches ${name}`, () => {
-          const result = schema.validate(name, answer.result);
-          const context = answer.error?.message ?? result.detail;
-          assert.ok(!answer.error, context);
-          assert.ok(result.valid, context);
-        });
-      }
+      await t.test(`Codex actual mock ${label} response matches ${name}`, () => {
+        assert.ok(!answer.error, answer.error?.message);
+        validate('ClientRequest', { id: 1, method, params });
+        validate(name, answer.result);
+      });
       count += 1;
       return answer.result;
     };
@@ -191,7 +175,7 @@ await run('hidden', async ({ _rpc, request, events, t }) => {
     },
     'v2/ReviewStartResponse',
   );
-  await t.test('actual mock response inventory covers 22 positive branch outputs against both contracts', () =>
+  await t.test('actual mock response inventory covers 22 positive branch outputs', () =>
     assert.equal(count, 22, `got ${count}`),
   );
   await request('thread/list', 'thread/list', {}, 'v2/ThreadListResponse');
@@ -234,12 +218,9 @@ for (const [label, params] of [
   await run(
     '',
     async ({ request, t }) => {
-      for (const schema of schemas) {
-        await t.test(`Codex ${schema.version} thread/start cwd ${label} is a valid native request`, () => {
-          const result = schema.validate('v2/ThreadStartParams', params);
-          assert.ok(result.valid, result.detail);
-        });
-      }
+      await t.test(`Codex thread/start cwd ${label} is a valid native request`, () => {
+        validate('v2/ThreadStartParams', params);
+      });
       const started = await request(`thread/start cwd ${label}`, 'thread/start', params, 'v2/ThreadStartResponse');
       const threadId = started.thread.id;
       await request(

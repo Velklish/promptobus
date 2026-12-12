@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `npm run codex-schema` checks the operations the holder uses offline and against temporary output from the installed Codex CLI. Compatible additions, descriptions and ordering changes no longer require a new capture. Warden status identifies Codex delivery without treating schema generation as proof of injection.
+
 - New launches require an explicit choice, a routing decision or one eligible harness. Add `--harness claude` to scripts that relied on Claude Code and include `claude` in `tools`. Missing or empty `tools` disables new standalone launches.
 
 ### Fixed

@@ -825,47 +825,29 @@ consolidated reference once.
 
 A long block splits three ways: what serves a reader of the documentation moves there, what retells the lines below it or the history of the change goes, and a constraint invisible from the code is cut to two lines. **Losing a fact is not tidying.** A paragraph that was the only carrier of a measurement moves or stays; it does not disappear.
 
-**The Codex protocol gate checks the consumed contract.** `PROVEN_CODEX_VERSION` selects the
-committed contract under `test/fixtures/codex-app-server/<version>/`; it is provenance, not an
-admission floor. The contract contains only the schemas used by the driver and tests, with
-the closure of their local `definitions` and `$ref` targets. `npm run codex-schema` validates
-the committed contract before asking an installed binary. Only a
-missing binary skips the installed comparison, explicitly as `notRun`. A failed generator,
-timeout, malformed schema, missing consumed capability or difference from the committed
-contract exits 1 with its path or method.
+**Check the Codex operations used by the holder.** Run `npm run codex-schema`.
+The gate always validates the offline examples in [test/codex-protocol.mjs](../../test/codex-protocol.mjs)
+with the holder requests, approval replies, responses and notifications. Only a
+missing binary skips the installed comparison, explicitly as `notRun`.
 
-The gate invokes only `codex --version` and `codex app-server generate-json-schema --out <temporary>`.
-Generation has a 20-second timeout and a 2 MiB output budget. Version output is telemetry; old,
-future and unreadable labels can pass the same valid contract. A changed server-request approval
-inventory requires security review. The finite
-witnesses check holder requests, response fields, notifications and actual approval replies;
-they do not certify arbitrary forwarded RPC. `currentTime/read` remains an extension.
-Within one process a compiled schema validator is reused by the schema's content and its
-`definitions`, so a suite that runs the gate dozens of times compiles each schema once: measured
-2026-11-05, a repeated validation of a capture took 221–347 ms before and 5–7 ms after, and
-`codex-schema-gate.test.mjs` 49 s before and 6 s after. A changed schema has other content and
-compiles anew.
+The gate calls `codex --version` for telemetry and
+`codex app-server generate-json-schema --out <temporary>` for local schemas.
+Each command has a 20-second timeout and a 2 MiB output budget. The gate removes
+the temporary directory after success or failure. Both commands run in a fresh directory
+with isolated `HOME` and `CODEX_HOME` and inherit only `PATH`. Raw output stays private.
+The checker reads only the consumed files and reachable local definitions.
+It starts no model session.
+Generator failure, malformed output, incompatible consumed fields or unknown
+server-request methods fail the check. Descriptions, field order and unrelated
+additions can change without updating a version constant or committing schemas.
 
-To raise `PROVEN_CODEX_VERSION`, run `codex app-server generate-json-schema --out <temporary>`
-with the candidate binary, then run
-`node scripts/generate-codex-schema-contract.mjs <temporary> test/fixtures/codex-app-server/<version> <version>`.
-Update the constant and preserve previous captures as version-scoped history,
-and run `npm run codex-schema` on that binary. The same generator can derive the minimum
-contract from a historical full capture without installing an older binary: append
-`--historical` to allow its dated non-schema evidence files. Live generator output rejects
-every JSON document without `$schema`. Keep dated live
-evidence at its versioned path; schema captures no longer belong in the working tree.
-Shared holder/mock shape witnesses retain independent actual-emission tests. Mutation probes
-must break a consumed schema and make a named verdict red.
-The current consumed contract comes from the [0.174.0 schema capture](../../test/fixtures/codex-app-server/0.174.0/README.md).
-Its `humanCommand` alternative requires a fresh human decision, not automatic
-containment approval. The holder does not advertise `requiredHumanApproval` and
-refuses that kind and unknown or malformed explicit kinds before role dispatch.
-Finite witnesses cover both historical enums and the reviewed `oneOf`, both
-capability boolean values and malformed values, and audio `fileId`/`url` shapes.
-Mutation probes must break non-advertisement and actual refusal, including a
-contained worker request, rather than only the schema comparison. A matching
-capture does not qualify the selected ordinary workflow or measure available subscriptions.
+When the holder uses a new operation, add an independent wire example and a failing
+case for an incompatible change. Exercise both sources with the same validator.
+Check actual mock output separately. The gate covers a finite set of operations.
+`currentTime/read` remains an extension. Review every change to approval operations
+and kinds. The holder omits `requiredHumanApproval` and declines `humanCommand`
+before dispatch. Probe both refusal and non-advertisement with a contained worker request.
+
 Native evidence is version-scoped. The [0.164.0 capture record](../../test/fixtures/codex-app-server/0.164.0/README.md)
 also records live worker, reviewer and approver hook events, a named hidden-model turn,
 an MCP child environment probe and the full rate-limit notification payload. Historical

@@ -294,9 +294,8 @@ claimWarden(host.promptobusHome(), existing.id, { cli: host.version });
 const actualWarden = wardenLine(host.promptobusHome(), existing.id, host);
 check(
   'warden status names the actual Codex owner delivery driver',
-  actualWarden.alive &&
-    /injection proven on codex /.test(actualWarden.line) &&
-    !/injection proven on claude /.test(actualWarden.line),
+  actualWarden.alive && /delivery via codex$/.test(actualWarden.line) && !/injection proven on/.test(actualWarden.line),
+  actualWarden.line,
 );
 clearWarden(host.promptobusHome(), existing.id);
 

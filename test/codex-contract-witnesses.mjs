@@ -1,5 +1,4 @@
 import { codexInitParams } from '../lib/codex-session.js';
-import { PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
 
 export const holderParams = {
   InitializeParams: codexInitParams({ hostName: 'promptobus', hostVersion: '0.21.0' }, {}),
@@ -57,7 +56,7 @@ export function protocolThread(thread, includeTurns = true) {
   return {
     id: thread.id,
     sessionId: thread.id,
-    cliVersion: PROVEN_CODEX_VERSION,
+    cliVersion: 'fixture',
     createdAt: 0,
     updatedAt: 0,
     cwd: thread.cwd,

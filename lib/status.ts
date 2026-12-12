@@ -212,9 +212,12 @@ export function wardenLine(home: string, id: string, host: Pick<PromptobusHost, 
     alive: true,
     line:
       `warden: alive (pid ${mark.pid}${mark.cli ? `, CLI ${mark.cli}` : ''}, heartbeat ${mark.beat}, ` +
-      // The driver names the version the channel was proven on: it knows this harness's numbers.
       `period ${WARDEN_BEAT_SEC} s)` +
-      (lifter ? ` · injection proven on ${lifter.id} ${lifter.options.provenVersion}` : ''),
+      (lifter?.options.provenVersion
+        ? ` · injection proven on ${lifter.id} ${lifter.options.provenVersion}`
+        : lifter
+          ? ` · delivery via ${lifter.id}`
+          : ''),
   };
 }
 

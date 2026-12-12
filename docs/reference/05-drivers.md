@@ -1556,18 +1556,16 @@ Codex lift output does not estimate the current time, tokens or extra model turn
 per bus call. Older launch output carried a historical estimate, not a measurement
 of the installed binary.
 
-The committed contract covers codex-cli 0.158.0, the minimum, and 0.174.0, the selected
-version. Each version has 52 consumed schemas with the local definition closure.
-The [0.174.0 contract](../../test/fixtures/codex-app-server/0.174.0/README.md) was generated from the installed binary on 2026-12-06;
-the minimum was derived from its historical full capture. [Live measurements](../../test/fixtures/codex-app-server/0.164.0/README.md)
-retain the binary version and date. The previous 0.166.0 consumed capture remains historical.
-Full historical captures remain in Git history.
+The offline [test/codex-protocol.mjs](../../test/codex-protocol.mjs) examples describe
+the operations Promptobus sends and reads. They run even when Codex is absent.
+Warden status reports the delivery driver. Generating schemas alone cannot prove
+that a wake reached the thread.
 
 The current contract removes detached review delivery; the finite `inline` review
 witness remains valid. Generic holder RPC forwarding does not certify arbitrary
 review parameters or establish native workflow readiness.
 
-The 0.167.2 approval kind is exactly `command`, `writeStdin` or `humanCommand`.
+The reviewed approval kind is exactly `command`, `writeStdin` or `humanCommand`.
 The last is a fresh human decision checkpoint, as specified by the
 [tagged upstream contract](https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/app-server/README.md#managed-human-command-checkpoints-experimental).
 The holder omits `requiredHumanApproval` from initialize capabilities and refuses
@@ -1575,16 +1573,13 @@ The holder omits `requiredHumanApproval` from initialize capabilities and refuse
 explicit kinds also refuse. An omitted kind retains the older `command` default;
 `command` and `writeStdin` retain the existing network, containment and reviewer
 restrictions. A refusal sends only `decline`, never a session or persistent grant.
-The capture also permits audio input by `fileId` or `url`; this adds no holder input feature.
-Selected-profile ordinary workflow qualification and available-subscription
-measurements on 0.174.0 remain unmeasured.
+The offline audio examples cover `fileId` and `url` without enabling audio input in the holder.
 
-Native harness version labels are telemetry. The local schema gate validates the committed
-contract before any installed-binary skip, then performs bounded no-model schema generation,
-extracts the consumed contract and compares it with the committed version. It validates 16 request methods and their
-params, 16 response shapes and consumed fields, four notification shapes, actual holder approval
-replies, malformed-witness refusals and the explicit server-request security inventory.
-Unrelated additive client methods outside the contract do not change that comparison.
+Native harness version labels are telemetry. The local gate runs the same checks against
+the offline examples and the schemas generated in a temporary directory. It validates
+16 request methods and their parameters, 16 response shapes, four notification shapes,
+actual holder approval replies, malformed witnesses and the server-request inventory.
+The gate tolerates changes to descriptions, field order and unrelated additions.
 Missing or incompatible consumed fields and new server approval methods require review. The generator has a
 20-second timeout and a 2 MiB output budget. Missing Codex reports installed comparison `notRun`;
 command failure, timeout and malformed output fail. A new label alone does not demand a recapture.
@@ -1596,7 +1591,7 @@ separates TOML parsing, thread reply fields and observed tool enforcement. In pa
 The holder matches the canonical skill directory by its configured and physical paths;
 Codex can return the physical path even when the lift used a directory alias.
 
-`PROVEN_CODEX_VERSION` selects the committed contract, not a native admission floor. Generic
+Generic
 caller-supplied holder RPC remains untyped; `currentTime/read` is a documented extension absent
 from ServerRequest. Native evidence is version-scoped.
 [Live 0.164.0 measurements](../../test/fixtures/codex-app-server/0.164.0/README.md)
@@ -1617,16 +1612,11 @@ MCP and token-usage records keep their original version and date.
 
 ### Codex mock response contracts
 
-The mock app-server emits complete native response shapes for initialize, model/list,
-skills/list, thread/start, thread/resume, thread/read, turn/start, turn/steer and
-review/start. Its internal thread store remains a test fixture; emitted threads have
-tagged status, native required metadata, and turns with item IDs. The response test
-validates 38 actual positive outputs against the complete 0.159.2, 0.160.0, 0.162.1, 0.163.0 and 0.164.0
-captures, including default, credits, flat and spend-control quota responses. Omitted
+The mock app-server response test checks emitted replies against the offline contract,
+including the default, credits, flat and spend-control quota responses. Omitted
 or null thread/start cwd defaults once to the mock process working directory and
-persists through thread/read, thread/resume and thread/list responses. Reset-credit
-IDs are synthetic fixture identifiers required by these captured response schemas;
-the historical 0.146.0 shape comment retains its measured version. The two quota error
+persists through thread/read, thread/resume and thread/list responses.
+The two quota error
 branches remain explicit checks. Fault-injection branches retain their separate contracts.
 This is mock schema validation, not a native model-turn measurement.
 
@@ -2363,8 +2353,8 @@ records name only the probe server.
 
 The holder accepts an `mcp_tool_call` elicitation only when its `serverName` is a
 `[mcp_servers]` key of that participant's home and its `environmentId` is absent or null. A non-null value identifies a different registration scope, even for the same server name. The elicitation carries the name as
-`serverName`, required on `McpServerElicitationRequestParams` in the 0.156.1
-[`ServerRequest` schema](../../test/fixtures/codex-app-server/0.156.1/ServerRequest.json).
+`serverName`, required on `McpServerElicitationRequestParams` in the
+[`ServerRequest` example](../../test/codex-protocol.mjs).
 The keys are the set the lift wrote, read once at holder start: whatever `codexMcpServers`
 produced for that participant and `codexHomeConfig` wrote into `config.toml` before the
 holder process began. The holder keeps that set for the life of the process and does not
@@ -2386,7 +2376,7 @@ For `item/tool/requestUserInput`, the holder answers with the 0.156.1
 `ToolRequestUserInputResponse` shape: `answers` maps each received question id to
 `{ "answers": [] }`. It has no person to supply a choice or free text, so it records no
 selection. A denied request gets an empty `answers` map. The reply is checked against the
-[generated response schema](../../test/fixtures/codex-app-server/0.156.1/ToolRequestUserInputResponse.json);
+[offline response contract](../../test/codex-protocol.mjs);
 whether app-server accepts an empty answer for every question at runtime has not been
 measured.
 

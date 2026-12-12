@@ -1,4 +1,5 @@
 import './home.mjs';
+import { protocol } from './codex-protocol.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -87,8 +88,6 @@ async function awaitThread(id, { timeoutMs = THREAD_WAIT_MS } = {}) {
 const {
   codexDriver,
   PHRASES,
-  PROVEN_CODEX_VERSION,
-  MIN_CODEX_VERSION,
   DEFAULT_MODEL,
   REVIEWER_DENY,
   codexToolSegment,
@@ -232,15 +231,12 @@ await test('default readyMs = preamble + turn/started, independent of the full-t
 
 const patchRec = { cwd: '/tmp/wt', addDirs: [], role: 'worker' };
 const policyRec = { ...patchRec, sandbox: 'workspace-write', approvalPolicy: 'on-failure' };
-const codexFixtureDir = path.join(here, 'fixtures', 'codex-app-server', PROVEN_CODEX_VERSION);
 const codexFixtureAjv = new Ajv({
   strict: false,
   allErrors: true,
   formats: { int64: true, uint64: true, uint32: true, uint: true, double: true },
 });
-const codexServerRequest = codexFixtureAjv.compile(
-  JSON.parse(readFileSync(path.join(codexFixtureDir, 'ServerRequest.json'), 'utf8')),
-);
+const codexServerRequest = codexFixtureAjv.compile(protocol.get('ServerRequest.json'));
 await test('the Codex MCP capture accepts disabled_tools without a model turn', () => {
   const mcpDenyCapture = JSON.parse(
     readFileSync(
@@ -317,7 +313,7 @@ const approvalResponseNames = new Map([
 const codexApprovalResponses = new Map(
   [...approvalResponseNames].map(([method, name]) => [
     method,
-    codexFixtureAjv.compile(JSON.parse(readFileSync(path.join(codexFixtureDir, `${name}Response.json`), 'utf8'))),
+    codexFixtureAjv.compile(protocol.get(`${name}Response.json`)),
   ]),
 );
 
@@ -337,14 +333,10 @@ await test('every measured approval reply row validates against its response sch
   }
 });
 
-// the list is READ from the measured `ServerRequest`, not retyped. The three
-// requests that have no approval row are a property of the protocol, and a re-capture
-// that adds a fourth must fail here rather than have it answered by a fallback nobody
-// decided on.
-await test('exactly three measured server requests have no approval row, and each is answered -32601', () => {
-  const serverRequestMethods = JSON.parse(
-    readFileSync(path.join(codexFixtureDir, 'ServerRequest.json'), 'utf8'),
-  ).oneOf.flatMap((arm) => arm.properties?.method?.enum ?? []);
+await test('exactly three server requests have no approval row, and each is answered -32601', () => {
+  const serverRequestMethods = protocol
+    .get('ServerRequest.json')
+    .oneOf.flatMap((arm) => arm.properties?.method?.enum ?? []);
   const unhandledApprovalMethods = serverRequestMethods.filter((method) => approvalReply(method, false).__error).sort();
   const unhandledApprovalReplies = unhandledApprovalMethods.map((method) => ({
     method,
@@ -831,10 +823,8 @@ await test('an approval policy echo is allowed', () =>
     ).allow,
     true,
   ));
-// Read the network fields from the actual capture so a schema change cannot silently disable refusal.
-const commandApprovalParams = JSON.parse(
-  readFileSync(path.join(codexFixtureDir, 'CommandExecutionRequestApprovalParams.json'), 'utf8'),
-);
+// Read the network fields from the protocol examples so a schema change cannot silently disable refusal.
+const commandApprovalParams = protocol.get('CommandExecutionRequestApprovalParams.json');
 const networkContextShape = commandApprovalParams.definitions?.NetworkApprovalContext?.required ?? [];
 const networkAmendmentShape = commandApprovalParams.definitions?.NetworkPolicyAmendment?.required ?? [];
 await test('the measured command approval still carries both network fields', () => {
@@ -982,13 +972,11 @@ if (previousCodexHome === undefined) delete process.env.PROMPTOBUS_CODEX_HOME;
 else process.env.PROMPTOBUS_CODEX_HOME = previousCodexHome;
 
 for (const version of [
-  MIN_CODEX_VERSION,
-  '0.157.0',
-  '0.140.0',
-  PROVEN_CODEX_VERSION,
-  `codex-cli ${PROVEN_CODEX_VERSION}`,
+  '0.1.0',
+  '99.0.0',
+  'codex-cli 99.0.0',
   'codex-cli 0.9.0',
-  `v${PROVEN_CODEX_VERSION}`,
+  'v99.0.0',
   'v0.9.0',
   'codex-cli unknown',
   null,

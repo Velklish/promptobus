@@ -1,32 +1,36 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, symlinkSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
-import { PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
-import { readCapture, readConsumedContract, validateConsumedContract } from '../scripts/codex-schema-contract.mjs';
+import { protocol as schemas } from './codex-protocol.mjs';
+import { validateConsumedContract } from '../scripts/codex-schema-contract.mjs';
 import { checkCodexSchema } from '../scripts/check-codex-schema.mjs';
 import { listedModels, verifyThreadProfile } from '../lib/codex-session.js';
 import { rateLimitWindows } from '../lib/model-routing/adapter-codex.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const capture = path.join(root, 'test/fixtures/codex-app-server', PROVEN_CODEX_VERSION);
 const box = makeSandbox('promptobus-codex-');
+const capture = path.join(box, 'generated');
+for (const [file, schema] of schemas) {
+  const target = path.join(capture, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, JSON.stringify(schema));
+}
 const bin = path.join(box, 'bin');
 mkdirSync(bin);
 stubCommand(
   bin,
   'codex',
   `
-import { cpSync, readFileSync, statSync } from 'node:fs';
+import { cpSync } from 'node:fs';
 const args = process.argv.slice(2);
-if (args[0] === '--version') process.stdout.write('codex-cli 0.164.0\\n');
+if (args[0] === '--version') process.stdout.write('codex-cli 99.0.0\\n');
 else if (JSON.stringify(args.slice(0, 3)) === JSON.stringify(['app-server', 'generate-json-schema', '--out'])) {
-  cpSync(${JSON.stringify(capture)}, args[3], { recursive: true,
-    filter: source => statSync(source).isDirectory() || source.endsWith('.json') && Boolean(JSON.parse(readFileSync(source, 'utf8')).$schema) });
+  cpSync(${JSON.stringify(capture)}, args[3], {recursive:true});
 } else process.exit(99);
 `,
 );
@@ -39,14 +43,13 @@ test('schema gate accepts a newer label with the matching consumed contract', ()
     env: { ...process.env, PATH: `${bin}${path.delimiter}${path.dirname(process.execPath)}` },
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /installed consumed protocol matches committed contract/);
+  assert.match(result.stdout, /installed Codex supports the consumed protocol/);
   assert.doesNotMatch(result.stderr, /unknown format "uint8"/);
 });
 
-const schemas = readConsumedContract(capture, PROVEN_CODEX_VERSION);
 function changed(name, mutate) {
   const result = new Map(schemas);
-  const value = structuredClone(result.get(name));
+  const value = JSON.parse(JSON.stringify(result.get(name)));
   mutate(value);
   result.set(name, value);
   return result;
@@ -56,27 +59,21 @@ function validateChange(name, mutate) {
 }
 function gate(label, generation = null, version = {}) {
   const calls = [],
-    lines = [],
-    streams = [];
-  const generated = (source) =>
-    statSync(source).isDirectory() ||
-    (source.endsWith('.json') && Boolean(JSON.parse(readFileSync(source, 'utf8')).$schema));
+    lines = [];
   const code = checkCodexSchema({
-    captureDir: capture,
     say: (s) => lines.push(s),
-    raw: (s) => streams.push(s),
     run(exe, args, options) {
       calls.push({ exe, args, options });
       if (args[0] === '--version') return { status: 0, stdout: label, ...version };
-      cpSync(capture, args[3], { recursive: true, filter: generated });
+      cpSync(capture, args[3], { recursive: true });
       return generation?.(args[3]) ?? { status: 0, stdout: '', stderr: '' };
     },
   });
-  return { code, calls, lines: lines.join('\n'), raw: streams.join('') };
+  return { code, calls, lines: lines.join('\n') };
 }
 
 test('schema gate treats old future prefixed and unreadable version labels as telemetry', () => {
-  for (const label of ['codex-cli 0.1.0', 'codex-cli 99.1.0', 'v0.164.0', 'future codex build', '']) {
+  for (const label of ['codex-cli 0.1.0', 'codex-cli 99.1.0', 'v99.0.0', 'future codex build', '']) {
     const result = gate(label);
     assert.equal(result.code, 0, result.lines);
     assert.deepEqual(
@@ -85,37 +82,50 @@ test('schema gate treats old future prefixed and unreadable version labels as te
     );
     for (const { options } of result.calls) {
       assert.equal(options.timeout, 20000);
+      assert.notEqual(options.cwd, process.cwd());
+      assert.equal(existsSync(options.cwd), false);
+      assert.deepEqual(options.env, {
+        PATH: process.env.PATH,
+        HOME: options.cwd,
+        CODEX_HOME: path.join(options.cwd, 'codex'),
+      });
       assert.equal(options.maxBuffer, 2 * 1024 * 1024);
     }
+    assert.equal(existsSync(result.calls[1].args[3]), false);
     assert.ok(!result.calls[1].args[3].includes(label || '\0'));
   }
 });
 
-test('missing binary skips only installed comparison after validating the committed capture', () => {
+test('missing binary skips only installed comparison after validating the offline contract', () => {
   const result = gate('', null, { error: { code: 'ENOENT' }, status: null });
   assert.equal(result.code, 0, result.lines);
   assert.equal(result.calls.length, 1);
-  assert.match(result.lines, /committed Codex/);
+  assert.match(result.lines, /offline Codex contract/);
   assert.match(result.lines, /installed comparison notRun: codex binary missing/);
 });
 
-test('failed version telemetry does not override a successful consumed-contract measurement', () => {
-  const result = gate('', null, {
-    status: 1,
-    stderr: 'version warning\n',
-    error: { message: 'version telemetry failed' },
-  });
+test('generator runs in an empty home and keeps raw output private even on telemetry failure', () => {
+  const result = gate(
+    'private-version',
+    (dir) => {
+      assert.equal(path.basename(dir), 'schemas');
+      assert.ok(existsSync(path.join(dir, '..', 'codex')));
+      return { status: 0, stdout: 'private-out', stderr: 'private-err' };
+    },
+    { status: 1, stderr: 'private-warning', error: { message: 'private-failure' } },
+  );
   assert.equal(result.code, 0, result.lines);
-  assert.match(result.raw, /version warning/);
+  assert.match(result.lines, /telemetry: unknown/);
+  assert.doesNotMatch(result.lines, /private-/);
 });
 
 test('generation nonzero timeout malformed and missing schemas fail with actionable diagnostics', () => {
   for (const [generation, expected] of [
     [() => ({ status: 2, stderr: 'unsupported generator flag\n' }), /generate-json-schema failed: exit 2/],
-    [() => ({ status: null, error: { message: 'ETIMEDOUT' }, signal: 'SIGTERM' }), /ETIMEDOUT/],
+    [() => ({ status: null, error: { code: 'ETIMEDOUT' }, signal: 'SIGTERM' }), /ETIMEDOUT/],
     [
       (dir) => {
-        writeFileSync(path.join(dir, 'ClientRequest.json'), '{');
+        writeFileSync(path.join(dir, 'ClientRequest.json'), '{ private-output');
       },
       /ClientRequest.json: malformed JSON/,
     ],
@@ -128,7 +138,7 @@ test('generation nonzero timeout malformed and missing schemas fail with actiona
     [
       (dir) => {
         writeFileSync(
-          path.join(dir, 'ClientRequest.json'),
+          path.join(dir, 'v2/TurnStartResponse.json'),
           JSON.stringify({ $schema: 'http://json-schema.org/draft-07/schema#', $ref: '#/definitions/absent' }),
         );
       },
@@ -138,43 +148,107 @@ test('generation nonzero timeout malformed and missing schemas fail with actiona
     const result = gate('future', generation);
     assert.equal(result.code, 1, result.lines);
     assert.match(result.lines, expected);
-    assert.doesNotMatch(result.lines, /installed comparison notRun/);
-    assert.equal(readFileSync(path.join(capture, 'ClientRequest.json'), 'utf8').startsWith('{'), true);
+    assert.doesNotMatch(result.lines, /installed comparison notRun|private-output|unsupported generator flag/);
+    assert.equal(existsSync(result.calls[1].args[3]), false);
   }
 });
 
-test('installed generator rejects an unconsumed JSON document without a schema marker', () => {
-  const result = gate('codex-cli 0.164.0', (dir) => {
-    writeFileSync(path.join(dir, 'v2/ThreadGoalSetParams.json'), JSON.stringify({ type: 'object' }));
-    return { status: 0 };
+for (const file of ['ClientRequest.json', 'v2']) {
+  test(`installed schemas reject symlinks at ${file}`, () => {
+    const result = gate('future', (dir) => {
+      rmSync(path.join(dir, file), { recursive: true });
+      symlinkSync(path.join(capture, file), path.join(dir, file));
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.lines, /without symlinks/);
   });
-  assert.equal(result.code, 1, result.lines);
-  assert.match(result.lines, /v2\/ThreadGoalSetParams.json: missing schema document/);
-});
+}
 
-test('only explicit historical reads admit dated non-schema evidence', () => {
-  const minimum = path.join(root, 'test/fixtures/codex-app-server/0.158.0');
-  assert.throws(() => readCapture(minimum), /CanonicalSkills-0.158.0-2026-10-01.json: missing schema document/);
-  assert.ok(readCapture(minimum, { allowEvidence: true }).has('ClientRequest.json'));
-});
-
-test('installed consumed schema drift fails even when both versions are valid', () => {
-  const result = gate('codex-cli 0.164.0', (dir) => {
-    const file = path.join(dir, 'v2/TurnSteerResponse.json');
-    const schema = JSON.parse(readFileSync(file, 'utf8'));
-    schema.description = 'changed';
-    writeFileSync(file, JSON.stringify(schema));
-    return { status: 0 };
+test('installed schemas may reorder fields and alternatives, change descriptions and add optional parameters', () => {
+  const result = gate('future', (dir) => {
+    for (const name of ['CommandExecutionRequestApprovalParams', 'ServerRequest', 'ClientRequest']) {
+      const file = path.join(dir, name + '.json');
+      const doc = JSON.parse(readFileSync(file, 'utf8'));
+      doc.description = 'Updated documentation';
+      doc.oneOf?.reverse();
+      const kind = doc.definitions.CommandExecutionApprovalKind;
+      if (kind) {
+        kind.oneOf.reverse();
+        kind.oneOf[0].description = 'Reworded';
+        kind.oneOf[1].enum.reverse();
+      } else {
+        const params = doc.definitions.TurnStartParams;
+        params.required.reverse();
+        params.properties = {
+          extra: { type: 'string' },
+          ...Object.fromEntries(Object.entries(params.properties).reverse()),
+        };
+      }
+      writeFileSync(file, JSON.stringify(doc));
+    }
   });
-  assert.equal(result.code, 1, result.lines);
-  assert.match(result.lines, /TurnSteerResponse.json: regenerated consumed contract differs/);
+  assert.equal(result.code, 0, result.lines);
 });
 
+for (const [label, file, change, expected] of [
+  ['missing marker', 'v2/TurnStartParams', (doc) => delete doc.$schema, /missing schema document/],
+  ['invalid type', 'v2/TurnStartParams', (doc) => (doc.type = 'invalid'), /invalid schema/],
+  [
+    'external reference',
+    'v2/TurnStartParams',
+    (doc) => (doc.properties.threadId = { $ref: 'outside.json' }),
+    /unsupported reference/,
+  ],
+  [
+    'missing method',
+    'ClientRequest',
+    (doc) =>
+      doc.oneOf.splice(
+        doc.oneOf.findIndex((a) => a.properties.method.enum.includes('turn/start')),
+        1,
+      ),
+    /turn\/start/,
+  ],
+  ['newly required cwd', 'v2/ThreadStartParams', (doc) => doc.required.push('cwd'), /ThreadStartParams/],
+  ['required effort', 'ClientRequest', (doc) => doc.definitions.TurnStartParams.required.push('effort'), /turn\/start/],
+  [
+    'unsupported approval without an enum',
+    'ServerRequest',
+    (doc) => doc.oneOf.push({ properties: { method: { type: 'string' } } }),
+    /security review/,
+  ],
+  ['missing turnId', 'v2/TurnSteerResponse', (doc) => delete doc.properties.turnId, /turnId/],
+  ['nullable turnId', 'v2/TurnSteerResponse', (doc) => (doc.properties.turnId.type = ['string', 'null']), /turnId/],
+  [
+    'unknown approval',
+    'ServerRequest',
+    (doc) => doc.oneOf.push({ properties: { method: { enum: ['future/requestApproval'] } } }),
+    /future\/requestApproval.*security review/,
+  ],
+]) {
+  test(`installed ${file} rejects ${label}`, () => {
+    const result = gate('future', (dir) => {
+      const filePath = path.join(dir, file + '.json');
+      const doc = JSON.parse(readFileSync(filePath, 'utf8'));
+      change(doc);
+      writeFileSync(filePath, JSON.stringify(doc));
+    });
+    assert.equal(result.code, 1, result.lines);
+    assert.match(result.lines, expected);
+    assert.equal(existsSync(result.calls[1].args[3]), false);
+  });
+}
 test('installed generator may add an unrelated client method and schema', () => {
-  const result = gate('codex-cli 0.164.0', (dir) => {
+  const result = gate('codex-cli 99.0.0', (dir) => {
     const file = path.join(dir, 'ClientRequest.json');
     const schema = JSON.parse(readFileSync(file, 'utf8'));
-    schema.oneOf.push({ type: 'object', properties: { method: { enum: ['new/unrelated'] } } });
+    schema.oneOf.push({
+      type: 'object',
+      properties: { method: { enum: ['new/unrelated'] }, params: { $ref: '#/definitions/Unrelated' } },
+    });
+    schema.definitions.Unrelated = { $ref: 'outside.json' };
+    writeFileSync(path.join(dir, 'version.json'), '{"version":1}');
+    writeFileSync(path.join(dir, 'unused.json'), '{');
     writeFileSync(file, JSON.stringify(schema));
     writeFileSync(
       path.join(dir, 'NewUnrelated.json'),
@@ -305,9 +379,6 @@ test('reviewed human approval inventory cannot widen or diverge between the two 
       (kind) => {
         kind.oneOf.pop();
       },
-      (kind) => {
-        kind.oneOf[1].description = 'An automatic containment decision';
-      },
     ])
       assert.throws(
         () => validateChange(name, (s) => change(s.definitions.CommandExecutionApprovalKind)),
@@ -348,98 +419,31 @@ test('unrelated additive client methods and schema documents remain compatible',
   assert.equal(validateConsumedContract(value).requests, 16);
 });
 
-function copyCapture(name) {
-  const dir = path.join(box, name);
-  cpSync(capture, dir, { recursive: true });
-  return dir;
-}
-function editProvenance(dir, mutate) {
-  const file = path.join(dir, 'contract-provenance.json');
-  const record = JSON.parse(readFileSync(file, 'utf8'));
-  mutate(record);
-  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
-}
-
-test('contract provenance and exact consumed file set are required', () => {
-  for (const [name, mutate, expected] of [
-    ['missing-schema', (dir) => rmSync(path.join(dir, 'ClientRequest.json')), /file set differs/],
-    [
-      'extra-schema',
-      (dir) => writeFileSync(path.join(dir, 'Extra.json'), '{"$schema":"http://json-schema.org/draft-07/schema#"}'),
-      /file set differs/,
-    ],
-    [
-      'wrong-version',
-      (dir) =>
-        editProvenance(dir, (record) => {
-          record.version = '0.1.0';
-        }),
-      /provenance differs/,
-    ],
-    [
-      'wrong-command',
-      (dir) =>
-        editProvenance(dir, (record) => {
-          record.generator = 'other';
-        }),
-      /provenance differs/,
-    ],
-    [
-      'missing-entry',
-      (dir) =>
-        editProvenance(dir, (record) => {
-          record.schemas.pop();
-        }),
-      /provenance differs/,
-    ],
-  ]) {
-    const dir = copyCapture(name);
-    mutate(dir);
-    assert.throws(() => readConsumedContract(dir, PROVEN_CODEX_VERSION), expected, name);
-  }
-});
-
-test('the selected capture declares an optional nullable string registration scope before binary comparison', () => {
+test('offline registration scope is optional and nullable before any installed check', () => {
   for (const file of ['McpServerElicitationRequestParams.json', 'ServerRequest.json']) {
     for (const mutation of ['missing', 'required', 'wrong-type']) {
-      const dir = copyCapture(`scope-${file}-${mutation}`);
-      const target = path.join(dir, file);
-      const document = JSON.parse(readFileSync(target, 'utf8'));
-      const params = file === 'ServerRequest.json' ? document.definitions.McpServerElicitationRequestParams : document;
-      if (mutation === 'missing') delete params.properties.environmentId;
-      if (mutation === 'required') params.required.push('environmentId');
-      if (mutation === 'wrong-type') params.properties.environmentId.type = 'string';
-      writeFileSync(target, JSON.stringify(document));
-      const lines = [];
-      const code = checkCodexSchema({
-        captureDir: dir,
-        run: () => ({ error: { code: 'ENOENT' } }),
-        say: (s) => lines.push(s),
+      const local = changed(file, (document) => {
+        const params =
+          file === 'ServerRequest.json' ? document.definitions.McpServerElicitationRequestParams : document;
+        if (mutation === 'missing') delete params.properties.environmentId;
+        if (mutation === 'required') params.required.push('environmentId');
+        if (mutation === 'wrong-type') params.properties.environmentId.type = 'string';
       });
-      assert.equal(code, 1, lines.join('\n'));
-      assert.match(lines.join('\n'), /environmentId/, `${file}: ${mutation}`);
+      const lines = [];
+      const code = checkCodexSchema({ local, run: () => assert.fail('reached binary'), say: (s) => lines.push(s) });
+      assert.equal(code, 1);
+      assert.match(lines.join('\n'), /environmentId/);
     }
   }
 });
 
-test('missing installed binary never hides invalid committed provenance', () => {
-  const dir = copyCapture('absent-invalid');
-  editProvenance(dir, (r) => {
-    r.version = '0.1.0';
-  });
-  let called = false;
-  const code = checkCodexSchema({
-    captureDir: dir,
-    run() {
-      called = true;
-      return { error: { code: 'ENOENT' } };
-    },
-    say() {},
-  });
-  assert.equal(code, 1);
-  assert.equal(called, false);
+test('missing binary cannot mask an invalid offline example', () => {
+  const local = new Map(schemas);
+  local.delete('ClientRequest.json');
+  const lines = [];
+  assert.equal(checkCodexSchema({ local, run: () => assert.fail('reached binary'), say: (s) => lines.push(s) }), 1);
+  assert.match(lines.join('\n'), /ClientRequest: required schema missing/);
 });
-
 test('current documentation states protocol admission static inventory and requested effort', () => {
   const read = (name) => readFileSync(path.join(root, name), 'utf8').replace(/\s+/g, ' ');
   assert.match(read('docs/reference/05-drivers.md'), /Native harness version labels are telemetry/);
@@ -449,12 +453,7 @@ test('current documentation states protocol admission static inventory and reque
     read('docs/guides/contributing.md'),
     /missing binary skips the installed comparison, explicitly as `notRun`/,
   );
-  assert.match(read('docs/guides/contributing.md'), /To raise `PROVEN_CODEX_VERSION`, run/);
-  assert.match(
-    read('docs/guides/contributing.md'),
-    /append `--historical` to allow its dated non-schema evidence files/,
-  );
-  assert.match(read('docs/reference/05-drivers.md'), /Each version has 52 consumed schemas/);
+
   assert.match(read('docs/reference/03-cli.md'), /static dictionary for every version label/);
   assert.match(read('docs/reference/03-cli.md'), /Successful launch alone does not establish effective effort/);
   assert.match(read('docs/guides/model-routing.md'), /static dictionary is independent of the binary's version label/);

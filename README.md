@@ -424,6 +424,7 @@ npm run test:one -- <file.test.mjs>  # rebuild both projects and run one isolate
 npm run test:local -- --base <commit>  # local iteration from an explicit Git base
 npm run audit        # publicity audit over tracked files and the packed tarball
 npm run docs-links:external  # http(s) documentation links; not a gate
+npm run codex-schema # verify holder operations offline and against a locally installed Codex CLI
 npm run schema-skew  # record schemas against the installed package; not a project gate
 ```
 

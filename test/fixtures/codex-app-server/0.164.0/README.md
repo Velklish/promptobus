@@ -1,9 +1,6 @@
-# Codex app-server 0.164.0 capture
+# Codex app-server 0.164.0
 
-No-model schema generation from the installed codex-cli 0.164.0 on macOS arm64.
-The version command and `codex app-server generate-json-schema --out <worktree>/test/fixtures/codex-app-server/0.164.0` both exited 0 using the same executable. `capture-provenance.json` preserves the historical full-capture inventory. The generated files and consumed-contract manifest remain in Git history. The next capture is [0.165.0](../0.165.0/README.md); see the [parent README](../README.md) for the current consumed contract.
-
-Native evidence is version-scoped. This capture establishes the generated protocol; holder turns and hook events require separate live measurements on this binary. Finite consumed-contract witnesses do not certify arbitrary caller-forwarded RPC; `currentTime/read` remains a separately documented extension.
+See the [parent README](../README.md) for the current consumed contract.
 
 ## Live measurements on 2026-10-28
 

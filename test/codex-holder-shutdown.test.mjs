@@ -20,7 +20,8 @@ import {
   waitReady,
   writeSession,
 } from '../lib/codex-session.js';
-import { codexDriver, MIN_CODEX_VERSION, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
+import { protocol } from './codex-protocol.mjs';
+import { codexDriver } from '../lib/driver-codex.js';
 import { readStopConfirmation } from '../lib/codex-command-receipts.js';
 import { openObservedSession } from '../lib/observed-session.js';
 import { requireNativeTerminal } from '../lib/native-lifecycle.js';
@@ -48,12 +49,7 @@ fs.fsyncSync = fd => {
 syncBuiltinESMExports();
 `,
 );
-const schemaChecks = [...new Set([MIN_CODEX_VERSION, PROVEN_CODEX_VERSION])].map((version) => {
-  const ajv = new Ajv();
-  return ajv.compile(
-    JSON.parse(readFileSync(path.resolve('test/fixtures/codex-app-server', version, 'v2/TurnInterruptParams.json'))),
-  );
-});
+const validInterrupt = new Ajv().compile(protocol.get('v2/TurnInterruptParams.json'));
 stubCommand(
   binDir,
   'codex',
@@ -352,7 +348,7 @@ async function launchHolder(
     const interrupts = messages().filter((m) => m.method === 'turn/interrupt');
     assert.deepEqual(interrupts.map((m) => m.params.turnId).sort(), [...expected].sort(), JSON.stringify(interrupts));
     assert.ok(
-      interrupts.every((m) => schemaChecks.every((validate) => validate(m.params))),
+      interrupts.every((m) => validInterrupt(m.params)),
       JSON.stringify(interrupts),
     );
     const record = readSession(ref, env) ?? held;

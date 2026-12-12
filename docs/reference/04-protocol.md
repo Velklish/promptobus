@@ -1427,19 +1427,18 @@ and [ADR-035](../adr/adr-035-bb-role-workflow-support.md).
 ## Consumed Codex schema contract
 
 The checkout schema gate validates the finite protocol consumed by the holder and model adapter,
-independent of harness version labels. Committed captures require complete generated-file inventory,
-byte hashes, resolvable local references and successful stable-binary provenance. The installed
-comparison uses bounded no-model schema generation; a missing binary reports `notRun` only after
-committed validation. It accepts unrelated additive schemas and client methods and refuses missing
-or incompatible consumed fields with their path/method. A changed server approval inventory requires
-explicit security review; unknown approvals remain `-32601`, and reviewer/permission restrictions
-remain enforced. Actual holder approval replies are checked against their schemas.
+independent of harness version labels. The gate checks the [offline examples](../../test/codex-protocol.mjs)
+and applies the same checks to temporary schemas from the installed CLI. A missing binary
+reports `notRun` only after offline validation. New methods on the client and additions
+outside the consumed fields are compatible. Missing fields or incompatible types fail with
+the method or path. Any change to the server approval inventory requires security review.
+Unknown requests still return `-32601`. The gate checks actual holder approval replies.
 
 Numeric usage accepts both integer and number schemas because the consumer normalizes finite numbers; nonnumeric usage types still refuse.
 These are finite witnesses, not proof of all possible responses or caller-forwarded RPC.
-`currentTime/read` remains a documented extension. The captured version is provenance, not a native
-model, hook or authentication measurement. See [driver contract](05-drivers.md#codex-protocol-versions)
-and [capture procedure](../guides/contributing.md).
+`currentTime/read` remains a documented extension. Schema generation cannot establish native model, hook or authentication behavior.
+See the [driver contract](05-drivers.md#codex-protocol-versions)
+and [verification procedure](../guides/contributing.md).
 
 The open `ThreadStartParams` schema does not declare the holder's `runtimeWorkspaceRoots`
 field directly. The gate retains that outgoing witness and checks its type against the

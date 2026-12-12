@@ -223,9 +223,6 @@ export const PERMISSION_MODES = ['read-only', 'workspace-write'];
 export const DEFAULT_PERMISSION_MODE = 'workspace-write';
 export const DEFAULT_MODEL = 'gpt-6-astra';
 export const REVIEWER_DENY = ['workspace-write'];
-// Capture labels are provenance, not native admission rules.
-export const PROVEN_CODEX_VERSION = '0.174.0';
-export const MIN_CODEX_VERSION = '0.158.0';
 // An INHERITED `CODEX_HOME` never reaches a participant: the lift sets its own, and an ancestor's
 // value would put the session back in the owner's home. A caller naming one explicitly still wins.
 export const SESSION_ENV_DROP = [...PARENT_SESSION_ENV];
@@ -2589,7 +2586,6 @@ export const codexDriver = {
     managedBindingMode: 'api' as const,
     defaultModel: DEFAULT_MODEL,
     denyTools: REVIEWER_DENY,
-    provenVersion: PROVEN_CODEX_VERSION,
     // Not 'socket': knockRegistry reserves that value for a messaging socket and
     // replaces activate with a knock to it. The Codex channel is the holder RPC.
     knockChannel: 'rpc',
