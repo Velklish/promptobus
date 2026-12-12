@@ -39,7 +39,7 @@ The bus does not know your workspace. Every call receives a host that answers fo
 - **MCP server and hooks.** `promptobus mcp` exposes six tools over stdio, including three restricted to a proven reporter session. `promptobus install` writes the Stop and SessionStart loop guard for Claude Code and Codex, and a stop guard for Cursor. The guard returns a turn while mail is unread or an answer is owed; a warden wakes the addressee when mail arrives. The native orchestrator waits on actionable mail: retained progress does not consume its silence or busy retry budget. An unavailable-owner contact hint requires explicit user direction before mailbox takeover; sharing a workspace grants no authority. Which types ask for an answer is a published table. `status` prints `UNANSWERED` after an ordinary participant's turn ends owing one, or as soon as an orchestrator receives a question from `user`.
 - **Model selection.** The native CLI learns from confirmed work on this machine. Inspect eligibility with `promptobus models`. BB keeps explicit selection.
 - **Optional BB source plugin.** Authenticated tools, a constrained reviewer, BB-owned environments, durable automatic wake pause and preserved artifacts. Build the source checkout with its matching packed library. See [setup and limits](https://github.com/Velklish/promptobus/blob/v0.39.0/integrations/bb/README.md#setup).
-- **Compact BB review evidence.** The immutable generation captures the checked launcher's terminal outcome and assembles current evidence from finalized originals and actual upload IDs. An optional history index keeps required earlier findings and failures explicit without counting them as current gates. Give participants the source checkout's BB evidence recipe before their first check; formatting repair runs no unchanged suite.
+- **BB review evidence.** Each immutable generation records the checked launcher's terminal outcome, finalized originals and upload IDs. The optional history index keeps required prior findings and failures separate from current gate counts. Give participants the BB evidence recipe from the source checkout before their first check. Formatting repairs do not rerun an unchanged suite.
 - **Library exports.** Import `DRIVER_DECLARATIONS` from `promptobus/integration` for driver metadata without a default. Call `driverFor(DRIVER_DECLARATIONS, selectedId)` from `promptobus/driver`. Engine, host contract, driver contract, hook planner and portable role instruction renderers are exported with TypeScript types; the bundled runtime also reuses the package's canonical atomic, quoting and process helpers through built implementation modules, and the package has no runtime dependencies. Import role renderers from `promptobus/instructions`; native and BB source mapping is in `lib/prompts/README.md`.
 - **Process skills included.** `promptobus install` lays out `skills/orchestrate` and `skills/solo-review` into the project skill location of each selected harness and owns them. The orchestration skill gives the measured thresholds for a flat task or a two-level tree, teamlead escalation rules, one wording rule for a message to the person, and the reporter's journal-answering contract. Evidence of a check is the command, its exit code and the gate count in the participant report and in `result.md`; a bespoke verification harness is not evidence. The review skill tells an agent how to ask for a review.
 - **Root thread lifetime.** At the agreed batch boundary or context threshold, save a [root handoff](skills/orchestrate/SKILL.md#root-thread-handoff) and agree who will own the original run before exiting. An ordinary root can pass to an approved fresh conversation. Managed Codex resume keeps the same thread and history; a fresh managed thread needs its own task.
@@ -219,7 +219,7 @@ Ask for an independent reading of the diff:
 promptobus review ./my-repo --title "Review the rename" --harness claude
 ```
 
-The path is required, `--title` opens a new review task, and `--task <id>` sends a new snapshot to a reviewer that is already up. On a declared pipeline, lift a gate by name after its predecessor reports:
+Always supply the path. If changes or untracked files require a new task, supply `--title`. An empty review opens no task. Use `--task <id>` to select an active task and send the next snapshot. On a declared pipeline, lift a gate by name after its predecessor reports:
 
 ```bash
 promptobus step security ./my-repo --task <id> --harness claude
@@ -282,7 +282,7 @@ replacement.
 | `promptobus spawn --repo <path> --brief <file>` | Start a worker in an isolated git worktree of a repository inside the install root. A path outside that root is refused with its location. A worker name that shares files with an existing task participant is refused. `--new-task` or `--task <id>`, `--title`, `--task-title`, `--harness`, `--model`, `--effort`, `--prefer`, `--dry-run` |
 | `promptobus spawn --teamlead --brief <file> --task <root>` | Start a child-task orchestrator at the install root on Claude Code, Codex or OpenCode. `--slug`, `--harness`, `--prefer`, `--model`, `--effort`, `--permission-mode`, `--allow-payg`, `--refresh`, `--dry-run` |
 | `promptobus step <name> <path> --task <id>` | Lift the named declared gate: the first gate has no predecessor precondition; a later gate needs the preceding gate's result for the same subject after its causal assignment boundary; a `writes-main-tree` gate also needs the owner's result under the same condition, whether or not it is the first gate. `--base <ref>`, `--brief <file>` for a writer, routing flags, `--dry-run` |
-| `promptobus review <path>` | Lift the first `reads-diff` gate on a snapshot of the diff; `--approver` selects the first `writes-main-tree` gate. A repository outside the install root is refused. `--title` or `--task <id>`, `--base <ref>`, `--prefer`, `--dry-run` |
+| `promptobus review <path>` | Lift the first `reads-diff` gate on a snapshot of the diff; `--approver` selects the first `writes-main-tree` gate. A repository outside the install root is refused. `--title` for a new task, `--task <id>` for an active task, `--base <ref>`, `--prefer`, `--dry-run` |
 | `promptobus report --task <root> --question <text>` | Ask the existing reporter and print its completed reply |
 | `promptobus report --task <root>` | Lift one read-only reporter at the install root. Use `--harness opencode --model provider/model` on OpenCode 2.3.2. Routing flags and `--dry-run` are supported; a child task or second live reporter is refused |
 | `promptobus models` | Inspect eligible models and local evidence. Use `validate`, `initial`, `decline`, `connect`, `disconnect`, `history`, `feedback`, `forget` or `--clear-exhausted <harness>`. |
@@ -330,6 +330,8 @@ A worker sends an artifact named by its result before sending that result, reads
 
 ### Model routing
 
+Inspect the inventory before you save a starting choice. Replace `example` in the policy and command with an ID your subscription covers. For example, put `{"schemaVersion":2,"account":{"codex":{"covered":["example"]}}}` in `~/.promptobus/model-routing.json`. Listing a model does not authorize paid use.
+
 ```bash
 promptobus models --role worker --refresh
 promptobus models --role reviewer --prefer reliability --no-probe
@@ -337,7 +339,7 @@ promptobus models initial --harness codex --model example
 promptobus models history
 ```
 
-Confirm covered IDs in `~/.promptobus/model-routing.json`, for example `{"schemaVersion":2,"account":{"codex":{"covered":["example"]}}}`. Replace the placeholder with your model. New launches use confirmed outcomes or an eligible client default. A direct choice still needs account permission.
+Automatic selection tries confirmed outcomes, the saved choice for this project and step, then a unique eligible client default. A direct choice still needs account permission.
 
 Use `--prefer reliability`, `--prefer speed` or `--prefer economy` for one assignment. `--complexity low|medium|high` restricts the comparison to similarly classified work. A result message alone leaves quality unknown.
 
@@ -347,7 +349,7 @@ An old availability-cache lock blocks persistence rather than being removed auto
 
 `caps.liveParticipants.<harness>` bounds fresh lifts with a reservation under the task lock. Live and unknown participants and pending launches occupy seats, including teamleads before child linking. Refusals name the cap and overlay path. Stop the recorded launcher, then use `promptobus stop ADDRESS --task TASK` to recover an unresolved reservation after verified session exit. `models` and dry runs reserve no seat. See [model routing reference](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#model-routing).
 
-`promptobus models connect --source codex` enables one local reader. Other choices are `bb`, `cursor`, `opencode` and `claude`. Connect each source only with permission. The [selection guide](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/model-routing.md) covers the 90-day window and linked feedback. `models history --clear` clears learning while retaining connections.
+`promptobus models connect --source codex` enables one local reader. Other choices are `bb`, `cursor`, `opencode` and `claude`. Connect each source only with permission. The [selection guide](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/model-routing.md) explains the 90-day window and how to link feedback to the work and revision you reviewed. `models history --clear` clears learning while retaining connections.
 
 OpenCode reports local-estimate windows from `opencode stats`. Without a declared allowance the percentage stays unknown.
 
