@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Worker and reviewer launch tests now report each scenario through Node's test runner.
+  A mismatch in the ordered rules names the role, the plan or command output,
+  the rule position and both paths.
+
+- Run the Cursor and Codex orchestration test in the process pool. The Claude heartbeat and timed shutdown tests still run serially.
 - `npm run codex-schema` checks the operations the holder uses offline and against temporary output from the installed Codex CLI. Compatible additions, descriptions and ordering changes no longer require a new capture. Warden status identifies Codex delivery without treating schema generation as proof of injection.
 - **Breaking API change.** Driver registries and `DRIVER_DECLARATIONS` now contain only `drivers`. Pass a selected harness ID to `driverFor` and `checkWake`. New participant records use `unknown` when no harness is established.
 - New launches require an explicit choice, a routing decision or one eligible harness. Add `--harness claude` to scripts that relied on Claude Code and include `claude` in `tools`. Missing or empty `tools` disables new standalone launches.

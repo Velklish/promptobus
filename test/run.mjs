@@ -280,15 +280,8 @@ const loadLine = () =>
 //   after it; process clocks are shifted by a 20 ms timer. Fifty
 //   milliseconds under six neighbours may not be enough for a socket
 //   round;
-// - `promptobus-e2e.test.mjs` (32.7 s): a full orchestration round on
-//   a stub harness. The knock round goes over a real unix socket
-//   between four processes — CLI, warden, participant, its MCP server
-//   — and the silent end-of-turn report arrives on the warden heartbeat
-//   (`WARDEN_BEAT_SEC`, 30 s). Both costs are wall-clock, and under
-//   pool load the knock round would hit the thresholds, while the file
-//   itself spawns as many processes as a whole pool lane. What it waits
-//   on is one place, named in the file: 25 s of 33 is waiting for that
-//   heartbeat;
+// - `promptobus-e2e.test.mjs` gives each knock 30 s and waits for
+//   the warden heartbeat to report a silent Claude turn;
 // - `live-mixed-stand.test.mjs`: a hung persist stop must end the
 //   cut-off run inside 10 s — a 5 s stop budget plus a 5 s allowance,
 //   measured with `Date.now()` around the signal;
@@ -310,6 +303,8 @@ const loadLine = () =>
 // store counters. In `install.test.mjs` `Date.now()` only builds
 // fixture age, and there is no clock threshold at all: load does not
 // move that file.
+// `promptobus-mixed.test.mjs` checks message IDs and event order in private
+// homes. Its 90 s step deadline bounds progress without timing a silent turn.
 // `model-routing-adapter-codex.test.mjs` has one threshold, written to
 // the same shape: the probe of an app-server that never answers runs
 // under a 400 ms budget and must end inside 10 000 ms — the same
@@ -384,7 +379,6 @@ const loadLine = () =>
 // file's own `spawnSync`.
 const SERIAL = [
   'promptobus-e2e.test.mjs',
-  'promptobus-mixed.test.mjs',
   'promptobus-cursor-wake.test.mjs',
   'promptobus-warden.test.mjs',
   'model-routing-preflight.test.mjs',

@@ -463,10 +463,15 @@ for (const [signal, code] of [
     await test(`${signal} leaves an unrelated Node process alive`, () => assert.ok(samePid(foreign.pid)));
   } finally {
     if (ownedAlive(run.receipt)) process.kill(run.pid, 'SIGKILL');
-    if (run.parent.exitCode === null) run.parent.kill('SIGKILL');
+    const exited = (child) => child.exitCode !== null || child.signalCode !== null;
+    if (!exited(run.parent)) run.parent.kill('SIGKILL');
     foreign.kill('SIGTERM');
-    await waitFor(() => !samePid(run.pid) && foreign.exitCode !== null && run.parent.exitCode !== null, {
+    const stopped = await waitFor(() => exited(foreign) && exited(run.parent) && !samePid(run.pid), {
       timeoutMs: 10_000,
+    });
+    if (!exited(foreign)) foreign.kill('SIGKILL');
+    await test(`${signal} fixture confirms the parent, owned child and neighbour have exited`, () => {
+      assert.ok(stopped, JSON.stringify({ parent: run.parent.pid, child: run.pid, neighbour: foreign.pid }));
     });
   }
 }
