@@ -52,13 +52,14 @@ const hello = {
   tool: 'promptobus_send',
   args: { to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO\nstand worker first turn' },
 };
-const workerTurns = [];
+let starts = 0;
 let layout;
 function start(args = [], env = {}) {
   layout ??= proveLayout();
-  const workerReady = path.join(SB, `worker-ready-${workerTurns.length}`);
-  workerTurns.push({ do: [{ untilFile: workerReady }, hello] });
-  cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: workerTurns });
+  const workerReady = path.join(SB, `worker-ready-${starts++}`);
+  const turn = { do: [{ untilFile: workerReady }, hello] };
+  // A refused launch consumes no turn. Every possible next turn must wait for this run.
+  cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: Array(starts).fill(turn) });
   const child = spawn(process.execPath, [...standRouting, SCRIPT, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...layout, ...env },

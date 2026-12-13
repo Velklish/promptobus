@@ -1,4 +1,4 @@
-name: Verify isolated and concurrent fixture handshakes
+name: Test suite timing
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  stress:
+  check:
     name: Node ${{ matrix.node }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -19,12 +19,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 61e8dd0f1cc62b5b9a3c4ea99e7a4ede61fc2cfd
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "61e8dd0f1cc62b5b9a3c4ea99e7a4ede61fc2cfd"
 
       - uses: actions/setup-node@v4
         with:
@@ -57,125 +51,30 @@ jobs:
           npm rebuild --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
+      - name: Check source quality
+        run: npm run lint
 
-      - name: Record synthetic Cursor turns with the existing test pool
+      - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '4'
           npm_config_ignore_scripts: 'true'
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const path='test/live-hygiene-entrypoint.mjs';
-          let body=fs.readFileSync(path,'utf8');
-          const needle='    assert.equal(signal, null, diagnostic);';
-          if(!body.includes(needle)) throw new Error('test harness moved');
-          body=body.replace(needle, String.raw`
-              if (kind==='mixed' && stage===3) {
-                const trace=cursorStub.readTrace(cursor.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
-                  const msg=String(error || (isError && text) || '');
-                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
-                });
-                console.log('TRACE-MIXED', JSON.stringify({code,trace}));
-              }
-          `+needle);
-          fs.writeFileSync(path,body);
-          const original=fs.readFileSync('test/live-mixed-hygiene.test.mjs','utf8');
-          const lines=original.split('\n').filter(l=>l.startsWith('import ')||l.includes('a changed personal config'));
-          if(lines.length!==4) throw Error('test case moved');
-          for (let i=1;i<=72;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
-          JS
-          npm test -- --files measure-mixed-{1..72}.test.mjs
+        run: npm test
 
-  isolated:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [26]
-        revision: [61e8dd0f1cc62b5b9a3c4ea99e7a4ede61fc2cfd, 1eccc27fcb67ebf08fd139f984e2ee29ca17233d, aee29d7e8a7f70de7f5ac846455cde0c74bd3861]
+      - name: Publicity audit
+        run: npm run audit
 
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.revision }}
+      # Check the package and lockfile pin before init regenerates adapter output.
+      - name: Pin gate
+        run: npm run pins
 
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+      # Generate the untracked adapter skills before validating the checkout.
+      - name: backslop init
+        run: npx --no-install backslop init --hooks claude
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+      - name: backslop lint
+        run: npx --no-install backslop lint
 
-      - name: Install and check tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # The ambient gate asserts that ast-grep is present: without it the gate
-      # would go quiet instead of red, which is the failure it exists to prevent.
-      - name: Install ast-grep
-        run: npm install -g @ast-grep/cli@0.45.3
-
-      - name: Build
-        run: npm run build
-
-      # Pack the built file: dependency without running prepare again.
-      # Rebuild runs the install hooks for native dependencies.
-      - name: Install BB integration dependencies
-        run: |
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-      - name: Replay twice in isolation
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: |
-          status=0
-          for n in 1 2; do
-            code=0
-            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files live-mixed-hygiene.test.mjs || code=$?
-            echo "attempt $n exit $code"
-            if [ "$code" != 0 ]; then status=$code; fi
-          done
-          exit "$status"
-
-  windows:
-    name: Node 26 / Windows command wrapper
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 61e8dd0f1cc62b5b9a3c4ea99e7a4ede61fc2cfd
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: Confirm the source and platform
-        run: |
-          if ((git rev-parse HEAD) -ne '61e8dd0f1cc62b5b9a3c4ea99e7a4ede61fc2cfd') { throw 'Unexpected revision' }
-          node -e "require('node:assert/strict').equal(process.platform, 'win32'); console.log(process.platform, process.version)"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build
-        run: npm run build
-
-      - name: Run the Windows command wrapper tests
-        run: node test/exec-async-batch.test.mjs
+      # Live harness runs are never started in CI: they spend account limits
+      # and write into the home directory. When a harness exists, keep it
+      # local-only; do not add a workflow step that invokes it.
