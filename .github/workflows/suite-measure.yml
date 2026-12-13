@@ -1,4 +1,4 @@
-name: Verify isolated and concurrent fixture handshakes
+name: Observe delivery and mailbox transitions in the Claude loop
 
 on:
   push:
@@ -58,7 +58,7 @@ jobs:
           npm ci --prefix integrations/bb-native-observer
 
 
-      - name: Record synthetic Cursor turns with the existing test pool
+      - name: Confirm delivery and stall observations for independent tasks
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '4'
@@ -66,144 +66,27 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          const path='test/live-hygiene-entrypoint.mjs';
+          const path='test/scenario.mjs';
           let body=fs.readFileSync(path,'utf8');
-          const needle='    assert.equal(signal, null, diagnostic);';
-          if(!body.includes(needle)) throw new Error('test harness moved');
-          body=body.replace(needle, String.raw`
-              if (kind==='mixed' && stage===3) {
-                const trace=cursorStub.readTrace(cursor.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
-                  const msg=String(error || (isError && text) || '');
-                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
-                });
-                console.log('TRACE-MIXED', JSON.stringify({code,trace}));
-              }
-          `+needle);
+          const add=(a,b)=>{if(!body.includes(a))throw new Error('test harness moved: '+a);body=body.replace(a,b)};
+          const start='const stallStep = async (mark, order, want) => {';
+          add(start,start+`
+            const bsample = () => {
+              const {knocks,knockedAt,deliveredAt,knockedFirst,unread,channel,coalesced,knockError}=healthOf(WORKER);
+              return {now:Date.now(),knocks,knockedAt,deliveredAt,first:!!knockedFirst,unread,channel,coalesced,error:!!knockError,inbox:store.countInbox(home,TASK,WORKER)};
+            };
+            const bstart=bsample();`);
+          const line="await send({ to: WORKER, type: 'answer', body: `\${mark}: \${order}` });";
+          if (body.includes('const sent = '+line)) add('const sent = '+line,'const sent = '+line+' const breply=sent;');
+          else add(line,'const breply = '+line);
+          const end='return { view, said };';
+          add(end,`
+            console.log('TRACE-BLOCK',JSON.stringify({want:want.kind,task:TASK,start:bstart,end:bsample(),sent:!breply.isError,error:breply.isError?breply.text.match(/busy|lifetime|refus|pending|invalid|lock|journal|held|missing|denied/gi):null,view:!!view,said:!!said,got:wh.inspect(participantOf(WORKER)?.sessionRef)?.stall?.kind,activity:harness.activity()}));
+          `+end);
           fs.writeFileSync(path,body);
-          const original=fs.readFileSync('test/live-mixed-hygiene.test.mjs','utf8');
-          const lines=original.split('\n').filter(l=>l.startsWith('import ')||l.includes('a changed personal config'));
-          if(lines.length!==4) throw Error('test case moved');
-          for (let i=1;i<=72;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
+          const original=fs.readFileSync('test/promptobus-e2e.test.mjs','utf8').replace('  diagnoseTrace,','  readTrace,\n  diagnoseTrace,').replace('    scripted: true,',`    scripted: true, activity:()=>readTrace(home,'worker:e2e').slice(-7).map(({kind,no,code,isError,text})=>({kind,no,code,isError,err:isError?String(text).match(/busy|lifetime|refus|pending|invalid|lock|journal|held|missing|denied/gi):null})),`);
+          if(!original.includes('activity:'))throw Error('test case moved');
+          for (let i=1;i<=12;i++) fs.writeFileSync('test/measure-worker-'+i+'.test.mjs',original);
           JS
-          npm test -- --files measure-mixed-{1..72}.test.mjs
-
-  driver:
-    name: Cursor driver at four workers
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 4a908c944b5c020eb26b4013e8b7dd8f0331a62e
-      - name: Confirm the source
-        run: test "$(git rev-parse HEAD)" = "4a908c944b5c020eb26b4013e8b7dd8f0331a62e"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-      - name: Install dependencies and build
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          npm ci --ignore-scripts
-          npm run build
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-      - name: Check both roles twice alone and four times with concurrent clients
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: |
-          status=0
-          files=(promptobus-driver-cursor.test.mjs)
-          for n in 1 2 3 4 5 6; do
-            if [ "$n" = 3 ]; then
-              files+=(promptobus-cursor-wake.test.mjs promptobus-mixed.test.mjs managed-role-launch.test.mjs cursor-admission-wake.test.mjs cursor-http-auth.test.mjs cursor-http-handshake.test.mjs shared-service-native-binding.test.mjs)
-            fi
-            code=0
-            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files "${files[@]}" || code=$?
-            echo "attempt $n exit $code"
-            if [ "$code" != 0 ]; then status=$code; fi
-          done
-          exit "$status"
-
-  codex:
-    name: Codex delivery at four workers
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [26]
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 4a908c944b5c020eb26b4013e8b7dd8f0331a62e
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "4a908c944b5c020eb26b4013e8b7dd8f0331a62e"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - name: Install and check tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-
-      # The explicit Build below replaces prepare and pretest in this job.
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # The ambient gate asserts that ast-grep is present: without it the gate
-      # would go quiet instead of red, which is the failure it exists to prevent.
-      - name: Install ast-grep
-        run: npm install -g @ast-grep/cli@0.45.3
-
-      - name: Build
-        run: npm run build
-
-      # Pack the built file: dependency without running prepare again.
-      # Rebuild runs the install hooks for native dependencies.
-      - name: Install BB integration dependencies
-        run: |
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-
-      - name: Record synthetic Codex turns with the existing test pool
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const path='test/live-hygiene-entrypoint.mjs';
-          let body=fs.readFileSync(path,'utf8');
-          const needle='    assert.equal(signal, null, diagnostic);';
-          if(!body.includes(needle)) throw new Error('test harness moved');
-          body=body.replace(needle, String.raw`
-              if (kind==='codex' && stage===3) {
-                const trace=codexStub.readTrace(codex.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
-                  const msg=String(error || (isError && text) || '');
-                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:codex-stub HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
-                });
-                console.log('TRACE-CODEX', JSON.stringify({code,trace}));
-              }
-          `+needle);
-          fs.writeFileSync(path,body);
-          const lines = ["import './home.mjs';","import { entrypoint } from './live-hygiene-entrypoint.mjs';","await entrypoint('codex', 3);"];
-          for (let i=1;i<=60;i++) fs.writeFileSync('test/measure-codex-'+i+'.test.mjs',lines.join('\n')+'\n');
-          JS
-          npm test -- --files measure-codex-{1..60}.test.mjs
+          node --check test/scenario.mjs
+          npm test -- --files measure-worker-{1..12}.test.mjs
