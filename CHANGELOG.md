@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mixed cleanup and SIGTERM tests wait for worker launch to finish before the Cursor stub opens its MCP session and sends its first result.
 - Preview test commits disable automatic Git maintenance so the checkout stays stable during copying and hashing.
 - The bundled Cursor test client waits for the native binding before opening its first MCP session. A separate HTTP check covers early initialization and refusal of a task read before binding.
-- Teamlead tests follow the child linked at launch. Cursor tests check tool children from one process snapshot and use the shell launcher for fixed native refusals.
+- Teamlead tests follow the child linked at launch. Cursor tests check tool children from one process snapshot, verify the detached worker query against a live PID and use the shell launcher for fixed native refusals.
 
 ## [0.40.1] — 2026-12-12
 

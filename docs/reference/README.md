@@ -65,6 +65,7 @@ Cursor session identity and cleanup, teamlead child IDs and deferred startup che
 the fixture to show its owned pane before measuring Stop.
 The [Cursor driver tests](../../test/promptobus-driver-cursor.test.mjs) check
 that the bundled stub opens MCP after the owner confirms the native binding.
+They verify detached worker cleanup with a session marker and a live control PID.
 The [HTTP test](../../test/cursor-http-auth.test.mjs) covers a pending Cursor client separately.
 The [mixed hygiene](../../test/live-hygiene-entrypoint.mjs) and
 [SIGTERM](../../test/live-mixed-stand.test.mjs) fixtures open the Cursor

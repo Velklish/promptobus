@@ -2335,13 +2335,19 @@ function processesOf(pattern, { marker, parentPid }) {
       const m = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(line);
       if (!m || !pattern.test(m[3])) continue;
       if (parentPid !== undefined && Number(m[2]) !== parentPid) continue;
-      if (marker) {
-        const dump = processProbe('ps', ['eww', '-o', 'command=', '-p', m[1]]);
-        if (!dump.includes(marker)) continue;
-      }
       out.push(Number(m[1]));
     }
-    return out;
+    if (!marker || !out.length) return out;
+    // Include a known live PID so even a set of expired workers yields a verifiable snapshot.
+    const pids = [process.pid, ...out].join(',');
+    const details = processProbe('ps', ['eww', '-o', 'pid=,command=', '-p', pids]);
+    const commands = new Map();
+    for (const line of details.split('\n')) {
+      const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (m) commands.set(Number(m[1]), m[2]);
+    }
+    if (!commands.has(process.pid)) throw new Error('ps omitted the live test process from the worker snapshot');
+    return out.filter((pid) => commands.get(pid)?.includes(marker));
   } catch (e) {
     processProbeError = e.message;
     return null;

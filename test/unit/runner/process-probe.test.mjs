@@ -17,8 +17,8 @@ const psSites = [
   { site: 'list', args: ['-Ao', 'pid=,ppid=,command='], stdout: ' 123 456 /owned stand/tool child\n' },
   {
     site: 'environment lookup',
-    args: ['eww', '-o', 'command=', '-p', '123'],
-    stdout: 'worker-server PROMPTOBUS_CURSOR_SESSION=/owned stand/session\n',
+    args: ['eww', '-o', 'pid=,command=', '-p', '456,123'],
+    stdout: ' 456 node test.mjs\n 123 worker-server PROMPTOBUS_CURSOR_SESSION=/owned stand/session\n',
   },
   { site: 'parent lookup', args: ['-o', 'ppid=', '-p', '123'], stdout: ' 456\n' },
 ];

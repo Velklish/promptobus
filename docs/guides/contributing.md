@@ -496,7 +496,9 @@ timestamp and can name a different child when the second changes.
 The [Cursor cleanup test](../../test/promptobus-driver-cursor.test.mjs) reads
 each tool child's PID, parent PID and command in one `ps` snapshot. It checks
 only children of the recorded pane. Detached workers still require the session
-marker in their environment.
+marker in their environment. The environment query includes the test process
+as a live control, so it can confirm an empty set when every candidate has
+exited. A failed query or missing control fails the test.
 
 The Cursor cleanup fixture waits for both the native start and the persist receipt
 before testing a foreign session name or an existing chat ID. It checks both
