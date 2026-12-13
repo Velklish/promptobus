@@ -1603,6 +1603,13 @@ const home = path.join(ws, '.promptobus');
 const brief = path.join(SB, 'worker-brief.md');
 writeFileSync(brief, '# Cursor driver probe\n\nSend the orchestrator a status and end the turn.\n');
 
+function assertCursorAdmission(address) {
+  const events = readTrace(HARNESS, address)
+    .filter(({ turn, kind }) => turn === 0 && (kind === 'native-ready' || kind === 'mcp-session'))
+    .map(({ kind }) => kind);
+  assert.deepEqual(events, ['native-ready', 'mcp-session'], address);
+}
+
 const MARK = 'CURSOR-STATUS-1';
 const REVIEW_MARK = 'CURSOR-REVIEW-1';
 const NOTE_FILE = 'cursor/note.md';
@@ -1859,6 +1866,7 @@ await test('the bus loop from Cursor closed — the participant status reached t
     { timeoutMs: 30000 },
   );
   assert.ok(!!sent, `${JSON.stringify(sent)} · ${diagnoseTrace(HARNESS, WORKER)}`);
+  assertCursorAdmission(WORKER);
 });
 
 // End of turn under persist is brought by the `stop` hook: it also sets the end-of-turn
@@ -2275,6 +2283,7 @@ await test('the Cursor reviewer report reached the orchestrator on the same bus'
     { timeoutMs: 30000 },
   );
   assert.ok(!!reviewSent, `${JSON.stringify(reviewSent)} · ${diagnoseTrace(HARNESS, REVIEWER)}`);
+  assertCursorAdmission(REVIEWER);
 });
 
 // The option vocabulary is asked of THIS participant driver, not the lift driver

@@ -426,6 +426,12 @@ The full orchestration fixture consumes the first result through MCP before chec
 
 The native Teamlead Stop suite reuses one real workspace service. Each case creates a distinct parent and uses a distinct teamlead slug; relifts within a case reuse that case's slug. The service still goes through the owned fixture's shutdown check at exit.
 
+After the native start hook, the bundled Cursor stub waits for the owner
+to bind the same client and chat before opening its first HTTP session.
+The [driver tests](../../test/promptobus-driver-cursor.test.mjs) check this
+order for the worker and reviewer. The [pending client tests](../../test/shared-service-native-binding.test.mjs)
+exercise early initialization separately.
+
 The Cursor fixture client (`openHttpBus` in
 [test/harness-cursor.mjs](../../test/harness-cursor.mjs)) retries one identical
 `initialize` request after an exact revision-drift 409 at the returned
@@ -508,8 +514,8 @@ sandbox creation. Other final observation faults interrupt the script at
 worker spawn after warden startup. Each case requires the specific failure
 and retention in addition to the nonzero exit.
 
-The Cursor stub runs its native start hook during launch. Its first turn
-waits for the successful `spawn` exit before opening the MCP session.
+In these scenarios the Cursor stub also waits for the successful `spawn`
+exit before opening the MCP session.
 This keeps initialization and the first send clear of the launcher's
 journal updates. The trace must show the release before the MCP session.
 The [mixed SIGTERM tests](../../test/live-mixed-stand.test.mjs) use a
