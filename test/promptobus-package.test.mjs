@@ -817,7 +817,8 @@ await test('CI restores only the timing ledger after installing dependencies and
   const timingCache = workflow.slice(cache, testStep);
   assert.match(timingCache, /path: node_modules\/\.cache\/promptobus-test-ledger\.jsonl\n/);
   assert.match(timingCache, /key: (\S.+-)\$\{\{ github\.sha \}\}\n\s+restore-keys: \1\n/);
-  assert.ok(workflow.indexOf('run: node test/ledger.mjs --compact\n') > testStep, 'bound the saved timing history');
+  assert.match(workflow.slice(testStep), /continue-on-error: true\n\s+run: node test\/ledger.mjs --compact\n/);
+  assert.equal(workflow.match(/continue-on-error:/g)?.length, 1, 'only timing compaction may fail');
 });
 await test('CI covers the declared Node 26 minimum', () => {
   const nodeMatrix =

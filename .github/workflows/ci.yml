@@ -66,6 +66,7 @@ jobs:
         run: npm test
 
       - name: Keep recent test timings
+        continue-on-error: true
         run: node test/ledger.mjs --compact
 
       - name: Publicity audit
