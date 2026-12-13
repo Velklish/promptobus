@@ -421,7 +421,9 @@ for (const operation of ['sweep', 'done', 'done-no-worktree']) {
       assert.ok(!store.readTask(HOME, task).adapter.worktreesSwept);
       assert.match(outcome, /could not clear the harness state/);
     }
+    const successorExit = once(successor, 'exit');
     await reapHolder(successor.pid, { identity: successor.ownedIdentity });
+    await successorExit;
     files(original).forEach((file, i) => writeFileSync(file, originalBytes[i], { mode: 0o600 }));
     if (operation === 'sweep') await capture(() => sweep(SB, { task, address: 'worker:race' }, { registry }));
     else await capture(() => done(SB, { task, 'keep-sessions': true, snapshot: endedSessions }));

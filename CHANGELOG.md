@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Worktree launch stops looking up Git refs once it finds the local default branch. Cleanup still checks both local and remote-tracking refs.
 - CLI preview tests copy independent Git repositories from verified templates. Cursor cleanup tests wait for launch evidence before checking refusal. The bounded Stop test verifies the owned pane before starting its timer.
 - Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
+- Linux CI builds the root package once and reuses recent file timings to start long tests earlier. Every run still checks the full suite.
+- OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
 
 ## [0.40.1] — 2026-12-12
 
@@ -48,7 +50,6 @@ Check [installation prerequisites](docs/guides/install.md#1-package) before chan
 
 #### Contributor checks
 
-- Linux CI builds the root package once and reuses recent file timings to start long tests earlier. Every run still checks the full suite.
 - The shorter agent guide links to the worker and approver procedures and survives repeated adapter setup. Working guides consolidate BB and Codex constraints. Installation checks use the package manifest.
 - [Stub stands](docs/reference/03-cli.md#participant-live-checks) isolate model inventory and coverage. Live launches check the selected client and user and workspace policies.
 - Node reports each worker and reviewer launch scenario by name. Ordered rule mismatches identify the role, plan or command output, rule position and both paths. Cursor and Codex orchestration runs in the process pool. Claude heartbeat and timed shutdown tests run serially.

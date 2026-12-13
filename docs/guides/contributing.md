@@ -692,6 +692,10 @@ the warden, the Codex holder and long-lived stands. Detached files rely on
 the runner to relay terminal signals. If the runner dies, the watchdog still
 requires a responsive event loop.
 
+The [OpenCode cleanup fixture](../../test/promptobus-opencode-cleanup.test.mjs)
+waits for the replacement child's `exit` event before restoring the old record.
+The OS can report a zombie as dead while the PID still exists.
+
 Two further run-level gates at the tail of [test/run.mjs](../../test/run.mjs) watch what a run may LIFT, and they are mirror images. A warden may not be auto-lifted at all, so that gate judges the ACT: the lift point appends a line to the run's warden trace, and any line is a failure. A Codex holder is started on purpose — the Codex file lifts real participants — so its gate judges the MOMENT: the driver appends the pid and the session file at every holder start, and the tail refuses a holder still alive when the run ends, matching the pid against the session file in its live argv because the system reuses process numbers. A holder reaps itself once its session record goes, and the record goes with the run directory, so a red gate means a holder was still holding a live session. Neither gate kills anything; both name what is left.
 
 **Warden environment.** `PROMPTOBUS_WARDEN=off` prevents a lift and `PROMPTOBUS_WARDEN_TRACE` records one. Children that inherit the environment receive both settings. When building a child environment explicitly, forward both variables if set. For example, `mcpConfig` in [lib/driver-codex.ts](../../lib/driver-codex.ts) writes the participant MCP server's `env`.
