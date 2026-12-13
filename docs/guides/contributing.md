@@ -528,10 +528,11 @@ sandbox creation. Other final observation faults interrupt the script at
 worker spawn after warden startup. Each case requires the specific failure
 and retention in addition to the nonzero exit.
 
-In these scenarios the Cursor stub also waits for the successful `spawn`
-exit before opening the MCP session.
-This keeps initialization and the first send clear of the launcher's
-journal updates. The trace must show the release before the MCP session.
+The Cursor worker in these scenarios and the Codex worker in the single-driver
+hygiene suite wait for a successful `spawn` exit before opening the MCP session.
+This keeps initialization and the first send clear of the launcher's journal
+updates. The Cursor trace must show the release before the MCP session.
+The Codex trace must show the release before a successful first send.
 The [mixed SIGTERM tests](../../test/live-mixed-stand.test.mjs) use a
 separate release file for each launch in their shared Cursor home.
 A launch that stops before the first turn leaves no stale wait for the next run.

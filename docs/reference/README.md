@@ -70,6 +70,8 @@ The [HTTP test](../../test/cursor-http-auth.test.mjs) covers a pending Cursor cl
 The [mixed hygiene](../../test/live-hygiene-entrypoint.mjs) and
 [SIGTERM](../../test/live-mixed-stand.test.mjs) fixtures open the Cursor
 MCP session after the worker launch completes.
+The [Codex hygiene tests](../../test/live-codex-hygiene.test.mjs) require
+the first status message to follow a successful worker launch.
 
 The POSIX native launch fixture creates its FIFO with `mkfifo` through the
 sealed test `PATH`. Integration preflight checks access to that utility before

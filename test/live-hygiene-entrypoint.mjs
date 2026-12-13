@@ -120,8 +120,8 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
   const cursor = kind !== 'codex' && (await cursorStub.installHarness({ binDir: bin, env, bundledRuntime: true }));
   // No unrelated app-server on the machine contributes to these filesystem cases.
   stubCommand(bin, 'pgrep', 'process.exitCode = 1;', { posix: 'exit 1' });
+  if (kind === 'mixed' || kind === 'codex') env.fixtureWorkerReady = path.join(dir, 'worker-ready');
   if (kind === 'mixed') {
-    env.fixtureWorkerReady = path.join(dir, 'worker-ready');
     cursorStub.planParticipant(cursor.home, 'worker:live', {
       turns: [
         { do: [{ untilFile: env.fixtureWorkerReady }, send('result', 'LIVE-MIXED-HELLO')] },
@@ -135,7 +135,9 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
       ],
     });
   } else if (kind === 'codex') {
-    codexStub.planParticipant(codex.home, 'worker:live', { turns: [{ do: [send('status', 'LIVE-CODEX-HELLO')] }] });
+    codexStub.planParticipant(codex.home, 'worker:live', {
+      turns: [{ do: [{ untilFile: env.fixtureWorkerReady }, send('status', 'LIVE-CODEX-HELLO')] }],
+    });
   }
   const script = fileURLToPath(new URL(`../scripts/live-${kind}.mjs`, import.meta.url));
   const observed = registry
@@ -174,6 +176,15 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
     const trace = kind === 'mixed' ? cursorStub.readTrace(cursor.home, 'worker:live') : [];
     const diagnostic = `live-${kind} stage=${stage} registry=${registry} ${cleanup || registryChange} code=${code} signal=${signal}\n${out.slice(-3000)}`;
     if (kind === 'mixed') assert.deepEqual(authorErrors(trace), [], diagnostic);
+    if (kind === 'codex' && stage !== 1) {
+      const events = codexStub.readTrace(codex.home, 'worker:live');
+      const release = events.findIndex((e) => e.kind === 'release-file');
+      const send = events.findIndex((e) => e.kind === 'tool' && e.tool === 'promptobus_send');
+      assert.ok(
+        release >= 0 && send > release && events[send].isError === false,
+        `${diagnostic}\n${codexStub.diagnoseTrace(codex.home, 'worker:live')}`,
+      );
+    }
     assert.equal(signal, null, diagnostic);
     assert.equal(code, clean ? 0 : 1, diagnostic);
     if (stage === 1) {
