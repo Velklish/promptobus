@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
 - Mixed cleanup and SIGTERM tests wait for worker launch to finish before the Cursor stub opens its MCP session and sends its first result.
 - Preview test commits disable automatic Git maintenance so the checkout stays stable during copying and hashing.
+- The bundled Cursor test client waits for the native binding before opening its first MCP session.
 
 ## [0.40.1] — 2026-12-12
 
