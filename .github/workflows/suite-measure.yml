@@ -1,4 +1,4 @@
-name: Windows wrapper check
+name: Replay mixed configuration checks
 
 on:
   push:
@@ -9,29 +9,66 @@ permissions:
 
 jobs:
   check:
-    name: Node 26 / Windows command wrapper
-    runs-on: windows-latest
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [26]
+        revision: [b237da8042ffac5d5c27e41c49897bfa76f04b5a, 70cbf61534109685926a948e45a50c76a01fc975, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
+
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 849f317c3d9a4f06d8bc76127826ee39ae8ccfb7
+          ref: ${{ matrix.revision }}
+
+      - name: Verify the tested source
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version: ${{ matrix.node }}
           cache: npm
 
-      - name: Confirm the source and platform
+      - name: Install and check tmux
         run: |
-          if ((git rev-parse HEAD) -ne '849f317c3d9a4f06d8bc76127826ee39ae8ccfb7') { throw 'Unexpected revision' }
-          node -e "require('node:assert/strict').equal(process.platform, 'win32'); console.log(process.platform, process.version)"
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: npm ci
 
+      # The ambient gate asserts that ast-grep is present: without it the gate
+      # would go quiet instead of red, which is the failure it exists to prevent.
+      - name: Install ast-grep
+        run: npm install -g @ast-grep/cli@0.45.3
+
+      # Build is explicit so TypeScript failures are named; npm ci and npm test also
+      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
-      - name: Run the Windows command wrapper tests
-        run: node test/exec-async-batch.test.mjs
+      - name: Install BB integration dependencies
+        env:
+          npm_config_foreground_scripts: 'true'
+        run: |
+          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb-native-observer
+
+      - name: Replay twice in isolation
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PROMPTOBUS_TEST_POOL: '4'
+          npm_config_ignore_scripts: 'true'
+        run: |
+          status=0
+          for n in 1 2; do
+            code=0
+            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files live-mixed-hygiene.test.mjs || code=$?
+            echo "attempt $n exit $code"
+            if [ "$code" != 0 ]; then status=$code; fi
+          done
+          exit "$status"
