@@ -46,7 +46,7 @@ the changed files directly. The plan reports selected and omitted groups
 and test files, and unknown or shared inputs fall back to the full suite. `--list`
 prints the plan without execution. The runner retains its isolation and nonzero
 exit codes. `npm test`, acceptance gates and CI retain full acceptance coverage.
-The [CI timing cache](../guides/contributing.md#suite-isolation) changes only the order of pooled files.
+The [Linux job](../guides/contributing.md#suite-isolation) runs four files in parallel before the serial group.
 The path mapping and fallback rules are in
 [Local test groups](../guides/contributing.md#local-test-groups).
 
@@ -61,6 +61,8 @@ including unreferenced modules. See
 delivery-order, Cursor session-identity and deferred startup checks. The
 [bounded Cursor Stop test](../../test/cursor-stop-bounded.test.mjs) requires
 the fixture to show its owned pane before measuring Stop.
+The [mixed hygiene fixture](../../test/live-hygiene-entrypoint.mjs) opens
+the Cursor MCP session after the worker launch completes.
 
 The POSIX native launch fixture creates its FIFO with `mkfifo` through the
 sealed test `PATH`. Integration preflight checks access to that utility before

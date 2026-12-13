@@ -798,27 +798,17 @@ await test('CI builds once before packing the BB dependency and still installs n
   const build = workflow.indexOf('- name: Build\n        run: npm run build\n');
   const bb = workflow.indexOf('npm ci --prefix integrations/bb --ignore-scripts\n');
   const rebuild = workflow.indexOf('npm rebuild --prefix integrations/bb\n');
+  const observer = workflow.indexOf('npm ci --prefix integrations/bb-native-observer\n');
   const testStep = workflow.indexOf('- name: Test\n');
   assert.ok(install >= 0 && install < build, 'skip root prepare before the named Build step');
   assert.ok(
-    build < bb && bb < rebuild && rebuild < testStep,
+    build < bb && bb < rebuild && rebuild < observer && observer < testStep,
     'pack the build and run native install hooks before Test',
   );
   assert.equal(workflow.match(/\bnpm run build\b/g)?.length, 1);
   assert.equal(pkg.scripts.prepare, 'npm run build');
   assert.equal(pkg.scripts.pretest, 'npm run build');
   assert.equal(pkg.scripts.test, 'node test/run.mjs');
-});
-await test('CI restores only the timing ledger after installing dependencies and bounds the next snapshot', () => {
-  const install = workflow.indexOf('npm ci --prefix integrations/bb-native-observer\n');
-  const cache = workflow.indexOf('uses: actions/cache@');
-  const testStep = workflow.indexOf('- name: Test\n');
-  assert.ok(install >= 0 && install < cache && cache < testStep, 'restore the ledger after installs and before Test');
-  const timingCache = workflow.slice(cache, testStep);
-  assert.match(timingCache, /path: node_modules\/\.cache\/promptobus-test-ledger\.jsonl\n/);
-  assert.match(timingCache, /key: (\S.+-pool\$\{\{ matrix\.pool \}\}-)\$\{\{ github\.sha \}\}\n\s+restore-keys: \1\n/);
-  assert.match(workflow.slice(testStep), /continue-on-error: true\n\s+run: node test\/ledger.mjs --compact\n/);
-  assert.equal(workflow.match(/continue-on-error:/g)?.length, 1, 'only timing compaction may fail');
 });
 await test('CI covers the declared Node 26 minimum', () => {
   const nodeMatrix =

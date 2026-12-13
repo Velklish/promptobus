@@ -9,7 +9,7 @@ import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 import { HARNESS_IDENTITY_VARS, INHERITED_VARS, RUN_VARS, applyHygiene, envKey } from './hygiene.mjs';
 import { testArgs, testFiles } from './discovery.mjs';
-import { LEDGER_ENV, appendLedger, fileMedians, readLedger } from './ledger.mjs';
+import { LEDGER_ENV } from './ledger.mjs';
 import { privateRunnerCopySource } from './runner-copy.mjs';
 
 const SB = makeSandbox('promptobus-runner-');
@@ -214,29 +214,6 @@ writeFileSync(
   "import test from 'node:test';\ntest('red', () => {throw Error('red')});\n",
 );
 const seededLedger = path.join(SB_LEDGER, 'ledger.jsonl');
-await test('CI compaction keeps the last eight runs and preserves the dispatch medians', () => {
-  const file = path.join(SB_LEDGER, 'cache.jsonl');
-  const runs = Array.from({ length: 10 }, (_, i) => `run-${i}`);
-  writeFileSync(file, 'broken\n');
-  for (const [ms, run] of runs.entries()) {
-    appendLedger(file, [
-      { kind: 'file', run, file: 'a', outcome: 'pass', ms },
-      { kind: 'file', run, file: 'b', outcome: ms % 2 ? 'pass' : 'skip', ms },
-      { kind: 'run', run, files: 2 },
-    ]);
-  }
-  const before = readLedger(file);
-  const compact = spawnSync(process.execPath, [path.join(here, 'ledger.mjs'), '--compact'], {
-    env: { ...process.env, [LEDGER_ENV]: file },
-    encoding: 'utf8',
-  });
-  assert.equal(compact.status, 0, compact.stderr);
-  const after = readLedger(file);
-  assert.equal(before.lines.length, 30);
-  assert.equal(after.broken, 0);
-  assert.deepEqual(after.lines, before.lines.slice(6));
-  assert.deepEqual(fileMedians(after.lines), fileMedians(before.lines));
-});
 writeFileSync(
   seededLedger,
   ['r1', 'r2', 'r3']
