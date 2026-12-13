@@ -1,214 +1,104 @@
-name: Compare the base and candidate on the same runner
-'on':
+name: Verify reviewer preview and capture fixture Git activity
+
+on:
   push:
-    branches:
-    - pb-522-ci-measure-20261213
+    branches: [pb-522-ci-measure-20261213]
+
 permissions:
   contents: read
+
 jobs:
-  base-first:
-    name: Node 26 / ubuntu-latest / base-first
-    runs-on: ubuntu-latest
+  check:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [26]
+        revision: [d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1, 26d89353e57816a70e3a76283ea886b36fcd926a, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
+
     steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        path: a
-        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
-    - name: Verify a
-      working-directory: a
-      run: |
-        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
-        test ! -f .github/workflows/suite-measure.yml
-        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        path: b
-        ref: d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1
-    - name: Verify b
-      working-directory: b
-      run: |
-        test "$(git rev-parse HEAD)" = "d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1"
-        test ! -f .github/workflows/suite-measure.yml
-        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 26
-        cache: npm
-        cache-dependency-path: a/package-lock.json
-    - name: Install and check tmux
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y tmux
-        tmux -V
-    - name: Install ast-grep
-      run: npm install -g @ast-grep/cli@0.45.3
-    - name: Base Install dependencies
-      run: npm ci
-      working-directory: a
-    - name: Base Build
-      run: npm run build
-      working-directory: a
-    - name: Base Install BB integration dependencies
-      run: |
-        npm ci --prefix integrations/bb
-        npm ci --prefix integrations/bb-native-observer
-      working-directory: a
-    - name: Base Check source quality
-      run: npm run lint
-      working-directory: a
-    - name: Base Test
-      env:
-        TMPDIR: ${{ runner.temp }}
-      run: npm test
-      working-directory: a
-    - name: Base Publicity audit
-      run: npm run audit
-      working-directory: a
-    - name: Base Pin gate
-      run: npm run pins
-      working-directory: a
-    - name: Base backslop init
-      run: npx --no-install backslop init --hooks claude
-      working-directory: a
-    - name: Base backslop lint
-      run: npx --no-install backslop lint
-      working-directory: a
-    - name: Candidate Install dependencies
-      run: npm ci --ignore-scripts
-      working-directory: b
-    - name: Candidate Build
-      run: npm run build
-      working-directory: b
-    - name: Candidate Install BB integration dependencies
-      run: |
-        npm ci --prefix integrations/bb --ignore-scripts
-        npm rebuild --prefix integrations/bb
-        npm ci --prefix integrations/bb-native-observer
-      working-directory: b
-    - name: Candidate Check source quality
-      run: npm run lint
-      working-directory: b
-    - name: Candidate Test
-      env:
-        TMPDIR: ${{ runner.temp }}
-        PROMPTOBUS_TEST_POOL: '4'
-        npm_config_ignore_scripts: 'true'
-      run: npm test
-      working-directory: b
-    - name: Candidate Publicity audit
-      run: npm run audit
-      working-directory: b
-    - name: Candidate Pin gate
-      run: npm run pins
-      working-directory: b
-    - name: Candidate backslop init
-      run: npx --no-install backslop init --hooks claude
-      working-directory: b
-    - name: Candidate backslop lint
-      run: npx --no-install backslop lint
-      working-directory: b
-  candidate-first:
-    name: Node 26 / ubuntu-latest / candidate-first
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        path: a
-        ref: d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1
-    - name: Verify a
-      working-directory: a
-      run: |
-        test "$(git rev-parse HEAD)" = "d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1"
-        test ! -f .github/workflows/suite-measure.yml
-        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        path: b
-        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
-    - name: Verify b
-      working-directory: b
-      run: |
-        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
-        test ! -f .github/workflows/suite-measure.yml
-        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 26
-        cache: npm
-        cache-dependency-path: a/package-lock.json
-    - name: Install and check tmux
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y tmux
-        tmux -V
-    - name: Install ast-grep
-      run: npm install -g @ast-grep/cli@0.45.3
-    - name: Candidate Install dependencies
-      run: npm ci --ignore-scripts
-      working-directory: a
-    - name: Candidate Build
-      run: npm run build
-      working-directory: a
-    - name: Candidate Install BB integration dependencies
-      run: |
-        npm ci --prefix integrations/bb --ignore-scripts
-        npm rebuild --prefix integrations/bb
-        npm ci --prefix integrations/bb-native-observer
-      working-directory: a
-    - name: Candidate Check source quality
-      run: npm run lint
-      working-directory: a
-    - name: Candidate Test
-      env:
-        TMPDIR: ${{ runner.temp }}
-        PROMPTOBUS_TEST_POOL: '4'
-        npm_config_ignore_scripts: 'true'
-      run: npm test
-      working-directory: a
-    - name: Candidate Publicity audit
-      run: npm run audit
-      working-directory: a
-    - name: Candidate Pin gate
-      run: npm run pins
-      working-directory: a
-    - name: Candidate backslop init
-      run: npx --no-install backslop init --hooks claude
-      working-directory: a
-    - name: Candidate backslop lint
-      run: npx --no-install backslop lint
-      working-directory: a
-    - name: Base Install dependencies
-      run: npm ci
-      working-directory: b
-    - name: Base Build
-      run: npm run build
-      working-directory: b
-    - name: Base Install BB integration dependencies
-      run: |
-        npm ci --prefix integrations/bb
-        npm ci --prefix integrations/bb-native-observer
-      working-directory: b
-    - name: Base Check source quality
-      run: npm run lint
-      working-directory: b
-    - name: Base Test
-      env:
-        TMPDIR: ${{ runner.temp }}
-      run: npm test
-      working-directory: b
-    - name: Base Publicity audit
-      run: npm run audit
-      working-directory: b
-    - name: Base Pin gate
-      run: npm run pins
-      working-directory: b
-    - name: Base backslop init
-      run: npx --no-install backslop init --hooks claude
-      working-directory: b
-    - name: Base backslop lint
-      run: npx --no-install backslop lint
-      working-directory: b
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.revision }}
+
+      - name: Verify the tested source
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install and check tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The ambient gate asserts that ast-grep is present: without it the gate
+      # would go quiet instead of red, which is the failure it exists to prevent.
+      - name: Install ast-grep
+        run: npm install -g @ast-grep/cli@0.45.3
+
+      # Build is explicit so TypeScript failures are named; npm ci and npm test also
+      # invoke it through prepare and pretest.
+      - name: Build
+        run: npm run build
+
+      - name: Install BB integration dependencies
+        env:
+          npm_config_foreground_scripts: 'true'
+        run: |
+          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb-native-observer
+
+      - name: Replay twice in isolation
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PROMPTOBUS_TEST_POOL: '4'
+          npm_config_ignore_scripts: 'true'
+        run: |
+          status=0
+          for n in 1 2; do
+            code=0
+            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files native-reviewer-checkpoint.test.mjs || code=$?
+            echo "attempt $n exit $code"
+            if [ "$code" != 0 ]; then status=$code; fi
+          done
+          exit "$status"
+
+      - name: Trace Git in an isolated reviewer preview
+        if: always()
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          git --version
+          cat > "$RUNNER_TEMP/preview-trace.mjs" <<'JS'
+          import { pathToFileURL } from 'node:url';
+          import { resolve } from 'node:path';
+          const file = process.env.GIT_TRACE2_EVENT;
+          await import(pathToFileURL(resolve('test/home.mjs')));
+          process.env.GIT_TRACE2_EVENT = file;
+          JS
+          test_name='library completed reviewer preview reads checkpoints without recovering the store'
+          status=0
+          for n in 1 2; do
+            code=0
+            trace="$RUNNER_TEMP/git-activity-$n.jsonl"
+            GIT_TRACE2_EVENT="$trace" node --import "$RUNNER_TEMP/preview-trace.mjs" --test --test-reporter=spec --test-name-pattern="$test_name" test/native-reviewer-checkpoint.test.mjs || code=$?
+            echo "isolated case $n exit $code"
+            commits=$(jq -s '[.[]|select(.event=="start" and (.argv|index("commit")))] | length' "$trace")
+            jobs=$(jq -s '[.[]|select(.event=="child_start" and (.argv|index("maintenance")) and (.argv|index("--auto")))] | length' "$trace")
+            echo "trace $n commits $commits maintenance $jobs"
+            jq -rc 'select((.event=="start" and (.argv|index("commit"))) or (.event=="child_start" and (.argv|index("maintenance")))) | {time,argv}' "$trace"
+            test "$commits" = 1
+            if [ "$(git rev-parse HEAD)" = "d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1" ]; then test "$jobs" = 0; fi
+            if [ "$code" != 0 ]; then status=$code; fi
+          done
+          exit "$status"
