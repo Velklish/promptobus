@@ -1,4 +1,4 @@
-name: Test suite timing
+name: Verify the worker SHA on Linux and Windows
 
 on:
   push:
@@ -19,6 +19,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 4a908c944b5c020eb26b4013e8b7dd8f0331a62e
+      - name: Confirm the worker checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "4a908c944b5c020eb26b4013e8b7dd8f0331a62e"
+          test ! -f .github/workflows/suite-measure.yml
 
       - uses: actions/setup-node@v4
         with:
@@ -78,3 +85,31 @@ jobs:
       # Live harness runs are never started in CI: they spend account limits
       # and write into the home directory. When a harness exists, keep it
       # local-only; do not add a workflow step that invokes it.
+
+  windows:
+    name: Node 26 / Windows command wrapper
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 4a908c944b5c020eb26b4013e8b7dd8f0331a62e
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Confirm the source and platform
+        run: |
+          if ((git rev-parse HEAD) -ne '4a908c944b5c020eb26b4013e8b7dd8f0331a62e') { throw 'Unexpected revision' }
+          node -e "require('node:assert/strict').equal(process.platform, 'win32'); console.log(process.platform, process.version)"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Run the Windows command wrapper tests
+        run: node test/exec-async-batch.test.mjs
