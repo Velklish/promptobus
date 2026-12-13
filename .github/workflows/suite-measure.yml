@@ -1,73 +1,74 @@
-name: Verify the Windows wrapper and isolate preview Git setup
+name: Repeat the isolated Cursor driver on the failing version and main
+
 on:
   push:
     branches: [pb-522-ci-measure-20261213]
+
 permissions:
   contents: read
+
 jobs:
-  preview:
-    name: Windows Git setup / ${{ matrix.revision }}
-    runs-on: windows-latest
+  check:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        revision: [d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1]
+        os: [ubuntu-latest]
+        node: [26]
+        revision: [a85822d67eb8f9ebee7e9cccc1bff732cf44da14, d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
+
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: ${{ matrix.revision }}
+
+      - name: Verify the tested source
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version: ${{ matrix.node }}
           cache: npm
-      - name: Confirm checkout and runtime
+
+      - name: Install and check tmux
         run: |
-          if ((git rev-parse HEAD) -ne '${{ matrix.revision }}') { throw 'Unexpected revision' }
-          node -v
-          git --version
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
+
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: npm ci
+
+      # The ambient gate asserts that ast-grep is present: without it the gate
+      # would go quiet instead of red, which is the failure it exists to prevent.
+      - name: Install ast-grep
+        run: npm install -g @ast-grep/cli@0.45.3
+
+      # Build is explicit so TypeScript failures are named; npm ci and npm test also
+      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
-      - name: Run the Windows command wrapper tests
-        run: node test/exec-async-batch.test.mjs
-      - name: Verify the preview fixture commit and compare isolated Git settings
+
+      - name: Install BB integration dependencies
+        env:
+          npm_config_foreground_scripts: 'true'
         run: |
-          @'
-          import fs from 'node:fs';
-          import os from 'node:os';
-          import path from 'node:path';
-          import assert from 'node:assert/strict';
-          import {spawnSync} from 'node:child_process';
-          import './test/home.mjs';
-          import { PREVIEW_COMMIT, planningTreeHash } from './test/planning-journal.mjs';
-          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-timing-'));
-          const repo = path.join(root,'orders');
-          fs.mkdirSync(repo);
-          const trace = path.join(root,'trace.log');
-          const git = (args,extra={}) => spawnSync('git',args,{cwd:repo,encoding:'utf8',env:{...process.env,...extra}});
-          for (const args of [['init','-b','main'],['add','tracked'],[...PREVIEW_COMMIT,'fixture']]) {
-            if (args[0]==='add') fs.writeFileSync(path.join(repo,'tracked'),'before\n');
-            const r=git(args,{GIT_TRACE:trace});
-            assert.equal(r.status,0,r.stderr);
-          }
-          const setup=fs.readFileSync(trace,'utf8');
-          assert.match(setup,/\bgit commit\b/);
-          assert.doesNotMatch(setup,/\bmaintenance run --auto\b/);
-          fs.writeFileSync(path.join(repo,'tracked'),'after\n');
-          const initial=planningTreeHash(repo);
-          for (let n=1;n<=2;n++) {
-            for (const [mode,config] of [['devNull',os.devNull],['missing-file',path.join(root,'absent-global-config')]]) {
-              const r=git(['--no-optional-locks','diff','--no-ext-diff','--no-textconv','HEAD'],{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:config});
-              console.log('preview-control '+JSON.stringify({n,mode,exit:r.status,diagnostic:r.stderr.trim(),diff:r.stdout.includes('+after')}));
-              if (mode==='missing-file') {
-                assert.equal(r.status,0,r.stderr);
-                assert.match(r.stdout,/\+after/);
-              }
-              assert.equal(planningTreeHash(repo),initial);
-            }
-          }
-          assert.equal(fs.existsSync(path.join(root,'absent-global-config')),false);
-          console.log('Preview commit, no automatic maintenance, working Git comparison and complete snapshot verified.');
-          '@ | node --input-type=module
+          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb-native-observer
+
+      - name: Replay twice in isolation
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PROMPTOBUS_TEST_POOL: '4'
+          npm_config_ignore_scripts: 'true'
+        run: |
+          status=0
+          for n in 1 2; do
+            code=0
+            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files promptobus-driver-cursor.test.mjs || code=$?
+            echo "attempt $n exit $code"
+            if [ "$code" != 0 ]; then status=$code; fi
+          done
+          exit "$status"
