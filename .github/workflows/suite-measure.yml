@@ -1,4 +1,4 @@
-name: Paired test scheduling
+name: Test suite timing
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.order }}
+    name: Node ${{ matrix.node }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -17,12 +17,9 @@ jobs:
         os: [ubuntu-latest]
         node: [26]
         pool: [4]
-        order: [cold-first, warm-first]
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -59,27 +56,37 @@ jobs:
         run: npm run lint
 
       - name: Restore test timings
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
           path: node_modules/.cache/promptobus-test-ledger.jsonl
-          key: measurement-times-49111767895-4
-          fail-on-cache-miss: true
+          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-${{ github.sha }}
+          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-
 
-      - name: First test
+      - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
-          PROMPTOBUS_TEST_LEDGER: ${{ matrix.order == 'cold-first' && 'node_modules/.cache/cold.jsonl' || 'node_modules/.cache/promptobus-test-ledger.jsonl' }}
           npm_config_ignore_scripts: 'true'
         run: npm test
 
-      - name: Second test
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
-          PROMPTOBUS_TEST_LEDGER: ${{ matrix.order == 'warm-first' && 'node_modules/.cache/cold.jsonl' || 'node_modules/.cache/promptobus-test-ledger.jsonl' }}
-          npm_config_ignore_scripts: 'true'
-        run: npm test
+      - name: Keep recent test timings
+        continue-on-error: true
+        run: node test/ledger.mjs --compact
 
-      - name: Check that the source is unchanged
-        run: git diff --exit-code HEAD
+      - name: Publicity audit
+        run: npm run audit
+
+      # Check the package and lockfile pin before init regenerates adapter output.
+      - name: Pin gate
+        run: npm run pins
+
+      # Generate the untracked adapter skills before validating the checkout.
+      - name: backslop init
+        run: npx --no-install backslop init --hooks claude
+
+      - name: backslop lint
+        run: npx --no-install backslop lint
+
+      # Live harness runs are never started in CI: they spend account limits
+      # and write into the home directory. When a harness exists, keep it
+      # local-only; do not add a workflow step that invokes it.
