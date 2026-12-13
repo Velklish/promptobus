@@ -1,0 +1,97 @@
+name: Test suite timing
+
+on:
+  push:
+    branches: [pb-522-ci-measure-20261213]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / pool ${{ matrix.pool }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [26]
+        pool: [2, 4, 6]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install and check tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The ambient gate asserts that ast-grep is present: without it the gate
+      # would go quiet instead of red, which is the failure it exists to prevent.
+      - name: Install ast-grep
+        run: npm install -g @ast-grep/cli@0.45.3
+
+      # Build is explicit so TypeScript failures are named; npm ci and npm test also
+      # invoke it through prepare and pretest.
+      - name: Build
+        run: npm run build
+
+      - name: Install BB integration dependencies
+        env:
+          npm_config_foreground_scripts: 'true'
+        run: |
+          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb-native-observer
+
+      - name: Check source quality
+        run: npm run lint
+
+      - name: Restore identical timing history on rerun
+        if: github.run_attempt != '1'
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules/.cache/promptobus-test-ledger.jsonl
+          key: measurement-times-${{ github.run_id }}-2
+          fail-on-cache-miss: true
+
+      - name: Test
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
+        run: npm test
+
+      - name: Publicity audit
+        run: npm run audit
+
+      # Check the package and lockfile pin before init regenerates adapter output.
+      - name: Pin gate
+        run: npm run pins
+
+      # Generate the untracked adapter skills before validating the checkout.
+      - name: backslop init
+        run: npx --no-install backslop init --hooks claude
+
+      - name: backslop lint
+        run: npx --no-install backslop lint
+
+      # Live harness runs are never started in CI: they spend account limits
+      # and write into the home directory. When a harness exists, keep it
+      # local-only; do not add a workflow step that invokes it.
+
+      - name: Save timings for comparison
+        if: github.run_attempt == '1'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules/.cache/promptobus-test-ledger.jsonl
+          key: measurement-times-${{ github.run_id }}-${{ matrix.pool }}
