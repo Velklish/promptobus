@@ -1,4 +1,4 @@
-name: Replay mixed configuration checks
+name: Trace fixture handshakes
 
 on:
   push:
@@ -9,23 +9,19 @@ permissions:
 
 jobs:
   check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+    name: Node ${{ matrix.node }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        revision: [b237da8042ffac5d5c27e41c49897bfa76f04b5a, 70cbf61534109685926a948e45a50c76a01fc975, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
+        pool: [4]
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.revision }}
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
 
       - uses: actions/setup-node@v4
         with:
@@ -38,37 +34,53 @@ jobs:
           sudo apt-get install -y tmux
           tmux -V
 
+      # The explicit Build below replaces prepare and pretest in this job.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The ambient gate asserts that ast-grep is present: without it the gate
       # would go quiet instead of red, which is the failure it exists to prevent.
       - name: Install ast-grep
         run: npm install -g @ast-grep/cli@0.45.3
 
-      # Build is explicit so TypeScript failures are named; npm ci and npm test also
-      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
+      # Pack the built file: dependency without running prepare again.
+      # Rebuild runs the install hooks for native dependencies.
       - name: Install BB integration dependencies
-        env:
-          npm_config_foreground_scripts: 'true'
         run: |
-          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb --ignore-scripts
+          npm rebuild --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
-      - name: Replay twice in isolation
+
+      - name: Record synthetic Cursor turns with the existing test pool
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '4'
           npm_config_ignore_scripts: 'true'
         run: |
-          status=0
-          for n in 1 2; do
-            code=0
-            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files live-mixed-hygiene.test.mjs || code=$?
-            echo "attempt $n exit $code"
-            if [ "$code" != 0 ]; then status=$code; fi
-          done
-          exit "$status"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path='test/live-hygiene-entrypoint.mjs';
+          let body=fs.readFileSync(path,'utf8');
+          const needle='    assert.equal(signal, null, diagnostic);';
+          if(!body.includes(needle)) throw new Error('test harness moved');
+          body=body.replace(needle, String.raw`
+              if (kind==='mixed' && stage===3) {
+                const trace=cursorStub.readTrace(cursor.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
+                  const msg=String(error || (isError && text) || '');
+                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
+                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused)/gi)};
+                });
+                console.log('TRACE-MIXED', JSON.stringify({code,trace}));
+              }
+          `+needle);
+          fs.writeFileSync(path,body);
+          const original=fs.readFileSync('test/live-mixed-hygiene.test.mjs','utf8');
+          const lines=original.split('\n').filter(l=>l.startsWith('import ')||l.includes('a changed personal config'));
+          if(lines.length!==4) throw Error('test case moved');
+          for (let i=1;i<=24;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
+          JS
+          npm test -- --files measure-mixed-{1..24}.test.mjs
