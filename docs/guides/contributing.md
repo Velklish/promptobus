@@ -429,8 +429,9 @@ The native Teamlead Stop suite reuses one real workspace service. Each case crea
 After the native start hook, the bundled Cursor stub waits for the owner
 to bind the same client and chat before opening its first HTTP session.
 The [driver tests](../../test/promptobus-driver-cursor.test.mjs) check this
-order for the worker and reviewer. The [pending client tests](../../test/shared-service-native-binding.test.mjs)
-exercise early initialization separately.
+order for the worker and reviewer. The [Cursor HTTP test](../../test/cursor-http-auth.test.mjs)
+also opens a session with a pending binding. Initialization succeeds, but a
+task read must return HTTP 403 until the owner binds the client.
 
 The Cursor fixture client (`openHttpBus` in
 [test/harness-cursor.mjs](../../test/harness-cursor.mjs)) retries one identical
@@ -485,6 +486,19 @@ The [Cursor Stop fixture](../../test/cursor-stop-bounded.test.mjs) verifies that
 the test server lists the expected pane PID, chat ID and workspace hash before
 timing the fallback. Stop reads the native state again within its own 1500 ms
 load-scaled deadline. The readiness result never supplies a Stop decision.
+For the two fallback cases the shell launcher records the native refusal and
+exits with code 1. This keeps Node startup out of the fixed refusal while
+the fixture still checks the fallback process and its effects on the pane.
+
+The [teamlead test](../../test/promptobus-teamlead.test.mjs) follows the child
+ID recorded in the root journal after launch. A preview generates its own
+timestamp and can name a different child when the second changes.
+The [Cursor cleanup test](../../test/promptobus-driver-cursor.test.mjs) reads
+each tool child's PID, parent PID and command in one `ps` snapshot. It checks
+only children of the recorded pane. Detached workers still require the session
+marker in their environment. The environment query includes the test process
+as a live control, so it can confirm an empty set when every candidate has
+exited. A failed query or missing control fails the test.
 
 The Cursor cleanup fixture waits for both the native start and the persist receipt
 before testing a foreign session name or an existing chat ID. It checks both
@@ -514,10 +528,11 @@ sandbox creation. Other final observation faults interrupt the script at
 worker spawn after warden startup. Each case requires the specific failure
 and retention in addition to the nonzero exit.
 
-In these scenarios the Cursor stub also waits for the successful `spawn`
-exit before opening the MCP session.
-This keeps initialization and the first send clear of the launcher's
-journal updates. The trace must show the release before the MCP session.
+The Cursor worker in these scenarios and the Codex worker in the single-driver
+hygiene suite wait for a successful `spawn` exit before opening the MCP session.
+This keeps initialization and the first send clear of the launcher's journal
+updates. The Cursor trace must show the release before the MCP session.
+The Codex trace must show the release before a successful first send.
 The [mixed SIGTERM tests](../../test/live-mixed-stand.test.mjs) use a
 separate release file for each launch in their shared Cursor home.
 A launch that stops before the first turn leaves no stale wait for the next run.

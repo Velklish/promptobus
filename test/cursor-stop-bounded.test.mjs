@@ -90,6 +90,16 @@ log('native/requested');
 if(record?.mode==='native-positive') {process.kill(record.panePid,'SIGTERM');rmSync(file);log('native/confirmed');}
 else {log('native/refused');process.exitCode=1;}
 `,
+      {
+        // The fixed refusal must leave the Stop budget for observing the real fallback process.
+        posix: `case "$*" in
+  "persist stop fallback-delayed"|"persist stop fallback-positive")
+    for event in requested refused; do
+      printf '{"kind":"native/%s","name":"%s","pid":%s}\\n' "$event" "$3" "$$"
+    done >> ${shellQuote(ledger)}
+    exit 1 ;;
+esac`,
+      },
     );
     stubCommand(
       bins,
@@ -224,7 +234,7 @@ esac
       if (mode === 'fallback-delayed')
         assert.ok(
           !settled && !!fallbackIdentity && processState(fallbackIdentity) === 'alive' && Date.now() < edge,
-          `a delayed native fallback yields while its exact child is still alive — ${JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge })}`,
+          `a delayed native fallback yields while its exact child is still alive — ${JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge, result: settled ? await pending : undefined })}`,
         );
       const result = await pending,
         returned = Date.now();
@@ -260,6 +270,7 @@ esac
               trace.recordPresent &&
               trace.homePresent &&
               trace.nativePresent &&
+              trace.rows.some((row) => row.kind === 'native/refused') &&
               !trace.rows.some((row) => row.kind === 'fallback/mutated'),
             `expired fallback is terminated with no later native mutation and UNKNOWN retains its pane/record/home — ${JSON.stringify(trace)}`,
           );

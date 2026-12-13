@@ -1,154 +1,214 @@
-name: Repeat failed Codex hygiene test and trace synthetic first turns
-
-on:
+name: Compare the base and candidate on the same runner
+'on':
   push:
-    branches: [pb-522-ci-measure-20261213]
-
+    branches:
+    - pb-522-ci-measure-20261213
 permissions:
   contents: read
-
 jobs:
-  check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [26]
-        revision: [28ab07b153b97507b9935b2868a3eedbef92367b, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
-
+  base-first:
+    name: Node 26 / ubuntu-latest / base-first
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.revision }}
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - name: Install and check tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-
-      - name: Install dependencies
-        run: npm ci
-
-      # The ambient gate asserts that ast-grep is present: without it the gate
-      # would go quiet instead of red, which is the failure it exists to prevent.
-      - name: Install ast-grep
-        run: npm install -g @ast-grep/cli@0.45.3
-
-      # Build is explicit so TypeScript failures are named; npm ci and npm test also
-      # invoke it through prepare and pretest.
-      - name: Build
-        run: npm run build
-
-      - name: Install BB integration dependencies
-        env:
-          npm_config_foreground_scripts: 'true'
-        run: |
-          npm ci --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-      - name: Replay twice in isolation
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: |
-          status=0
-          for file in live-codex-hygiene.test.mjs; do
-            for n in 1 2; do
-              code=0
-              PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$file-$n.jsonl" npm test -- --files "$file" || code=$?
-              echo "$file attempt $n exit $code"
-              if [ "$code" != 0 ]; then status=$code; fi
-            done
-          done
-          exit "$status"
-
-  stress:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [26]
-
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: a
+        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
+    - name: Verify a
+      working-directory: a
+      run: |
+        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: b
+        ref: ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0
+    - name: Verify b
+      working-directory: b
+      run: |
+        test "$(git rev-parse HEAD)" = "ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: a/package-lock.json
+    - name: Install and check tmux
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y tmux
+        tmux -V
+    - name: Install ast-grep
+      run: npm install -g @ast-grep/cli@0.45.3
+    - name: Base Install dependencies
+      run: npm ci
+      working-directory: a
+    - name: Base Build
+      run: npm run build
+      working-directory: a
+    - name: Base Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: a
+    - name: Base Check source quality
+      run: npm run lint
+      working-directory: a
+    - name: Base Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: npm test
+      working-directory: a
+    - name: Base Publicity audit
+      run: npm run audit
+      working-directory: a
+    - name: Base Pin gate
+      run: npm run pins
+      working-directory: a
+    - name: Base backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: a
+    - name: Base backslop lint
+      run: npx --no-install backslop lint
+      working-directory: a
+    - name: Candidate Install dependencies
+      run: npm ci --ignore-scripts
+      working-directory: b
+    - name: Candidate Build
+      run: npm run build
+      working-directory: b
+    - name: Candidate Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb --ignore-scripts
+        npm rebuild --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: b
+    - name: Candidate Check source quality
+      run: npm run lint
+      working-directory: b
+    - name: Candidate Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+        PROMPTOBUS_TEST_POOL: '4'
+        npm_config_ignore_scripts: 'true'
+      run: npm test
+      working-directory: b
+    - name: Candidate Publicity audit
+      run: npm run audit
+      working-directory: b
+    - name: Candidate Pin gate
+      run: npm run pins
+      working-directory: b
+    - name: Candidate backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: b
+    - name: Candidate backslop lint
+      run: npx --no-install backslop lint
+      working-directory: b
+  candidate-first:
+    name: Node 26 / ubuntu-latest / candidate-first
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 28ab07b153b97507b9935b2868a3eedbef92367b
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "28ab07b153b97507b9935b2868a3eedbef92367b"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - name: Install and check tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-
-      # The explicit Build below replaces prepare and pretest in this job.
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # The ambient gate asserts that ast-grep is present: without it the gate
-      # would go quiet instead of red, which is the failure it exists to prevent.
-      - name: Install ast-grep
-        run: npm install -g @ast-grep/cli@0.45.3
-
-      - name: Build
-        run: npm run build
-
-      # Pack the built file: dependency without running prepare again.
-      # Rebuild runs the install hooks for native dependencies.
-      - name: Install BB integration dependencies
-        run: |
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-
-      - name: Record synthetic Codex turns with the existing test pool
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const path='test/live-hygiene-entrypoint.mjs';
-          let body=fs.readFileSync(path,'utf8');
-          const needle='    assert.equal(signal, null, diagnostic);';
-          if(!body.includes(needle)) throw new Error('test harness moved');
-          body=body.replace(needle, String.raw`
-              if (kind==='codex' && stage===3) {
-                const trace=codexStub.readTrace(codex.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
-                  const msg=String(error || (isError && text) || '');
-                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:codex-stub HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
-                });
-                console.log('TRACE-CODEX', JSON.stringify({code,trace}));
-              }
-          `+needle);
-          fs.writeFileSync(path,body);
-          const lines = ["import './home.mjs';","import { entrypoint } from './live-hygiene-entrypoint.mjs';","await entrypoint('codex', 3);"];
-          for (let i=1;i<=60;i++) fs.writeFileSync('test/measure-codex-'+i+'.test.mjs',lines.join('\n')+'\n');
-          JS
-          npm test -- --files measure-codex-{1..60}.test.mjs
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: a
+        ref: ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0
+    - name: Verify a
+      working-directory: a
+      run: |
+        test "$(git rev-parse HEAD)" = "ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: b
+        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
+    - name: Verify b
+      working-directory: b
+      run: |
+        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: a/package-lock.json
+    - name: Install and check tmux
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y tmux
+        tmux -V
+    - name: Install ast-grep
+      run: npm install -g @ast-grep/cli@0.45.3
+    - name: Candidate Install dependencies
+      run: npm ci --ignore-scripts
+      working-directory: a
+    - name: Candidate Build
+      run: npm run build
+      working-directory: a
+    - name: Candidate Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb --ignore-scripts
+        npm rebuild --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: a
+    - name: Candidate Check source quality
+      run: npm run lint
+      working-directory: a
+    - name: Candidate Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+        PROMPTOBUS_TEST_POOL: '4'
+        npm_config_ignore_scripts: 'true'
+      run: npm test
+      working-directory: a
+    - name: Candidate Publicity audit
+      run: npm run audit
+      working-directory: a
+    - name: Candidate Pin gate
+      run: npm run pins
+      working-directory: a
+    - name: Candidate backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: a
+    - name: Candidate backslop lint
+      run: npx --no-install backslop lint
+      working-directory: a
+    - name: Base Install dependencies
+      run: npm ci
+      working-directory: b
+    - name: Base Build
+      run: npm run build
+      working-directory: b
+    - name: Base Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: b
+    - name: Base Check source quality
+      run: npm run lint
+      working-directory: b
+    - name: Base Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: npm test
+      working-directory: b
+    - name: Base Publicity audit
+      run: npm run audit
+      working-directory: b
+    - name: Base Pin gate
+      run: npm run pins
+      working-directory: b
+    - name: Base backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: b
+    - name: Base backslop lint
+      run: npx --no-install backslop lint
+      working-directory: b

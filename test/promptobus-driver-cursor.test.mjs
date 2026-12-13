@@ -2326,20 +2326,28 @@ await test('the reviewed clone stayed clean — the reviewer put nothing into it
 // list BEFORE teardown — after it it is empty by construction, and the verdict would be
 // green even if they had never been there.
 let processProbeError = '';
-function processesOf(pattern, marker = null) {
+function processesOf(pattern, { marker, parentPid }) {
   try {
-    const listedPs = processProbe('ps', ['-Ao', 'pid=,command=']);
+    // A different fixture's tool child may exit between listing its PID and reading its parent.
+    const listedPs = processProbe('ps', ['-Ao', 'pid=,ppid=,command=']);
     const out = [];
     for (const line of listedPs.split('\n')) {
-      const m = /^\s*(\d+)\s+(.*\S)\s*$/.exec(line);
-      if (!m || !pattern.test(m[2])) continue;
-      if (marker) {
-        const dump = processProbe('ps', ['eww', '-o', 'command=', '-p', m[1]]);
-        if (!dump.includes(marker)) continue;
-      }
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(line);
+      if (!m || !pattern.test(m[3])) continue;
+      if (parentPid !== undefined && Number(m[2]) !== parentPid) continue;
       out.push(Number(m[1]));
     }
-    return out;
+    if (!marker || !out.length) return out;
+    // Include a known live PID so even a set of expired workers yields a verifiable snapshot.
+    const pids = [process.pid, ...out].join(',');
+    const details = processProbe('ps', ['eww', '-o', 'pid=,command=', '-p', pids]);
+    const commands = new Map();
+    for (const line of details.split('\n')) {
+      const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (m) commands.set(Number(m[1]), m[2]);
+    }
+    if (!commands.has(process.pid)) throw new Error('ps omitted the live test process from the worker snapshot');
+    return out.filter((pid) => commands.get(pid)?.includes(marker));
   } catch (e) {
     processProbeError = e.message;
     return null;
@@ -2348,18 +2356,10 @@ function processesOf(pattern, marker = null) {
 const marker = `PROMPTOBUS_CURSOR_SESSION=${sessionFile(ref, env)}`;
 let orphansBefore, kidsBefore;
 await test('before teardown both the orphan and the tool child are alive', () => {
-  orphansBefore = processesOf(/worker-server/, marker);
+  orphansBefore = processesOf(/worker-server/, { marker });
   const paneBefore = readSession(ref, env)?.panePid ?? null;
-  kidsBefore = null;
-  try {
-    kidsBefore =
-      processesOf(/tool child/)?.filter((pid) => {
-        const dump = processProbe('ps', ['-o', 'ppid=', '-p', String(pid)]);
-        return Number(dump.trim()) === Number(paneBefore);
-      }) ?? null;
-  } catch (e) {
-    processProbeError = e.message;
-  }
+  assert.ok(Number.isInteger(paneBefore) && paneBefore > 0, `missing pane PID for ${ref}`);
+  kidsBefore = processesOf(/tool child/, { parentPid: paneBefore });
   assert.equal(processProbeError, '');
   const context = `orphans ${JSON.stringify(orphansBefore)} · children ${JSON.stringify(kidsBefore)} of pane ${paneBefore}\n${processProbeError}`;
   assert.ok(orphansBefore?.length > 0, context);
@@ -2380,7 +2380,7 @@ await test('no session record left in the registry — the directory does not pi
 });
 
 await test('teardown collected both the orphan and the tool child — nothing left on the machine', () => {
-  const orphansAfter = processesOf(/worker-server/, marker);
+  const orphansAfter = processesOf(/worker-server/, { marker });
   const context =
     `orphans were ${JSON.stringify(orphansBefore)}, became ${JSON.stringify(orphansAfter)};` +
     ` children ${JSON.stringify(kidsBefore)}\n${processProbeError}`;

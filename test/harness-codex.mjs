@@ -1305,9 +1305,10 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
   writeFileSync(nFile, `${JSON.stringify({ n: n + 1 })}\n`);
   const plan = script.turns?.[n] ?? null;
   if (!plan) return;
+  const actions = plan.do ?? [];
   const cfg = busServer(thread);
   let bus = null;
-  if (cfg && (plan.do ?? []).some((a) => a.tool)) {
+  if (cfg && actions.some((a) => a.tool)) {
     if (cfg.url && process.env.PROMPTOBUS_CLIENT_FILE) {
       const client = readPrivate(process.env.PROMPTOBUS_CLIENT_FILE),
         proof = client.lifetime;
@@ -1333,6 +1334,11 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
         await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
       }
     }
+    // A leading release also gates MCP initialization while the launcher finishes its journal updates.
+    while (actions[0]?.untilFile) {
+      await awaitRelease(actions.shift().untilFile);
+      note(home, address, { kind: 'release-file' });
+    }
     const scope = JSON.stringify([
       cfg,
       process.env.CODEX_HOME,
@@ -1348,7 +1354,6 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
     }
     bus = await entry.client;
   }
-  const actions = plan.do ?? [];
   const gate = actions.find((action) => action.untilDelivered);
   const delivery =
     gate &&

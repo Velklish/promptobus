@@ -16,9 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
 - Linux CI builds the root package once and runs four test files in parallel. Every run still checks the full suite.
 - OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
-- Mixed cleanup and SIGTERM tests wait for worker launch to finish before the Cursor stub opens its MCP session and sends its first result.
+- Mixed cleanup, Codex hygiene and SIGTERM tests wait for worker launch to finish before the stub opens its MCP session and sends its first message.
 - Preview test commits disable automatic Git maintenance so the checkout stays stable during copying and hashing.
-- The bundled Cursor test client waits for the native binding before opening its first MCP session.
+- The bundled Cursor test client waits for the native binding before opening its first MCP session. A separate HTTP check covers early initialization and refusal of a task read before binding.
+- Teamlead tests follow the child linked at launch. Cursor tests check tool children from one process snapshot, verify the detached worker query against a live PID and use the shell launcher for fixed native refusals.
 
 ## [0.40.1] — 2026-12-12
 
