@@ -1,4 +1,4 @@
-name: Check the Claude block transitions in isolation twice
+name: Observe delivery and mailbox transitions in the Claude loop
 
 on:
   push:
@@ -8,24 +8,23 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+  stress:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        revision: [f13be537d012a7cd0cd1fc30dccd7a8e8960fec6, ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.revision }}
+          ref: ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0
 
       - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+        run: test "$(git rev-parse HEAD)" = "ffffc6d5a8cf1d50384ef8aa4a63c53a463ee2b0"
 
       - uses: actions/setup-node@v4
         with:
@@ -38,39 +37,56 @@ jobs:
           sudo apt-get install -y tmux
           tmux -V
 
+      # The explicit Build below replaces prepare and pretest in this job.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The ambient gate asserts that ast-grep is present: without it the gate
       # would go quiet instead of red, which is the failure it exists to prevent.
       - name: Install ast-grep
         run: npm install -g @ast-grep/cli@0.45.3
 
-      # Build is explicit so TypeScript failures are named; npm ci and npm test also
-      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
+      # Pack the built file: dependency without running prepare again.
+      # Rebuild runs the install hooks for native dependencies.
       - name: Install BB integration dependencies
-        env:
-          npm_config_foreground_scripts: 'true'
         run: |
-          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb --ignore-scripts
+          npm rebuild --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
-      - name: Replay twice in isolation
+
+      - name: Confirm delivery and stall observations for independent tasks
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '4'
           npm_config_ignore_scripts: 'true'
         run: |
-          status=0
-          for file in promptobus-e2e.test.mjs; do
-            for n in 1 2; do
-              code=0
-              PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$file-$n.jsonl" npm test -- --files "$file" || code=$?
-              echo "$file attempt $n exit $code"
-              if [ "$code" != 0 ]; then status=$code; fi
-            done
-          done
-          exit "$status"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path='test/scenario.mjs';
+          let body=fs.readFileSync(path,'utf8');
+          const add=(a,b)=>{if(!body.includes(a))throw new Error('test harness moved: '+a);body=body.replace(a,b)};
+          const start='const stallStep = async (mark, order, want) => {';
+          add(start,start+`
+            const bsample = () => {
+              const {knocks,knockedAt,deliveredAt,knockedFirst,unread,channel,coalesced,knockError}=healthOf(WORKER);
+              return {now:Date.now(),knocks,knockedAt,deliveredAt,first:!!knockedFirst,unread,channel,coalesced,error:!!knockError,inbox:store.countInbox(home,TASK,WORKER)};
+            };
+            const bstart=bsample();`);
+          const line="await send({ to: WORKER, type: 'answer', body: `\${mark}: \${order}` });";
+          if (body.includes('const sent = '+line)) add('const sent = '+line,'const sent = '+line+' const breply=sent;');
+          else add(line,'const breply = '+line);
+          const end='return { view, said };';
+          add(end,`
+            console.log('TRACE-BLOCK',JSON.stringify({want:want.kind,task:TASK,start:bstart,end:bsample(),sent:!breply.isError,error:breply.isError?breply.text.match(/busy|lifetime|refus|pending|invalid|lock|journal|held|missing|denied/gi):null,view:!!view,said:!!said,got:wh.inspect(participantOf(WORKER)?.sessionRef)?.stall?.kind,activity:harness.activity()}));
+          `+end);
+          fs.writeFileSync(path,body);
+          const original=fs.readFileSync('test/promptobus-e2e.test.mjs','utf8').replace('  diagnoseTrace,','  readTrace,\n  diagnoseTrace,').replace('    scripted: true,',`    scripted: true, activity:()=>readTrace(home,'worker:e2e').slice(-7).map(({kind,no,code,isError,text})=>({kind,no,code,isError,err:isError?String(text).match(/busy|lifetime|refus|pending|invalid|lock|journal|held|missing|denied/gi):null})),`);
+          if(!original.includes('activity:'))throw Error('test case moved');
+          for (let i=1;i<=12;i++) fs.writeFileSync('test/measure-worker-'+i+'.test.mjs',original);
+          JS
+          node --check test/scenario.mjs
+          npm test -- --files measure-worker-{1..12}.test.mjs
