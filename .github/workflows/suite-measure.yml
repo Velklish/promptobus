@@ -1,4 +1,4 @@
-name: OpenCode cleanup timing
+name: Test suite timing
 
 on:
   push:
@@ -9,23 +9,19 @@ permissions:
 
 jobs:
   check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / pool ${{ matrix.pool }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        revision: [1f6d7d6ba326e6c6ea333900e26b8847bbcf1806, d2901fc2b2480e1fde5d8aeed04f772bd56d3bbc, 38675ca97a053c53df8f292d3e6f0998e5de44ce]
+        pool: [4, 5, 6]
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.revision }}
-
-      - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
 
       - uses: actions/setup-node@v4
         with:
@@ -38,84 +34,63 @@ jobs:
           sudo apt-get install -y tmux
           tmux -V
 
+      # The explicit Build below replaces prepare and pretest in this job.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The ambient gate asserts that ast-grep is present: without it the gate
       # would go quiet instead of red, which is the failure it exists to prevent.
       - name: Install ast-grep
         run: npm install -g @ast-grep/cli@0.45.3
 
-      # Build is explicit so TypeScript failures are named; npm ci and npm test also
-      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
+      # Pack the built file: dependency without running prepare again.
+      # Rebuild runs the install hooks for native dependencies.
       - name: Install BB integration dependencies
         env:
-          npm_config_foreground_scripts: 'true'
+          npm_config_foreground_scripts: "true"
         run: |
-          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb --ignore-scripts
+          npm rebuild --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
-      - name: Reproduce a terminated child pending collection
-        env:
-          TMPDIR: ${{ runner.temp }}
-          REVISION: ${{ matrix.revision }}
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          src=Path('test/promptobus-opencode-cleanup.test.mjs').read_text()
-          needle="await reapHolder(successor.pid, { identity: successor.ownedIdentity });"
-          assert src.count(needle) == 1
-          body="""await reapHolder(successor.pid, {
-                identity: successor.ownedIdentity,
-                perform(send) {
-                  send();
-                  const edge = Date.now() + 2000;
-                  while (processState(successor.ownedIdentity) === 'alive' && Date.now() < edge) {}
-                  const state = processState(successor.ownedIdentity);
-                  console.log('state=' + state, 'pidAlive=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
-                  assert.equal(state, 'dead');
-                  assert.equal(pidAlive(successor.pid), true, 'expected a dead process still awaiting collection');
-                }
-              });"""
-          src=src.replace(needle,body).replace("import { processIdentity }", "import { processIdentity, processState }")
-          src=src.replace('assert.equal(pidAlive(successor.pid), false);',"""console.log('result=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
-              assert.equal(pidAlive(successor.pid), false);""")
-          restore="    files(original).forEach("
-          assert src.count(restore)==1
-          src=src.replace(restore,"""    console.log('before restore: pidAlive=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
-              assert.equal(pidAlive(successor.pid), false, 'successor must be collected before restoring the old record');
-          """ + restore)
-          import sys
-          Path(sys.argv[1] if len(sys.argv)>1 else 'test/timing-controlled.mjs').write_text(src)
-          PY
-          result=0
-          node --test-name-pattern='^done preserves a replacement during native cleanup' test/timing-controlled.mjs > "$RUNNER_TEMP/controlled.log" 2>&1 || result=$?
-          cat "$RUNNER_TEMP/controlled.log"
-          grep -F 'state=dead pidAlive=true signal=null' "$RUNNER_TEMP/controlled.log"
-          if [ "$REVISION" = "38675ca97a053c53df8f292d3e6f0998e5de44ce" ]; then
-            grep -F 'before restore: pidAlive=false signal=SIGTERM' "$RUNNER_TEMP/controlled.log"
-            test "$result" = 0
-          else
-            grep -F 'before restore: pidAlive=true signal=null' "$RUNNER_TEMP/controlled.log"
-            grep -F 'successor must be collected before restoring the old record' "$RUNNER_TEMP/controlled.log"
-            test "$result" = 1
-          fi
-          echo "Controlled case exit $result"
+      - name: Check source quality
+        run: npm run lint
 
-      - name: Replay twice in isolation
-        if: matrix.revision == '38675ca97a053c53df8f292d3e6f0998e5de44ce'
+      - name: Restore test timings
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/promptobus-test-ledger.jsonl
+          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-${{ github.sha }}
+          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-
+
+      - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '6'
-        run: |
-          status=0
-          for n in 1 2; do
-            code=0
-            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files promptobus-opencode-cleanup.test.mjs || code=$?
-            echo "attempt $n exit $code"
-            if [ "$code" != 0 ]; then status=$code; fi
-          done
-          exit "$status"
+          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
+          npm_config_ignore_scripts: 'true'
+        run: npm test
+
+      - name: Keep recent test timings
+        continue-on-error: true
+        run: node test/ledger.mjs --compact
+
+      - name: Publicity audit
+        run: npm run audit
+
+      # Check the package and lockfile pin before init regenerates adapter output.
+      - name: Pin gate
+        run: npm run pins
+
+      # Generate the untracked adapter skills before validating the checkout.
+      - name: backslop init
+        run: npx --no-install backslop init --hooks claude
+
+      - name: backslop lint
+        run: npx --no-install backslop lint
+
+      # Live harness runs are never started in CI: they spend account limits
+      # and write into the home directory. When a harness exists, keep it
+      # local-only; do not add a workflow step that invokes it.

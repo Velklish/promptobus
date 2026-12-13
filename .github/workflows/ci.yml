@@ -14,6 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         node: [26]
+        pool: [4]
 
     steps:
       - uses: actions/checkout@v4
@@ -56,12 +57,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: node_modules/.cache/promptobus-test-ledger.jsonl
-          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-${{ github.sha }}
-          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-
+          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-${{ github.sha }}
+          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-
 
       - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
+          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
           npm_config_ignore_scripts: 'true'
         run: npm test
 
