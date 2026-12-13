@@ -72,7 +72,7 @@ jobs:
                 const trace=cursorStub.readTrace(cursor.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
                   const msg=String(error || (isError && text) || '');
                   return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused)/gi)};
+                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
                 });
                 console.log('TRACE-MIXED', JSON.stringify({code,trace}));
               }
@@ -81,6 +81,6 @@ jobs:
           const original=fs.readFileSync('test/live-mixed-hygiene.test.mjs','utf8');
           const lines=original.split('\n').filter(l=>l.startsWith('import ')||l.includes('a changed personal config'));
           if(lines.length!==4) throw Error('test case moved');
-          for (let i=1;i<=24;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
+          for (let i=1;i<=48;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
           JS
-          npm test -- --files measure-mixed-{1..24}.test.mjs
+          npm test -- --files measure-mixed-{1..48}.test.mjs
