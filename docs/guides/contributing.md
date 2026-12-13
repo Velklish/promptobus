@@ -464,11 +464,17 @@ Mixed startup, standalone Codex exec and policy checks, and
 run in separate homes in the pool. The deferred startup fixture checks the
 launcher's ready receipt before release. Its missing receipt and stalled launcher
 controls start their short timers only after the launcher reports the corresponding
-state. It verifies guard exit by EOF.
+state. It verifies guard exit by EOF and checks that publishing a new binding
+preserves an earlier generation in the same store.
 
 Stop deadlines and native hook contention stay in the serial group. The standalone
 header fixture runs up to three readers together and waits for each group before
 replacing credentials or publishing a competing launch.
+
+The [Cursor Stop fixture](../../test/cursor-stop-bounded.test.mjs) verifies that
+the test server lists the expected pane PID, chat ID and workspace hash before
+timing the fallback. Stop reads the native state again within its own 1500 ms
+load-scaled deadline. The readiness result never supplies a Stop decision.
 
 The Cursor cleanup fixture waits for both the native start and the persist receipt
 before testing a foreign session name or an existing chat ID. It checks both
