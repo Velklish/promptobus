@@ -59,8 +59,8 @@ The ledger uses the relative path, so moving a file starts a new timing history.
 JavaScript and declarations for TypeScript, ESM and CommonJS sources. The
 runtime project includes all three source families under `lib/` and `bin/`,
 including unreferenced modules. See
-[Suite isolation](../guides/contributing.md#suite-isolation) for the separate
-delivery-order, Cursor session-identity and deferred startup checks. The
+[Suite isolation](../guides/contributing.md#suite-isolation) for delivery order,
+Cursor session identity and cleanup, teamlead child IDs and deferred startup checks. The
 [bounded Cursor Stop test](../../test/cursor-stop-bounded.test.mjs) requires
 the fixture to show its owned pane before measuring Stop.
 The [Cursor driver tests](../../test/promptobus-driver-cursor.test.mjs) check

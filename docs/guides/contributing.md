@@ -486,6 +486,17 @@ The [Cursor Stop fixture](../../test/cursor-stop-bounded.test.mjs) verifies that
 the test server lists the expected pane PID, chat ID and workspace hash before
 timing the fallback. Stop reads the native state again within its own 1500 ms
 load-scaled deadline. The readiness result never supplies a Stop decision.
+For the two fallback cases the shell launcher records the native refusal and
+exits with code 1. This keeps Node startup out of the fixed refusal while
+the fixture still checks the fallback process and its effects on the pane.
+
+The [teamlead test](../../test/promptobus-teamlead.test.mjs) follows the child
+ID recorded in the root journal after launch. A preview generates its own
+timestamp and can name a different child when the second changes.
+The [Cursor cleanup test](../../test/promptobus-driver-cursor.test.mjs) reads
+each tool child's PID, parent PID and command in one `ps` snapshot. It checks
+only children of the recorded pane. Detached workers still require the session
+marker in their environment.
 
 The Cursor cleanup fixture waits for both the native start and the persist receipt
 before testing a foreign session name or an existing chat ID. It checks both

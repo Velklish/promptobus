@@ -14,7 +14,7 @@ const missing = Object.assign(new Error('spawnSync command ENOENT'), {
 });
 
 const psSites = [
-  { site: 'list', args: ['-Ao', 'pid=,command='], stdout: ' 123 /owned stand/tool child\n' },
+  { site: 'list', args: ['-Ao', 'pid=,ppid=,command='], stdout: ' 123 456 /owned stand/tool child\n' },
   {
     site: 'environment lookup',
     args: ['eww', '-o', 'command=', '-p', '123'],
