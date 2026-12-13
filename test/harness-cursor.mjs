@@ -882,6 +882,9 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     note(home, address, { kind: 'no-bus', workspace });
     return 'error';
   }
+  const actions = plan.do ?? [];
+  // A leading release also gates initialize, which can race native publication.
+  while (actions[0]?.untilFile) await act({ home, address, action: actions.shift() });
   const firstConnection = !busState?.client;
   const bus = await (busState ? (busState.client ??= openBus(cfg, env)) : openBus(cfg, env));
   if (cfg.url) note(home, address, { kind: 'mcp-session', turn, sessionId: bus.sessionId });
@@ -929,7 +932,6 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     }
     note(home, address, { kind: 'native-ready', turn, chatId, clientId: credential.id });
   }
-  const actions = plan.do ?? [];
   const gate = actions.find((action) => action.untilDelivered);
   const busHome = cfg.env?.PROMPTOBUS_HOME ?? env.PROMPTOBUS_HOME;
   const task = cfg.env?.PROMPTOBUS_TASK ?? env.PROMPTOBUS_TASK;

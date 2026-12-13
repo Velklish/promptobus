@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
 - Linux CI builds the root package once and runs four test files in parallel. Every run still checks the full suite.
 - OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
+- Mixed cleanup tests wait for worker launch to finish before the Cursor stub opens its MCP session and sends its first result.
 
 ## [0.40.1] — 2026-12-12
 
