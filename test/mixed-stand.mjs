@@ -48,14 +48,22 @@ function proveLayout() {
   return { ...process.env, TMPDIR: temp, [STUB_BIN]: binDir };
 }
 
+const hello = {
+  tool: 'promptobus_send',
+  args: { to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO\nstand worker first turn' },
+};
+const workerTurns = [];
 let layout;
 function start(args = [], env = {}) {
   layout ??= proveLayout();
+  const workerReady = path.join(SB, `worker-ready-${workerTurns.length}`);
+  workerTurns.push({ do: [{ untilFile: workerReady }, hello] });
+  cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: workerTurns });
   const child = spawn(process.execPath, [...standRouting, SCRIPT, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...layout, ...env },
   });
-  const run = { child, out: '', exit: null };
+  const run = { child, out: '', exit: null, workerReady };
   for (const stream of [child.stdout, child.stderr])
     stream.on('data', (chunk) => {
       run.out += chunk;
@@ -77,17 +85,6 @@ mkdirSync(externalMechanism);
 for (const name of ['bin', 'dist', 'lib', 'schemas', 'skills', 'package.json']) {
   cpSync(path.join(here, '..', name), path.join(externalMechanism, name), { recursive: true });
 }
-// The worker plays its hello turn and nothing else: the run needs its result and the reviewer.
-// Two identical turns — each raised session consumes one, and a run may raise more.
-const HELLO_TURN = {
-  do: [
-    {
-      tool: 'promptobus_send',
-      args: { to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO\nstand worker first turn' },
-    },
-  ],
-};
-cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: [HELLO_TURN, HELLO_TURN] });
 codexStub.planParticipant(codexHarness.home, REVIEWER, {
   turns: [{ do: [{ tool: 'promptobus_mailbox' }] }],
 });

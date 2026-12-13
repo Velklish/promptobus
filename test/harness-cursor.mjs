@@ -273,6 +273,12 @@ export function diagnoseTrace(home, address, tail = 8) {
   return formatTraceDiagnosis(readTrace(home, address), address, tail);
 }
 
+export function initializedAfterRelease(trace) {
+  const release = trace.findIndex((event) => event.kind === 'release-file' && event.released);
+  const session = trace.findIndex((event) => event.kind === 'mcp-session');
+  return release >= 0 && release < session;
+}
+
 // --- install --------------------------------------------------------------------
 
 /**

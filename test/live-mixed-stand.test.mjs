@@ -85,11 +85,18 @@ async function waitForLineup(run, offset) {
   const ready = await waitFor(
     () => {
       if (run.exit || failures().length) return 'failed';
+      if (
+        !existsSync(run.workerReady) &&
+        run.out.includes('✔ step 2: promptobus spawn --harness cursor raised a live worker')
+      )
+        writeFileSync(run.workerReady, '', { flag: 'wx' });
       return run.out.includes('✔ step 4: the reviewer thread landed in the Codex registry') && 'ready';
     },
     { timeoutMs: 180000 },
   );
   assert.equal(ready, 'ready', JSON.stringify({ exit: run.exit, errors: failures(), tail: run.out.slice(-800) }));
+  const trace = cursorStub.readTrace(cursorHarness.home, WORKER).slice(offset);
+  assert.ok(cursorStub.initializedAfterRelease(trace), 'Cursor must wait for spawn before opening its MCP session');
   const sandbox = line(run.out, /^▸ sandbox: (\S+) ·/m);
   const home = line(run.out, /^▸ sandbox: \S+ · store: (\S+)$/m);
   const task = line(run.out, /^▸ task: (\S+)$/m);

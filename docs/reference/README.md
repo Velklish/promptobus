@@ -61,8 +61,9 @@ including unreferenced modules. See
 delivery-order, Cursor session-identity and deferred startup checks. The
 [bounded Cursor Stop test](../../test/cursor-stop-bounded.test.mjs) requires
 the fixture to show its owned pane before measuring Stop.
-The [mixed hygiene fixture](../../test/live-hygiene-entrypoint.mjs) opens
-the Cursor MCP session after the worker launch completes.
+The [mixed hygiene](../../test/live-hygiene-entrypoint.mjs) and
+[SIGTERM](../../test/live-mixed-stand.test.mjs) fixtures open the Cursor
+MCP session after the worker launch completes.
 
 The POSIX native launch fixture creates its FIFO with `mkfifo` through the
 sealed test `PATH`. Integration preflight checks access to that utility before
