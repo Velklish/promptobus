@@ -512,6 +512,7 @@ This keeps initialization and the first send clear of the launcher's
 journal updates. The trace must show the release before the MCP session.
 The [mixed SIGTERM tests](../../test/live-mixed-stand.test.mjs) use a
 separate release file for each launch in their shared Cursor home.
+A launch that stops before the first turn leaves no stale wait for the next run.
 
 The E2E scenario waits for persisted notification health within its existing
 step deadline. A socket postcard receipt can precede the end of the warden
