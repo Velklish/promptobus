@@ -30,7 +30,6 @@ import os from 'node:os';
 import { applyGitExclude, inspectGitExclude } from 'promptobus/integration';
 import { sourceFile } from './source-files.mjs';
 
-const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));
 const here = path.dirname(fileURLToPath(import.meta.url));
 const {
   LEGACY_WORKTREE_DIR_REL,
@@ -54,6 +53,17 @@ const { sessionLiveness, awaitSession, findSession, spawnedSessionId, parseSessi
   path.join(here, '..', 'lib', 'liftoff.js')
 );
 
+const { ownedServiceFixture, snapshotOfList, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
+const { capture, expectFail } = await import('./console.mjs');
+const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const { planSpawn, spawn: spawnWorker } = await import(path.join(here, '..', 'lib', 'spawn.js'));
+const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
+const { prune, sweepJournals, PRUNE_DEFAULT_DAYS } = await import(path.join(here, '..', 'lib', 'prune.js'));
+const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
+const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
+
+const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));
 const git = (cwd, ...args) =>
   spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
 
@@ -404,6 +414,32 @@ for (const moved of [false, true]) {
   });
 }
 
+test('default refs stop at a local match and fall back to origin when it is missing', () => {
+  const repo = repository('default-refs');
+  prepare(repo, 'update-ref', 'refs/remotes/origin/master', 'HEAD');
+  prepare(repo, 'update-ref', 'refs/remotes/origin/other', 'HEAD');
+  const original = childProcess.spawnSync;
+  const probes = [];
+  try {
+    childProcess.spawnSync = (command, args, options) => {
+      if (command === 'git' && args.includes(repo) && args.includes('--verify')) probes.push(args.at(-1));
+      return original(command, args, options);
+    };
+    syncBuiltinESMExports();
+    const [local] = defaultRefs(repo, 'master');
+    assert.equal(local, 'master');
+    assert.deepEqual(probes, ['master']);
+    const [remote] = defaultRefs(repo, 'other');
+    assert.equal(remote, 'origin/other');
+    assert.deepEqual(probes, ['master', 'other', 'origin/other']);
+    assert.deepEqual([...defaultRefs(repo, null)], []);
+    assert.deepEqual(probes, ['master', 'other', 'origin/other']);
+  } finally {
+    childProcess.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+});
+
 test('new worktrees start at local HEAD and branch reuse never invents a base SHA', () => {
   const REPO = repository('local');
   const OLD = prepare(REPO, 'rev-parse', 'master');
@@ -411,9 +447,9 @@ test('new worktrees start at local HEAD and branch reuse never invents a base SH
   const AHEAD_SHA = prepare(REPO, 'rev-parse', 'master');
   assert.notEqual(AHEAD_SHA, OLD);
   prepare(REPO, 'update-ref', 'refs/remotes/origin/master', OLD);
-  const refs = defaultRefs(REPO, 'master');
-  assert.deepEqual(refs.slice(0, 2), ['master', 'origin/master']);
-  assert.equal(defaultRefs(REPO, 'no-such').length, 0);
+  const refs = [...defaultRefs(REPO, 'master')];
+  assert.deepEqual(refs, ['master', 'origin/master']);
+  assert.deepEqual([...defaultRefs(REPO, 'no-such')], []);
   const FRESH = path.join(REPO, '.claude', 'worktrees', 'fresh');
   const madeFresh = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', refs[0]);
   assert.ok(madeFresh.created);
@@ -1207,15 +1243,6 @@ test('liftoff has no static dependency on spawn', () => {
       .join(' | ') || 'no imports',
   );
 });
-const { ownedServiceFixture, snapshotOfList, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
-const { capture, expectFail } = await import('./console.mjs');
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { planSpawn, spawn: spawnWorker } = await import(path.join(here, '..', 'lib', 'spawn.js'));
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
-const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
-const { prune, sweepJournals, PRUNE_DEFAULT_DAYS } = await import(path.join(here, '..', 'lib', 'prune.js'));
-const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
-const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
 
 const GEN_SB = path.join(realpathSync(SB), 'generation-suite');
 mkdirSync(GEN_SB, { recursive: true });

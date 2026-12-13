@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `promptobus --version` and `-v` read the package version without loading drivers. The installation smoke check also runs `--help` to verify CLI loading.
-- [Local test selection](docs/guides/contributing.md#local-test-groups) runs edited integration tests directly unless the change requires wider coverage. The full suite runs delivery and startup checks in the process pool and keeps deadline checks serial.
+- [Local test selection](docs/guides/contributing.md#local-test-groups) runs edited integration tests directly unless the change requires wider coverage. The full suite runs delivery and deferred startup checks in the process pool. Stop deadlines and native hook contention still run serially.
+- Worktree launch stops looking up Git refs once it finds the local default branch. Cleanup still checks both local and remote-tracking refs.
+- CLI preview tests copy independent Git repositories from committed templates. Cursor cleanup tests wait for launch evidence before checking refusal.
 - Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
 
 ## [0.40.1] — 2026-12-12

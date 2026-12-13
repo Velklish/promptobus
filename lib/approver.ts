@@ -611,7 +611,8 @@ function planApproverImpl(
   }
   const { wtName, worktreePath, branch, generation: knownWorktreeGeneration } = resolvedTree;
   const base = host.defaultBranch(cloneRoot);
-  if (defaultRefs(cloneRoot, base)[0] !== base) {
+  const [firstRef] = defaultRefs(cloneRoot, base);
+  if (firstRef !== base) {
     throw new GateError(`the approver needs the clone's local ${base} branch before it can create a worktree`);
   }
   const instructions =

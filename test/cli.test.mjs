@@ -267,6 +267,44 @@ for (const stage of ['before', 'after']) {
   });
 }
 
+const previewSeeds = new Map();
+test.after(() => {
+  for (const dir of previewSeeds.values()) rmSync(dir, { recursive: true, force: true });
+});
+
+function copyPreviewRepo(repo, filename) {
+  let seed = previewSeeds.get(filename);
+  if (!seed) {
+    seed = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-preview-template-'));
+    previewSeeds.set(filename, seed);
+    const git = (...args) => execFileSync('git', args, { cwd: seed, stdio: 'pipe', encoding: 'utf8' }).trim();
+    git('init', '-b', 'main');
+    writeFileSync(path.join(seed, filename), 'fixture\n');
+    git('add', filename);
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+    assert.match(git('rev-parse', 'HEAD'), /^[0-9a-f]{40,64}$/);
+    assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
+  }
+  assert.equal(fs.lstatSync(repo, { throwIfNoEntry: false }), undefined);
+  fs.cpSync(seed, repo, { recursive: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE });
+  return path.join(repo, filename);
+}
+
+test('preview repositories isolate the index, branch and working files', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-preview-copies-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const a = path.join(root, 'a');
+  const b = path.join(root, 'b');
+  const name = 'fixture.txt';
+  const first = copyPreviewRepo(a, name);
+  const second = copyPreviewRepo(b, name);
+  writeFileSync(first, 'only in a\n');
+  execFileSync('git', ['add', name], { cwd: a });
+  execFileSync('git', ['branch', '-m', 'renamed'], { cwd: a });
+  assert.equal(readFileSync(second, 'utf8'), 'fixture\n');
+  assert.equal(execFileSync('git', ['status', '--porcelain', '--branch'], { cwd: b, encoding: 'utf8' }), '## main\n');
+});
+
 for (const pending of [true, false]) {
   for (const command of ['spawn', 'step', 'review', 'report', 'lead']) {
     test(`${command} CLI dry-run reads ${pending ? 'an interrupted' : 'a clean'} journal without recovery or writes`, async (t) => {
@@ -275,13 +313,7 @@ for (const pending of [true, false]) {
       const home = path.join(root, '.promptobus');
       const engine = planningJournal(home, planTask, { pending });
       const repo = path.join(root, 'repo');
-      mkdirSync(repo);
-      const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
-      git('init', '-b', 'main');
-      const tracked = path.join(repo, 'tracked.txt');
-      writeFileSync(tracked, 'fixture\n');
-      git('add', 'tracked.txt');
-      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+      const tracked = copyPreviewRepo(repo, 'tracked.txt');
       utimesSync(tracked, 0, 0);
       const brief = path.join(root, 'brief.md');
       writeFileSync(brief, '# Planning fixture\n');
@@ -409,14 +441,8 @@ function launchPreviewFixture(t, tools = ['claude']) {
   const home = path.join(root, '.promptobus');
   const repo = path.join(root, 'repo');
   const brief = path.join(root, 'brief.md');
-  mkdirSync(repo);
   writeHostConfig(root, { tools });
-  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
-  git('init', '-b', 'main');
-  const file = path.join(repo, 'fixture.txt');
-  writeFileSync(file, 'fixture\n');
-  git('add', 'fixture.txt');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  const file = copyPreviewRepo(repo, 'fixture.txt');
   writeFileSync(file, 'edited fixture\n');
   writeFileSync(brief, '# Preview fixture\n');
   const engine = planningJournal(home, planTask, { pending: false });

@@ -69,7 +69,7 @@ async function runCase(unread) {
       'tmux',
       `
   import { existsSync } from 'node:fs';
-  import { tmuxMain } from ${JSON.stringify(path.join(packageRoot, 'test', 'harness-cursor.mjs'))};
+  import { tmuxMain } from ${JSON.stringify(path.join(packageRoot, 'test', 'harness-cursor-tmux.mjs'))};
   if (process.argv.includes('list-sessions') && existsSync(${JSON.stringify(arm)})) {
     process.stderr.write('fixture tmux Stop observation unavailable\\n'); process.exitCode = 1;
   } else await tmuxMain(process.argv.slice(2), { ...process.env, ${cursorStub.CURSOR_HOME_VAR}: ${JSON.stringify(cursorHarness.home)} });

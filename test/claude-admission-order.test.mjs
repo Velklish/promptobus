@@ -407,7 +407,7 @@ process.exitCode=await runPromptobus(process.argv.slice(2),{host,input:process.s
         'installed foreign runtime still rejects the current managed credential',
       );
 
-      for (const hook of ['UserPromptSubmit', 'PreToolUse']) {
+      const rejectInvalidInputs = async (hook) => {
         const event = { ...immediatePrompt, hook_event_name: hook };
         for (const [name, input] of [
           ['empty input', { raw: '' }],
@@ -431,7 +431,10 @@ process.exitCode=await runPromptobus(process.argv.slice(2),{host,input:process.s
             `${hook} rejects ${name} before model or tool effects`,
           );
         }
-      }
+      };
+      // Each hook has its own stdin. Drain both before starting another admission case.
+      const checks = await Promise.allSettled(['UserPromptSubmit', 'PreToolUse'].map(rejectInvalidInputs));
+      for (const check of checks) if (check.status === 'rejected') throw check.reason;
     });
 
     const missing = await fresh('missing-start');

@@ -45,7 +45,7 @@ stubCommand(
   'tmux',
   `
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmuxMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};
+import { tmuxMain } from ${JSON.stringify(path.join(here, 'harness-cursor-tmux.mjs'))};
 const barrier = ${JSON.stringify(stopBarrier)};
 if (process.argv.includes('list-sessions') && existsSync(barrier + '.armed') && !existsSync(barrier + '.released')) {
   const { receipt, launchId } = JSON.parse(readFileSync(barrier + '.enabled', 'utf8'));

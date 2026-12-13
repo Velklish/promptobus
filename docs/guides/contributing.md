@@ -404,6 +404,8 @@ tasks of that session and verifies that a different owner's task stays unchanged
 
 Installation and hook tests give each project a separate home. Before starting Git, the installation and worktree fixtures clear inherited repository, worktree, index and object directory overrides. The installation test stages a real commit and compares the index bytes before and after installation.
 
+The [CLI preview tests](../../test/cli.test.mjs) create one Git repository per initial file layout. Each case copies the committed repository into an absent directory and owns its index, branch and working files.
+
 For worktree tests, copy only a pristine standalone repository. Ask Git to register each linked checkout in its own repository. A copied linked checkout can point at the previous repository's administrative directory. Keep both writers in separate processes for the shared exclude lock test. Check the winning patterns with Git as well as the bytes and permissions of the exclude file.
 
 The keyed-publication fixture uses a local repository and fake publishers. Its publisher result file is a fixture artifact. The test drains the lease CLI's stderr and checks its exit outcome, publisher entry and exit stamps, and result-file presence before parsing the file. A zero-wait refusal and a missing executable exercise separate pre-entry failures without waiting for a file.
@@ -457,9 +459,24 @@ The shared warden observation fixture replaces the record atomically, as the run
 The process pool runs both orchestration loops and the Cursor wake test.
 They check delivery, session identity and event order with bounded waits.
 The Claude loop still requires a silent-turn report from a real warden heartbeat.
-The pool also runs the mixed startup and standalone Codex exec and policy cases in
-separate homes. Stop deadlines, concurrent admission and missing receipts stay
-in the serial group.
+Mixed startup, standalone Codex exec and policy checks, and
+[deferred Claude startup](../../test/integration/service/standalone-root-startup.test.mjs)
+run in separate homes in the pool. The deferred startup fixture checks the
+launcher's ready receipt before release. Its missing receipt and stalled launcher
+controls start their short timers only after the launcher reports the corresponding
+state. It verifies guard exit by EOF.
+
+Stop deadlines and native hook contention stay in the serial group. The standalone
+header fixture runs up to three readers together and waits for each group before
+replacing credentials or publishing a competing launch.
+
+The Cursor cleanup fixture waits for both the native start and the persist receipt
+before testing a foreign session name or an existing chat ID. It checks both
+observations against the pane and still requires the fixture to stop its own pane.
+In the Claude admission fixture, prompt and tool hooks read invalid input on
+independent pipes. Codex shutdown tests overlap requests only for separate
+holders with their own app-servers and homes. Driver Stop tests that change
+the process environment run separately.
 
 Managed launch fixtures revoke grants before stopping their service.
 [Fixture shutdown](../../test/stop-test-service.mjs) retries only while the

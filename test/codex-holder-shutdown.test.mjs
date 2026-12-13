@@ -1,6 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -469,87 +469,90 @@ if (!selfOnly) {
       await finish();
     });
   }
-  test('no-known-ID-in-flight', async (t) => {
-    const { finish, start, control, messages } = await launchHolder(t, { expected: [], unresolved: true });
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    const answer = start('B').catch((error) => error.message);
-    await waitForInput(messages, 'B');
-    void answer;
+  // Each request uses its own holder, app-server and home. Driver Stop changes process.env and stays outside.
+  describe('in-flight requests and interrupts', { concurrency: 2 }, () => {
+    test('no-known-ID-in-flight', async (t) => {
+      const { finish, start, control, messages } = await launchHolder(t, { expected: [], unresolved: true });
+      await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+      const answer = start('B').catch((error) => error.message);
+      await waitForInput(messages, 'B');
+      void answer;
 
-    await finish();
-  });
-  for (const [name, args, reason, options] of [
-    ['request-error', ['error'], /fixture request rejected/, { expected: ['A'] }],
-    ['request-timeout', ['B', 30], /timeout|timed out|no reply/, { expected: [], unresolved: true }],
-  ]) {
-    test(name, async (t) => {
-      const { start, finish } = await launchHolder(t, options);
-      await assert.rejects(start(...args), reason);
       await finish();
     });
-  }
-  test('missing-response-ID', async (t) => {
-    const { finish, start, control } = await launchHolder(t, { expected: [], unresolved: true });
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    await start('no-id');
+    for (const [name, args, reason, options] of [
+      ['request-error', ['error'], /fixture request rejected/, { expected: ['A'] }],
+      ['request-timeout', ['B', 30], /timeout|timed out|no reply/, { expected: [], unresolved: true }],
+    ]) {
+      test(name, async (t) => {
+        const { start, finish } = await launchHolder(t, options);
+        await assert.rejects(start(...args), reason);
+        await finish();
+      });
+    }
+    test('missing-response-ID', async (t) => {
+      const { finish, start, control } = await launchHolder(t, { expected: [], unresolved: true });
+      await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+      await start('no-id');
 
-    await finish();
-  });
-  test('multiple-active-IDs', async (t) => {
-    const { finish, accepted } = await launchHolder(t, { expected: ['A', 'B', 'C'] });
-    await accepted('B');
-    await accepted('C');
-
-    await finish();
-  });
-  test('interrupt-errors', async (t) => {
-    const { finish, accepted, control } = await launchHolder(t, { expected: ['A', 'B'], unresolved: true });
-    await accepted('B');
-    await control({ interrupt: 'error' });
-
-    await finish();
-  });
-  test('interrupts-never-reply', async (t) => {
-    const { finish, accepted, control } = await launchHolder(t, {
-      expected: ['A', 'B', 'C'],
-      hanging: true,
-      unresolved: true,
+      await finish();
     });
-    await accepted('B');
-    await accepted('C');
-    await control({ interrupt: 'hang' });
+    test('multiple-active-IDs', async (t) => {
+      const { finish, accepted } = await launchHolder(t, { expected: ['A', 'B', 'C'] });
+      await accepted('B');
+      await accepted('C');
 
-    await finish();
-  });
-  test('late-response-after-stopping', async (t) => {
-    const { finish, start, control, messages, shutdown, status } = await launchHolder(t, {
-      expected: ['A', 'B'],
-      hanging: true,
-      unresolved: true,
+      await finish();
     });
-    const b = start('B');
-    await waitForInput(messages, 'B');
-    const c = start('C').catch((error) => error.message);
-    await control({ interrupt: 'hang' });
-    const stopped = shutdown();
-    await waitForStop(status);
-    await control({ release: ['B'] });
-    await b;
-    const refusal = await c;
-    assert.ok(/stopping/.test(refusal) && !messages().some((m) => m.params?.input?.[0]?.text === 'C'), refusal);
-    assert.ok(
-      await waitFor(() => messages().filter((m) => m.method === 'turn/interrupt').length === 2, {
-        timeoutMs: 3000,
-        stepMs: 10,
-      }),
-      'two interrupts dispatched',
-    );
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    const holderStatus = await status();
-    assert.ok(holderStatus.busy === true && holderStatus.activeTurns.includes('B'), JSON.stringify(holderStatus));
-    await stopped;
+    test('interrupt-errors', async (t) => {
+      const { finish, accepted, control } = await launchHolder(t, { expected: ['A', 'B'], unresolved: true });
+      await accepted('B');
+      await control({ interrupt: 'error' });
 
-    await finish();
+      await finish();
+    });
+    test('interrupts-never-reply', async (t) => {
+      const { finish, accepted, control } = await launchHolder(t, {
+        expected: ['A', 'B', 'C'],
+        hanging: true,
+        unresolved: true,
+      });
+      await accepted('B');
+      await accepted('C');
+      await control({ interrupt: 'hang' });
+
+      await finish();
+    });
+    test('late-response-after-stopping', async (t) => {
+      const { finish, start, control, messages, shutdown, status } = await launchHolder(t, {
+        expected: ['A', 'B'],
+        hanging: true,
+        unresolved: true,
+      });
+      const b = start('B');
+      await waitForInput(messages, 'B');
+      const c = start('C').catch((error) => error.message);
+      await control({ interrupt: 'hang' });
+      const stopped = shutdown();
+      await waitForStop(status);
+      await control({ release: ['B'] });
+      await b;
+      const refusal = await c;
+      assert.ok(/stopping/.test(refusal) && !messages().some((m) => m.params?.input?.[0]?.text === 'C'), refusal);
+      assert.ok(
+        await waitFor(() => messages().filter((m) => m.method === 'turn/interrupt').length === 2, {
+          timeoutMs: 3000,
+          stepMs: 10,
+        }),
+        'two interrupts dispatched',
+      );
+      await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+      const holderStatus = await status();
+      assert.ok(holderStatus.busy === true && holderStatus.activeTurns.includes('B'), JSON.stringify(holderStatus));
+      await stopped;
+
+      await finish();
+    });
   });
 
   test('ack-before-terminal-and-trailing-output', async (t) => {

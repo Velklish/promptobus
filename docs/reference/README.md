@@ -33,6 +33,8 @@ The same section describes the keyed-publication diagnostics and the history and
 
 The [installation tests](../../test/install.test.mjs) check that installation preserves the Git index. The [worktree tests](../../test/promptobus-worktree.test.mjs) exercise both `done` and `sweep` against current and legacy registrations. A matching path and branch alone cannot prove that a recreated checkout belongs to the task.
 
+Worker launch uses the first available default branch, checking the local branch before its remote-tracking ref under `origin`. An approver needs the local branch. Cleanup checks both refs so it can recognize work merged upstream while the local branch is behind.
+
 <!-- quote:03-cli.md -->
 Pending lifetime observations remain active work after client revocation.
 The owner refuses shutdown until those observations settle.
@@ -55,7 +57,7 @@ JavaScript and declarations for TypeScript, ESM and CommonJS sources. The
 runtime project includes all three source families under `lib/` and `bin/`,
 including unreferenced modules. See
 [Suite isolation](../guides/contributing.md#suite-isolation) for the separate
-delivery-order and Cursor session-identity checks.
+delivery-order, Cursor session-identity and deferred startup checks.
 
 The POSIX native launch fixture creates its FIFO with `mkfifo` through the
 sealed test `PATH`. Integration preflight checks access to that utility before
