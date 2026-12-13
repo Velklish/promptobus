@@ -715,10 +715,15 @@ test('release guide and workflow retain main/PR coverage and qualify once before
   assert.match(workflow, /push:\s*\n\s*branches: \[main\]/);
   assert.match(workflow, /\n  pull_request:/);
   assert.doesNotMatch(workflow, /\btags:|workflow_dispatch:|gh run list|if:.*success/);
-  assert.match(
-    workflow,
-    /- name: Test\n\s+env:\n\s+TMPDIR: \$\{\{ runner\.temp \}\}\n\s+npm_config_ignore_scripts: 'true'\n\s+run: npm test\n/,
-  );
+  assert.match(workflow, /^ +pool: \[[1-9]\d?\]$/m, 'one pool width for the single required Linux job');
+  const testStep = workflow.split('      - name: Test\n')[1]?.split('\n\n')[0];
+  assert.deepEqual(testStep?.split('\n'), [
+    '        env:',
+    '          TMPDIR: ${{ runner.temp }}',
+    '          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}',
+    "          npm_config_ignore_scripts: 'true'",
+    '        run: npm test',
+  ]);
   assert.equal(workflow.match(/npm_config_ignore_scripts:/g)?.length, 1);
   assert.equal([...workflow.matchAll(/^\s+run: npm test$/gm)].length, 1);
   for (const command of [
