@@ -408,6 +408,8 @@ Installation and hook tests give each project a separate home. Before starting G
 
 The [CLI preview tests](../../test/cli.test.mjs) create one Git repository per initial file layout. Each case copies the committed repository into an absent directory and owns its index, branch and working files.
 
+For preview fixtures, use [`PREVIEW_COMMIT`](../../test/planning-journal.mjs) to commit with `maintenance.auto=false` for that command only. Otherwise Git can remove `.git/objects/maintenance.lock` while a test copies or hashes the repository. The snapshot includes every file under `.git`.
+
 For worktree tests, copy only a pristine standalone repository. Ask Git to register each linked checkout in its own repository. A copied linked checkout can point at the previous repository's administrative directory. Keep both writers in separate processes for the shared exclude lock test. Check the winning patterns with Git as well as the bytes and permissions of the exclude file.
 
 The keyed-publication fixture uses a local repository and fake publishers. Its publisher result file is a fixture artifact. The test drains the lease CLI's stderr and checks its exit outcome, publisher entry and exit stamps, and result-file presence before parsing the file. A zero-wait refusal and a missing executable exercise separate pre-entry failures without waiting for a file.

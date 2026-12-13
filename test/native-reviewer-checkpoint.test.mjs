@@ -17,7 +17,7 @@ import { createStandaloneHost } from '../dist/host-index.js';
 import { planReview } from '../lib/review.js';
 import { runPromptobus } from '../lib/cli.js';
 import { capture } from './console.mjs';
-import { interruptPlanningLink, planningTreeHash } from './planning-journal.mjs';
+import { interruptPlanningLink, planningTreeHash, PREVIEW_COMMIT } from './planning-journal.mjs';
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const subject = { head: '1'.repeat(40), base: '2'.repeat(40), diffSha256: '3'.repeat(64) };
@@ -546,12 +546,17 @@ for (const entry of ['CLI', 'library']) {
     const checkpoint = f.send();
     const repo = path.join(f.home, 'orders');
     mkdirSync(repo);
-    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    const trace = path.join(f.home, 'setup.trace');
+    const env = { ...process.env, GIT_TRACE: trace };
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', env });
     git('init', '-b', 'main');
     const tracked = path.join(repo, 'tracked');
     writeFileSync(tracked, 'before\n');
     git('add', 'tracked');
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+    git(...PREVIEW_COMMIT, 'fixture');
+    const setup = readFileSync(trace, 'utf8');
+    assert.match(setup, /\bgit commit\b/);
+    assert.doesNotMatch(setup, /\bmaintenance run --auto\b/);
     writeFileSync(tracked, 'after\n');
     const host = createStandaloneHost({ cwd: f.home, home: f.home, config: { tools: ['opencode'] } });
     host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
