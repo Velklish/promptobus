@@ -14,7 +14,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        pool: [4]
 
     steps:
       - uses: actions/checkout@v4
@@ -53,23 +52,12 @@ jobs:
       - name: Check source quality
         run: npm run lint
 
-      - name: Restore test timings
-        uses: actions/cache@v6
-        with:
-          path: node_modules/.cache/promptobus-test-ledger.jsonl
-          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-${{ github.sha }}
-          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-pool${{ matrix.pool }}-
-
       - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
+          PROMPTOBUS_TEST_POOL: '4'
           npm_config_ignore_scripts: 'true'
         run: npm test
-
-      - name: Keep recent test timings
-        continue-on-error: true
-        run: node test/ledger.mjs --compact
 
       - name: Publicity audit
         run: npm run audit

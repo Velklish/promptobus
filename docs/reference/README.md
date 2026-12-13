@@ -46,7 +46,7 @@ the changed files directly. The plan reports selected and omitted groups
 and test files, and unknown or shared inputs fall back to the full suite. `--list`
 prints the plan without execution. The runner retains its isolation and nonzero
 exit codes. `npm test`, acceptance gates and CI retain full acceptance coverage.
-The [CI timing cache](../guides/contributing.md#suite-isolation) changes only the order of pooled files.
+The [Linux job](../guides/contributing.md#suite-isolation) runs four files in parallel before the serial group.
 The path mapping and fallback rules are in
 [Local test groups](../guides/contributing.md#local-test-groups).
 
