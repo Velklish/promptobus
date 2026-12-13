@@ -1,4 +1,4 @@
-name: Verify isolated and concurrent fixture handshakes
+name: Check isolated Cursor and teamlead cases on both sources
 
 on:
   push:
@@ -8,23 +8,24 @@ permissions:
   contents: read
 
 jobs:
-  stress:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }}
+  check:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node: [26]
+        revision: [28ab07b153b97507b9935b2868a3eedbef92367b, 7082c0e70cc738c6ac18f0ff33850ae19180f222, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 7082c0e70cc738c6ac18f0ff33850ae19180f222
+          ref: ${{ matrix.revision }}
 
       - name: Verify the tested source
-        run: test "$(git rev-parse HEAD)" = "7082c0e70cc738c6ac18f0ff33850ae19180f222"
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
 
       - uses: actions/setup-node@v4
         with:
@@ -37,95 +38,39 @@ jobs:
           sudo apt-get install -y tmux
           tmux -V
 
-      # The explicit Build below replaces prepare and pretest in this job.
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: npm ci
 
       # The ambient gate asserts that ast-grep is present: without it the gate
       # would go quiet instead of red, which is the failure it exists to prevent.
       - name: Install ast-grep
         run: npm install -g @ast-grep/cli@0.45.3
 
+      # Build is explicit so TypeScript failures are named; npm ci and npm test also
+      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
-      # Pack the built file: dependency without running prepare again.
-      # Rebuild runs the install hooks for native dependencies.
       - name: Install BB integration dependencies
-        run: |
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-
-      - name: Record synthetic Cursor turns with the existing test pool
         env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
+          npm_config_foreground_scripts: 'true'
         run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const path='test/live-hygiene-entrypoint.mjs';
-          let body=fs.readFileSync(path,'utf8');
-          const needle='    assert.equal(signal, null, diagnostic);';
-          if(!body.includes(needle)) throw new Error('test harness moved');
-          body=body.replace(needle, String.raw`
-              if (kind==='mixed' && stage===3) {
-                const trace=cursorStub.readTrace(cursor.home,'worker:live').map(({kind,at,tool,turn,isError,outcome,error,text,sentResultId,released,status})=>{
-                  const msg=String(error || (isError && text) || '');
-                  return {kind,at,tool,turn,isError,outcome,sent:!!sentResultId,released,status,
-                    failure:msg.match(/(?:Cursor fixture HTTP MCP [\w/]+: \d+|Managed lifetime changed after observation|returned fence: \w+|not (?:yet )?(?:registered|a participant)|owner realization|fetch failed|ECONN\w+|not found|refused|Managed operation did not enter its journal|journal is busy: waited \d+ ms|Managed lifetime observation is unavailable|Shared service is stopping|Held by a live process|Who holds it|not in|process.*asynchronous publication)/gi)};
-                });
-                console.log('TRACE-MIXED', JSON.stringify({code,trace}));
-              }
-          `+needle);
-          fs.writeFileSync(path,body);
-          const original=fs.readFileSync('test/live-mixed-hygiene.test.mjs','utf8');
-          const lines=original.split('\n').filter(l=>l.startsWith('import ')||l.includes('a changed personal config'));
-          if(lines.length!==4) throw Error('test case moved');
-          for (let i=1;i<=72;i++) fs.writeFileSync('test/measure-mixed-'+i+'.test.mjs',lines.join('\n')+'\n');
-          JS
-          npm test -- --files measure-mixed-{1..72}.test.mjs
-
-  driver:
-    name: Cursor driver at four workers
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 7082c0e70cc738c6ac18f0ff33850ae19180f222
-      - name: Confirm the source
-        run: test "$(git rev-parse HEAD)" = "7082c0e70cc738c6ac18f0ff33850ae19180f222"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-      - name: Install dependencies and build
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          npm ci --ignore-scripts
-          npm run build
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
+          npm ci --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
-      - name: Check both roles twice alone and four times with concurrent clients
+
+      - name: Replay twice in isolation
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '4'
           npm_config_ignore_scripts: 'true'
         run: |
           status=0
-          files=(promptobus-driver-cursor.test.mjs)
-          for n in 1 2 3 4 5 6; do
-            if [ "$n" = 3 ]; then
-              files+=(promptobus-cursor-wake.test.mjs promptobus-mixed.test.mjs managed-role-launch.test.mjs cursor-admission-wake.test.mjs cursor-http-auth.test.mjs cursor-http-handshake.test.mjs shared-service-native-binding.test.mjs)
-            fi
-            code=0
-            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files "${files[@]}" || code=$?
-            echo "attempt $n exit $code"
-            if [ "$code" != 0 ]; then status=$code; fi
+          for file in promptobus-teamlead.test.mjs promptobus-driver-cursor.test.mjs; do
+            for n in 1 2; do
+              code=0
+              PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$file-$n.jsonl" npm test -- --files "$file" || code=$?
+              echo "$file attempt $n exit $code"
+              if [ "$code" != 0 ]; then status=$code; fi
+            done
           done
           exit "$status"
