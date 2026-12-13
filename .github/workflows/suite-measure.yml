@@ -1,4 +1,4 @@
-name: Trace Windows preview paths
+name: Verify the Windows wrapper and isolate preview Git setup
 on:
   push:
     branches: [pb-522-ci-measure-20261213]
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   preview:
-    name: Windows preview / ${{ matrix.revision }}
+    name: Windows Git setup / ${{ matrix.revision }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        revision: [1f6d7d6ba326e6c6ea333900e26b8847bbcf1806, d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1]
+        revision: [d471bcfe45c80d91e8e0b3aa8fb82e6ca6ffe7c1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,28 +30,44 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build
         run: npm run build
-      - name: Run each entry twice with the runner path and its canonical form
+      - name: Run the Windows command wrapper tests
+        run: node test/exec-async-batch.test.mjs
+      - name: Verify the preview fixture commit and compare isolated Git settings
         run: |
           @'
           import fs from 'node:fs';
           import os from 'node:os';
+          import path from 'node:path';
+          import assert from 'node:assert/strict';
           import {spawnSync} from 'node:child_process';
-          const original = os.tmpdir();
-          const canonical = fs.realpathSync.native(original);
-          console.log(JSON.stringify({original, realpath:fs.realpathSync(original), canonical}));
-          const tests = 'completed reviewer preview reads checkpoints without recovering the store';
-          const env = { ...process.env, TEMP:canonical, TMP:canonical };
-          let failed = false;
-          for (const variant of ['default','canonical']) {
-            for (const prefix of ['', 'CLI ', 'library ']) {
-              for (let n=1;n<=2;n++) {
-                const item=spawnSync(process.execPath,['--test-name-pattern='+prefix+tests, 'test/native-reviewer-checkpoint.test.mjs'],{encoding:'utf8', env:variant==='default'?process.env:env});
-                process.stdout.write(item.stdout+item.stderr);
-                const event={variant, entry:prefix.trim()||'both',n,exit:item.status,signal:item.signal};
-                console.log('preview-replay '+JSON.stringify(event));
-                if (variant==='canonical' && item.status!==0) failed=true;
+          import './test/home.mjs';
+          import { PREVIEW_COMMIT, planningTreeHash } from './test/planning-journal.mjs';
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-timing-'));
+          const repo = path.join(root,'orders');
+          fs.mkdirSync(repo);
+          const trace = path.join(root,'trace.log');
+          const git = (args,extra={}) => spawnSync('git',args,{cwd:repo,encoding:'utf8',env:{...process.env,...extra}});
+          for (const args of [['init','-b','main'],['add','tracked'],[...PREVIEW_COMMIT,'fixture']]) {
+            if (args[0]==='add') fs.writeFileSync(path.join(repo,'tracked'),'before\n');
+            const r=git(args,{GIT_TRACE:trace});
+            assert.equal(r.status,0,r.stderr);
+          }
+          const setup=fs.readFileSync(trace,'utf8');
+          assert.match(setup,/\bgit commit\b/);
+          assert.doesNotMatch(setup,/\bmaintenance run --auto\b/);
+          fs.writeFileSync(path.join(repo,'tracked'),'after\n');
+          const initial=planningTreeHash(repo);
+          for (let n=1;n<=2;n++) {
+            for (const [mode,config] of [['devNull',os.devNull],['missing-file',path.join(root,'absent-global-config')]]) {
+              const r=git(['--no-optional-locks','diff','--no-ext-diff','--no-textconv','HEAD'],{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:config});
+              console.log('preview-control '+JSON.stringify({n,mode,exit:r.status,diagnostic:r.stderr.trim(),diff:r.stdout.includes('+after')}));
+              if (mode==='missing-file') {
+                assert.equal(r.status,0,r.stderr);
+                assert.match(r.stdout,/\+after/);
               }
+              assert.equal(planningTreeHash(repo),initial);
             }
           }
-          process.exitCode=failed?1:0;
+          assert.equal(fs.existsSync(path.join(root,'absent-global-config')),false);
+          console.log('Preview commit, no automatic maintenance, working Git comparison and complete snapshot verified.');
           '@ | node --input-type=module
