@@ -230,9 +230,7 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
     }
     assert.ok(out.includes(`${clean ? '✔' : '✖'} personal ~/.codex/config.toml`), diagnostic);
     if (kind === 'mixed') {
-      const release = trace.findIndex((event) => event.kind === 'release-file' && event.released);
-      const session = trace.findIndex((event) => event.kind === 'mcp-session');
-      assert.ok(release >= 0 && release < session, 'Cursor must wait for spawn before opening its MCP session');
+      assert.ok(cursorStub.initializedAfterRelease(trace), 'Cursor must wait for spawn before opening its MCP session');
       assert.match(out, /✔ step 7: the native reviewer Stop is confirmed/, diagnostic);
       assert.match(out, /✔ step 7: done closed the task and stopped the Cursor worker/, diagnostic);
       if (clean) assert.match(out, /✔ no Cursor processes of the run/, diagnostic);
