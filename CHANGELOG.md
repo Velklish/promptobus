@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Worktree launch stops looking up Git refs once it finds the local default branch. Cleanup still checks both local and remote-tracking refs.
 - CLI preview tests copy independent Git repositories from verified templates. Cursor cleanup tests wait for launch evidence before checking refusal. The bounded Stop test verifies the owned pane before starting its timer.
 - Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
+- Linux CI builds the root package once and reuses recent file timings to start long tests earlier. Every run still checks the full suite.
+- OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
 
 ## [0.40.1] — 2026-12-12
 

@@ -1,6 +1,6 @@
 // Time ledger of `npm test`: one JSON line per file per run and one per run. Not `*.test.mjs` —
 // the runner does not run it. Format and use: contributing.md § Suite isolation.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const LEDGER_ENV = 'PROMPTOBUS_TEST_LEDGER';
@@ -12,10 +12,12 @@ export function ledgerPath(root, env = process.env) {
   return existsSync(modules) ? path.join(modules, '.cache', 'promptobus-test-ledger.jsonl') : null;
 }
 
+const encode = (lines) => lines.map((line) => `${JSON.stringify(line)}\n`).join('');
+
 export function appendLedger(file, lines) {
   if (!lines.length) return;
   mkdirSync(path.dirname(file), { recursive: true });
-  appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  appendFileSync(file, encode(lines));
 }
 
 const isLine = (line) =>
@@ -47,12 +49,25 @@ export function readLedger(file) {
   return { lines, broken };
 }
 
-export function fileMedians(lines, { runs = 8 } = {}) {
+function recentLines(lines, runs = 8) {
   const files = lines.filter((line) => line.kind === 'file');
   const kept = new Set([...new Set(files.map((line) => line.run))].slice(-runs));
+  return lines.filter((line) => kept.has(line.run));
+}
+
+if (import.meta.main && process.argv[2] === '--compact') {
+  const file = ledgerPath(process.cwd());
+  if (file) {
+    const { lines, broken } = readLedger(file);
+    const recent = recentLines(lines);
+    if (broken || recent.length < lines.length) writeFileSync(file, encode(recent));
+  }
+}
+
+export function fileMedians(lines, { runs } = {}) {
   const samples = new Map();
-  for (const line of files) {
-    if (!kept.has(line.run) || line.outcome !== 'pass') continue;
+  for (const line of recentLines(lines, runs)) {
+    if (line.kind !== 'file' || line.outcome !== 'pass') continue;
     samples.set(line.file, [...(samples.get(line.file) ?? []), line.ms]);
   }
   return new Map(

@@ -295,6 +295,9 @@ A lifted Promptobus worktree installs root dependencies, not this separately
 locked package. After the root build, run `npm --prefix integrations/bb ci --no-audit --no-fund`
 from that worktree's root before running `check`, `skills:check`, `test` or `build` here.
 
+The [Linux job](../../docs/guides/contributing.md#source-quality) reuses the root build
+and runs the native dependency hooks separately.
+
 From the repository root, install and build the source package:
 
 ```sh

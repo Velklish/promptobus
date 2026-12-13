@@ -1,4 +1,4 @@
-name: Test suite timing
+name: OpenCode cleanup timing
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        revision: [d2901fc2b2480e1fde5d8aeed04f772bd56d3bbc, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
+        revision: [1f6d7d6ba326e6c6ea333900e26b8847bbcf1806, d2901fc2b2480e1fde5d8aeed04f772bd56d3bbc, 38675ca97a053c53df8f292d3e6f0998e5de44ce]
 
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +58,55 @@ jobs:
           npm ci --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
+      - name: Reproduce a terminated child pending collection
+        env:
+          TMPDIR: ${{ runner.temp }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path('test/promptobus-opencode-cleanup.test.mjs').read_text()
+          needle="await reapHolder(successor.pid, { identity: successor.ownedIdentity });"
+          assert src.count(needle) == 1
+          body="""await reapHolder(successor.pid, {
+                identity: successor.ownedIdentity,
+                perform(send) {
+                  send();
+                  const edge = Date.now() + 2000;
+                  while (processState(successor.ownedIdentity) === 'alive' && Date.now() < edge) {}
+                  const state = processState(successor.ownedIdentity);
+                  console.log('state=' + state, 'pidAlive=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
+                  assert.equal(state, 'dead');
+                  assert.equal(pidAlive(successor.pid), true, 'expected a dead process still awaiting collection');
+                }
+              });"""
+          src=src.replace(needle,body).replace("import { processIdentity }", "import { processIdentity, processState }")
+          src=src.replace('assert.equal(pidAlive(successor.pid), false);',"""console.log('result=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
+              assert.equal(pidAlive(successor.pid), false);""")
+          restore="    files(original).forEach("
+          assert src.count(restore)==1
+          src=src.replace(restore,"""    console.log('before restore: pidAlive=' + pidAlive(successor.pid), 'signal=' + successor.signalCode);
+              assert.equal(pidAlive(successor.pid), false, 'successor must be collected before restoring the old record');
+          """ + restore)
+          import sys
+          Path(sys.argv[1] if len(sys.argv)>1 else 'test/timing-controlled.mjs').write_text(src)
+          PY
+          result=0
+          node --test-name-pattern='^done preserves a replacement during native cleanup' test/timing-controlled.mjs > "$RUNNER_TEMP/controlled.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/controlled.log"
+          grep -F 'state=dead pidAlive=true signal=null' "$RUNNER_TEMP/controlled.log"
+          if [ "$REVISION" = "38675ca97a053c53df8f292d3e6f0998e5de44ce" ]; then
+            grep -F 'before restore: pidAlive=false signal=SIGTERM' "$RUNNER_TEMP/controlled.log"
+            test "$result" = 0
+          else
+            grep -F 'before restore: pidAlive=true signal=null' "$RUNNER_TEMP/controlled.log"
+            grep -F 'successor must be collected before restoring the old record' "$RUNNER_TEMP/controlled.log"
+            test "$result" = 1
+          fi
+          echo "Controlled case exit $result"
+
       - name: Replay twice in isolation
+        if: matrix.revision == '38675ca97a053c53df8f292d3e6f0998e5de44ce'
         env:
           TMPDIR: ${{ runner.temp }}
           PROMPTOBUS_TEST_POOL: '6'
