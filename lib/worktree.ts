@@ -43,12 +43,12 @@ const out = (r: SpawnSyncReturns<string>) => (r.status === 0 ? (r.stdout ?? '').
 const gitWhy = (r: SpawnSyncReturns<string>) =>
   (r.stderr ?? '').trim().split('\n').filter(Boolean).pop() || r.error?.message || 'git did not explain';
 
-// Default-branch refs in preference order: local, then origin. Existing ones only, and the
-// order is one for all consumers — there must not be a second copy of this ladder.
-export function defaultRefs(repoAbs: string, def: string | null | undefined) {
-  return [def, def && `origin/${def}`]
-    .filter((r): r is string => Boolean(r))
-    .filter((r) => out(git(repoAbs, 'rev-parse', '--verify', '--quiet', r)) !== null);
+// Launch takes the first match. Cleanup needs both refs when local and origin have diverged.
+export function* defaultRefs(repoAbs: string, def: string | null | undefined) {
+  if (!def) return;
+  for (const ref of [def, `origin/${def}`]) {
+    if (git(repoAbs, 'rev-parse', '--verify', '--quiet', ref).status === 0) yield ref;
+  }
 }
 
 // Branch the worktree is on now. null — no directory, git is silent, or HEAD is detached.
@@ -85,7 +85,7 @@ export function inspectWorktree(
   const dirty = out(git(worktreePath, 'status', '--porcelain'));
   // Compare against BOTH default branches: work merged into origin with a stale local
   // master would otherwise hold the directory as unclaimed.
-  const refs = defaultRefs(repoAbs, def);
+  const refs = [...defaultRefs(repoAbs, def)];
   const counts = branch
     ? refs.map((r) => ({ ref: r, n: out(git(repoAbs, 'rev-list', '--count', `${r}..${branch}`)) }))
     : [];

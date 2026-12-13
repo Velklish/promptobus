@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { makeSandbox, stubCommand, writeHostConfig } from './sandbox.mjs';
+import { makeSandbox, stubOutput, writeHostConfig } from './sandbox.mjs';
 import { spawnSync } from 'node:child_process';
 import { spawn as spawnParticipant } from '../lib/spawn.js';
 import { expectFail, quiet } from './console.mjs';
@@ -224,7 +224,7 @@ for (const winner of ['close', 'reservation']) {
     const brief = path.join(f.root, 'brief.md');
     writeFileSync(brief, 'Do not execute model work.\n');
     const bin = path.join(f.root, 'bin');
-    stubCommand(bin, 'codex', "process.stdout.write('codex-cli 0.163.0\\n');");
+    stubOutput(bin, 'codex', 'codex-cli 0.163.0\n');
     let closeAttempt,
       resources = 0;
     const host = {

@@ -5,6 +5,18 @@ import path from 'node:path';
 import { openEngine } from '../dist/index.js';
 import { participantRecord } from '../lib/store.js';
 
+// A detached maintenance job can remove objects/maintenance.lock during the full checkout hash.
+export const PREVIEW_COMMIT = [
+  '-c',
+  'maintenance.auto=false',
+  '-c',
+  'user.name=Fixture',
+  '-c',
+  'user.email=fixture@example.test',
+  'commit',
+  '-m',
+];
+
 export function planningJournal(home, root, { pending = true, owner = participantRecord('orchestrator') } = {}) {
   const options = { home, policy: () => ({ allow: true }), recover: false };
   const engine = openEngine(options);

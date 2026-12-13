@@ -33,19 +33,37 @@ const { HostResolveError } = await import('../dist/host.js');
 const { COMMANDS, helpText, runPromptobus } = await import('../lib/cli.js');
 const { REGISTRY } = await import('../lib/drivers.js');
 const { createStandaloneHost } = await import('../dist/host-index.js');
-const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+const { planningJournal, planningTreeHash, PREVIEW_COMMIT } = await import('./planning-journal.mjs');
 
 const { openLaunchStore } = await import('../lib/spawn.js');
 const { planReport } = await import('../lib/report.js');
 const { planReview } = await import('../lib/review.js');
 const { planApprover } = await import('../lib/approver.js');
 const { participantOf, participantRecord } = await import('../lib/store.js');
-const { stubCommand, writeHostConfig } = await import('./sandbox.mjs');
+const { makeSandbox, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
 const { brokenMessagesDir, intentFile, intentsDir, messagesDir } = await import('../dist/bus/layout.js');
 const { commitIntent, newMessage } = await import('../dist/bus/messages.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');
+
+test('version aliases work without loading the CLI or resolving a workspace', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-version-'));
+  try {
+    mkdirSync(path.join(dir, 'bin'));
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', version: '4.5.6' }));
+    const entry = path.join(dir, 'bin', 'promptobus.js');
+    fs.copyFileSync(path.join(here, '..', 'bin', 'promptobus.js'), entry);
+    for (const flag of ['--version', '-v']) {
+      const result = spawnSync(process.execPath, [entry, flag], { cwd: dir, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, 'promptobus 4.5.6\n');
+      assert.equal(result.stderr, '');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function collect() {
   const chunks = [];
@@ -249,6 +267,41 @@ for (const stage of ['before', 'after']) {
   });
 }
 
+const previewSeeds = new Map();
+
+function copyPreviewRepo(repo, filename) {
+  let seed = previewSeeds.get(filename);
+  if (!seed) {
+    seed = makeSandbox('promptobus-test-preview-template-');
+    const git = (...args) => execFileSync('git', args, { cwd: seed, stdio: 'pipe', encoding: 'utf8' }).trim();
+    git('init', '-b', 'main');
+    writeFileSync(path.join(seed, filename), 'fixture\n');
+    git('add', filename);
+    git(...PREVIEW_COMMIT, 'fixture');
+    assert.match(git('rev-parse', 'HEAD'), /^[0-9a-f]{40,64}$/);
+    assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
+    previewSeeds.set(filename, seed);
+  }
+  assert.equal(fs.lstatSync(repo, { throwIfNoEntry: false }), undefined);
+  fs.cpSync(seed, repo, { recursive: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE });
+  return path.join(repo, filename);
+}
+
+test('preview repositories isolate the index, branch and working files', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-preview-copies-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const a = path.join(root, 'a');
+  const b = path.join(root, 'b');
+  const name = 'fixture.txt';
+  const first = copyPreviewRepo(a, name);
+  const second = copyPreviewRepo(b, name);
+  writeFileSync(first, 'only in a\n');
+  execFileSync('git', ['add', name], { cwd: a });
+  execFileSync('git', ['branch', '-m', 'renamed'], { cwd: a });
+  assert.equal(readFileSync(second, 'utf8'), 'fixture\n');
+  assert.equal(execFileSync('git', ['status', '--porcelain', '--branch'], { cwd: b, encoding: 'utf8' }), '## main\n');
+});
+
 for (const pending of [true, false]) {
   for (const command of ['spawn', 'step', 'review', 'report', 'lead']) {
     test(`${command} CLI dry-run reads ${pending ? 'an interrupted' : 'a clean'} journal without recovery or writes`, async (t) => {
@@ -257,13 +310,7 @@ for (const pending of [true, false]) {
       const home = path.join(root, '.promptobus');
       const engine = planningJournal(home, planTask, { pending });
       const repo = path.join(root, 'repo');
-      mkdirSync(repo);
-      const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
-      git('init', '-b', 'main');
-      const tracked = path.join(repo, 'tracked.txt');
-      writeFileSync(tracked, 'fixture\n');
-      git('add', 'tracked.txt');
-      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+      const tracked = copyPreviewRepo(repo, 'tracked.txt');
       utimesSync(tracked, 0, 0);
       const brief = path.join(root, 'brief.md');
       writeFileSync(brief, '# Planning fixture\n');
@@ -312,26 +359,60 @@ for (const pending of [true, false]) {
       assert.equal(engine.readTask(planTask).participants.length, 1);
 
       if (pending) {
-        const reject = (argv, reason) => {
-          const result = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...argv], {
+        const env = { ...process.env, PROMPTOBUS_HOME: home, PROMPTOBUS_SERVICE_HOME: path.join(root, 'service') };
+        const ambiguity = spawnSync(
+          process.execPath,
+          [path.join(here, '..', 'bin', 'promptobus.js'), ...args.slice(0, -2)],
+          {
             cwd: root,
-            env: { ...process.env, PROMPTOBUS_HOME: home, PROMPTOBUS_SERVICE_HOME: path.join(root, 'service') },
+            env,
             encoding: 'utf8',
+          },
+        );
+        assert.equal(ambiguity.status, 1, ambiguity.stderr);
+        assert.match(ambiguity.stderr, /Multiple harnesses are eligible.*--harness/);
+        assert.match(ambiguity.stderr, /codex/);
+        assert.match(ambiguity.stderr, shared ? /opencode/ : /claude/);
+        assert.doesNotMatch(ambiguity.stderr, /bus recovery/);
+        assert.equal(
+          planningTreeHash(root),
+          before,
+          'ambiguity changed the checkout or recovered the interrupted link',
+        );
+
+        const refusalHost = createStandaloneHost({ cwd: root, home, version: host.version });
+        const reject = async (argv, reason) => {
+          const stop = new Error('CLI exited');
+          const diagnostics = [];
+          const record = (line) => diagnostics.push(line);
+          const warn = t.mock.method(console, 'warn', record);
+          const error = t.mock.method(console, 'error', record);
+          let refusal;
+          const exit = t.mock.method(process, 'exit', (code) => {
+            // The CLI can catch the mock's throw and call fail again. A real exit ends at the first call.
+            refusal ??= { code, err: diagnostics.join('\n') };
+            throw stop;
           });
-          assert.equal(result.status, 1, result.stderr);
-          assert.match(result.stderr, reason);
-          assert.doesNotMatch(result.stderr, /bus recovery/);
-          assert.equal(
-            planningTreeHash(root),
-            before,
-            'refusal changed the checkout or recovered the interrupted link',
-          );
-          return result.stderr;
+          try {
+            await assert.rejects(
+              () => runPromptobus(argv, { host: refusalHost, cwd: root, env }),
+              (e) => e === stop,
+            );
+            assert.equal(refusal.code, 1, refusal.err);
+            assert.match(refusal.err, reason);
+            assert.doesNotMatch(refusal.err, /bus recovery/);
+            assert.equal(
+              planningTreeHash(root),
+              before,
+              'refusal changed the checkout or recovered the interrupted link',
+            );
+          } finally {
+            exit.mock.restore();
+            error.mock.restore();
+            warn.mock.restore();
+          }
         };
-        const ambiguity = reject(args.slice(0, -2), /Multiple harnesses are eligible.*--harness/);
-        assert.match(ambiguity, /codex/);
-        assert.match(ambiguity, shared ? /opencode/ : /claude/);
-        reject(
+        await reject(
           [...args.slice(0, -1), 'cursor'],
           command === 'lead'
             ? /managed root lead supports only|not supported for orchestrator/
@@ -339,8 +420,8 @@ for (const pending of [true, false]) {
               ? /ADR-024/
               : /not declared/,
         );
-        reject([...args.slice(0, -1), ''], /non-empty harness id/);
-        if (command === 'report') reject([...args, '--question', 'test'], /cannot use launch options/);
+        await reject([...args.slice(0, -1), ''], /non-empty harness id/);
+        if (command === 'report') await reject([...args, '--question', 'test'], /cannot use launch options/);
         await capture(async () => {
           assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);
         });
@@ -357,14 +438,8 @@ function launchPreviewFixture(t, tools = ['claude']) {
   const home = path.join(root, '.promptobus');
   const repo = path.join(root, 'repo');
   const brief = path.join(root, 'brief.md');
-  mkdirSync(repo);
   writeHostConfig(root, { tools });
-  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
-  git('init', '-b', 'main');
-  const file = path.join(repo, 'fixture.txt');
-  writeFileSync(file, 'fixture\n');
-  git('add', 'fixture.txt');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  const file = copyPreviewRepo(repo, 'fixture.txt');
   writeFileSync(file, 'edited fixture\n');
   writeFileSync(brief, '# Preview fixture\n');
   const engine = planningJournal(home, planTask, { pending: false });
@@ -736,8 +811,7 @@ test('review preview keeps system and user sources, worktree nesting and index f
   mkdirSync(nested);
   process.env.XDG_CONFIG_HOME = xdg;
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
-  const commit = () =>
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attrs fixture');
+  const commit = () => git(...PREVIEW_COMMIT, 'attrs fixture');
   const file = 'sub/fixture.txt';
   const nestedAttributes = path.join(nested, '.gitattributes');
   writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\n');
@@ -803,7 +877,7 @@ test('review preview pins Git attribute tree selectors before isolating refs', (
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
   writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt -text\n');
   git('add', '.gitattributes');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attr source');
+  git(...PREVIEW_COMMIT, 'attr source');
   writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt text\n');
   writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\r\n');
   git('config', 'core.autocrlf', 'true');
@@ -928,7 +1002,7 @@ test('filter-free review preview reads a SHA-256 linked worktree and split index
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   writeFileSync(path.join(repo, 'tracked.txt'), 'original\n');
   git('add', 'tracked.txt');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  git(...PREVIEW_COMMIT, 'fixture');
   git('worktree', 'add', '-b', 'linked', checkout);
   execFileSync('git', ['update-index', '--split-index'], { cwd: checkout, stdio: 'pipe' });
   writeFileSync(path.join(checkout, 'tracked.txt'), 'modified in linked worktree\n');
@@ -948,7 +1022,7 @@ function partialClone(t) {
   const base = git(source, 'rev-parse', 'HEAD');
   const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
   git(source, 'add', 'fixture.txt');
-  git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
+  git(source, ...PREVIEW_COMMIT, 'edited');
   const checkout = path.join(root, 'partial');
   git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
   git(checkout, 'checkout', '-q', 'HEAD');

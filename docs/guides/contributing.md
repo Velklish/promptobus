@@ -19,6 +19,8 @@ Both integrations have their own lockfiles. The main integration also resolves t
 
 ## Source quality
 
+The [Linux job](../../.github/workflows/ci.yml) builds the root package once in the named `Build` step. Its root install skips `prepare`. The BB install packs that build with `--ignore-scripts` and runs `npm rebuild --prefix integrations/bb` to install native dependencies. Only the `Test` step sets `npm_config_ignore_scripts` so `npm test` runs the full suite without repeating `pretest`. Keep the ordinary install and test commands locally.
+
 - `npm run lint:code` runs Oxlint on JavaScript and TypeScript, then runs the Promise rules with type information on TypeScript. Use `void` only when the asynchronous operation handles its own failure. Use `_` for an intentionally unused callback argument.
 - `npm run lint:unused` runs Knip on a temporary copy of the working sources. The copy includes new files and uses source equivalents for imports from `dist` and the BB test build. Package exports and manifest or host-launched commands are entry points. An export used in its own module counts as used. The import-scanner trap fixtures contain deliberate broken imports and are excluded from these checks. Other test sources count as usage.
 - `npm run format` writes JavaScript and TypeScript in the repository format. `npm run format:check` verifies the format without writing. Import order and embedded fixture strings follow the authored source.
@@ -348,7 +350,11 @@ The mapping in [test/groups.mjs](../../test/groups.mjs) is deliberately small:
 | `lifecycle` | Stop and retirement, lead lifecycle, adapter boundary, scenario and documentation contract files listed in `test/groups.mjs` |
 | `integration` | Every other discovered test, including CLI and source/documentation checks |
 
-A changed test selects its whole group; an integration test also selects lifecycle.
+For an edit to an ordinary integration test, the plan lists that file under
+`focusedFiles`. Run these files alongside any groups selected by other inputs.
+`omittedGroups` lists groups that will not run in full. An edit to a test in a
+named subsystem selects its whole group. Changes to lifecycle consumers in
+the integration group keep both integration and lifecycle coverage.
 `lib/stop.ts`, `lib/codex-retire.ts` and `lib/lead.ts` (and their emitted JavaScript)
 select lifecycle: Stop and retirement affect lead recovery, while lead recovery and
 the adapter boundary are checked alongside neighbouring scenarios and documentation.
@@ -364,7 +370,7 @@ and reviewer-file tests do not load those modules. This is an explicit conservat
 map, not an automatically inferred dependency graph.
 
 A change to `test/codex-stop-receipt.mjs` selects both `integration` and `lifecycle` to cover `native-lifecycle-closure`, `native-teamlead-stop` and `shared-service-stop-retirement`.
-The six `LIFECYCLE_CONSUMERS` also run with `lifecycle` because they call `lead`, `planLead` or `stop` directly. Editing one of these files still selects its whole `integration` group.
+The six `LIFECYCLE_CONSUMERS` also run with `lifecycle` because they call `lead`, `planLead` or `stop` directly. Editing one of these files selects both groups.
 
 Every other path requires the full suite: unmapped production, shared protocol or
 transport, fixtures, test helpers, runner or selection map, scripts, configuration,
@@ -400,6 +406,10 @@ tasks of that session and verifies that a different owner's task stays unchanged
 
 Installation and hook tests give each project a separate home. Before starting Git, the installation and worktree fixtures clear inherited repository, worktree, index and object directory overrides. The installation test stages a real commit and compares the index bytes before and after installation.
 
+The [CLI preview tests](../../test/cli.test.mjs) create one Git repository per initial file layout. Each case copies the committed repository into an absent directory and owns its index, branch and working files.
+
+For preview fixtures, use [`PREVIEW_COMMIT`](../../test/planning-journal.mjs) to commit with `maintenance.auto=false` for that command only. Otherwise Git can remove `.git/objects/maintenance.lock` while a test copies or hashes the repository. The snapshot includes every file under `.git`.
+
 For worktree tests, copy only a pristine standalone repository. Ask Git to register each linked checkout in its own repository. A copied linked checkout can point at the previous repository's administrative directory. Keep both writers in separate processes for the shared exclude lock test. Check the winning patterns with Git as well as the bytes and permissions of the exclude file.
 
 The keyed-publication fixture uses a local repository and fake publishers. Its publisher result file is a fixture artifact. The test drains the lease CLI's stderr and checks its exit outcome, publisher entry and exit stamps, and result-file presence before parsing the file. A zero-wait refusal and a missing executable exercise separate pre-entry failures without waiting for a file.
@@ -415,6 +425,13 @@ The review inventory fixture checks both the number of returned paths and a byte
 The full orchestration fixture consumes the first result through MCP before checking its durable receipt. It also checks the committed worker edit and waits for a real stall heartbeat. The abort fixture holds a postcard connection through native stop and checks for zero MCP dispatch.
 
 The native Teamlead Stop suite reuses one real workspace service. Each case creates a distinct parent and uses a distinct teamlead slug; relifts within a case reuse that case's slug. The service still goes through the owned fixture's shutdown check at exit.
+
+After the native start hook, the bundled Cursor stub waits for the owner
+to bind the same client and chat before opening its first HTTP session.
+The [driver tests](../../test/promptobus-driver-cursor.test.mjs) check this
+order for the worker and reviewer. The [Cursor HTTP test](../../test/cursor-http-auth.test.mjs)
+also opens a session with a pending binding. Initialization succeeds, but a
+task read must return HTTP 403 until the owner binds the client.
 
 The Cursor fixture client (`openHttpBus` in
 [test/harness-cursor.mjs](../../test/harness-cursor.mjs)) retries one identical
@@ -450,6 +467,57 @@ The BB owner, Codex mock and native-store fixtures wait for discovery, a reply o
 
 The shared warden observation fixture replaces the record atomically, as the runtime does. It keeps a link to the original inode to prove that the restored record has identical bytes but a different revision, even if both writes share one filesystem timestamp.
 
+The process pool runs both orchestration loops and the Cursor wake test.
+They check delivery, session identity and event order with bounded waits.
+The Claude loop still requires a silent-turn report from a real warden heartbeat.
+For both the permission dialog and the usage limit, the session can report
+the stall before the warden records delivery. Before advancing, the loop
+requires the expected stall, zero unread messages and a delivery timestamp
+newer than the send. The same step deadline covers all three checks.
+
+Mixed startup, standalone Codex exec and policy checks, and
+[deferred Claude startup](../../test/integration/service/standalone-root-startup.test.mjs)
+run in separate homes in the pool. The deferred startup fixture checks the
+launcher's ready receipt before release. Its missing receipt and stalled launcher
+controls start their short timers only after the launcher reports the corresponding
+state. It verifies guard exit by EOF and checks that publishing a new binding
+preserves an earlier generation in the same store.
+
+Stop deadlines and native hook contention stay in the serial group. The standalone
+header fixture runs up to three readers together and waits for each group before
+replacing credentials or publishing a competing launch.
+
+The [Cursor Stop fixture](../../test/cursor-stop-bounded.test.mjs) verifies that
+the test server lists the expected pane PID, chat ID and workspace hash before
+timing the fallback. Stop reads the native state again within its own 1500 ms
+load-scaled deadline. The readiness result never supplies a Stop decision.
+For the two fallback cases the shell launcher records the native refusal and
+exits with code 1. This keeps Node startup out of the fixed refusal while
+the fixture still checks the fallback process and its effects on the pane.
+
+The [teamlead test](../../test/promptobus-teamlead.test.mjs) follows the child
+ID recorded in the root journal after launch. A preview generates its own
+timestamp and can name a different child when the second changes.
+The [Cursor cleanup test](../../test/promptobus-driver-cursor.test.mjs) reads
+each tool child's PID, parent PID and command in one `ps` snapshot. It checks
+only children of the recorded pane. Detached workers still require the session
+marker in their environment. The environment query includes the test process
+as a live control, so it can confirm an empty set when every candidate has
+exited. A failed query or missing control fails the test.
+
+The Cursor cleanup fixture waits for both the native start and the persist receipt
+before testing a foreign session name or an existing chat ID. It checks both
+observations against the pane and still requires the fixture to stop its own pane.
+In the Claude admission fixture, prompt and tool hooks read invalid input on
+independent pipes. Codex shutdown tests overlap requests only for separate
+holders with their own app-servers and homes. Driver Stop tests that change
+the process environment run separately.
+
+Managed launch fixtures revoke grants before stopping their service.
+[Fixture shutdown](../../test/stop-test-service.mjs) retries only while the
+last observations settle. It starts no new attempt after five seconds. A
+live client, a warden task or another request still fails cleanup.
+
 The Claude loop selects Claude for both roles. The mixed loop selects a Cursor
 worker and a Codex reviewer. Both use the same named assertions in
 [`scenario.mjs`](../../test/scenario.mjs). The live canary receives those
@@ -464,6 +532,15 @@ personal config and verifies retention. Unreadable baselines fail before
 sandbox creation. Other final observation faults interrupt the script at
 worker spawn after warden startup. Each case requires the specific failure
 and retention in addition to the nonzero exit.
+
+The Cursor worker in these scenarios and the Codex worker in the single-driver
+hygiene suite wait for a successful `spawn` exit before opening the MCP session.
+This keeps initialization and the first send clear of the launcher's journal
+updates. The Cursor trace must show the release before the MCP session.
+The Codex trace must show the release before a successful first send.
+The [mixed SIGTERM tests](../../test/live-mixed-stand.test.mjs) use a
+separate release file for each launch in their shared Cursor home.
+A launch that stops before the first turn leaves no stale wait for the next run.
 
 The E2E scenario waits for persisted notification health within its existing
 step deadline. A socket postcard receipt can precede the end of the warden
@@ -619,7 +696,9 @@ An unstubbed Cursor `tmux` lookup exercises the "not found in PATH" refusal.
 
 Owned process fixtures publish JSON readiness with a same-directory atomic rename. The incomplete-write barrier in [root-process.test.mjs](../../test/root-process.test.mjs) checks that readiness stays hidden until the complete packet is published.
 
-CI runs `npm test` with the job-owned `runner.temp` as `TMPDIR`; local acceptance uses a canonical temporary root. This makes fixture setup explicit while tests retain their own link and alias cases. Product compatibility with arbitrary root aliases remains a separate boundary.
+CI runs `npm test` with the job-owned `runner.temp` as `TMPDIR`. Local acceptance uses a canonical temporary root. This makes fixture setup explicit while tests retain their own link and alias cases. Product compatibility with arbitrary root aliases remains a separate boundary.
+
+The Linux job sets `PROMPTOBUS_TEST_POOL` to 4. On four-core GitHub runners, four files in parallel finished the full suite faster than two, five or six. The serial group still runs alone after the pool.
 
 **The environment is closed the same way: a suite file inherits a list of names, not everything minus a list.** The runner builds each file's environment from `INHERITED_VARS` in [test/hygiene.mjs](../../test/hygiene.mjs) — locale, terminal, time zone, the OS user, the temp directory, the Windows system names and `PROMPTOBUS_DOCS_REV` — and `RUN_VARS`, the names the run issues itself: home, the sealed `PATH`, the Claude config directory, the warden switch and the run's three traces, the lease directory, the Cursor install list and the seal marker `PROMPTOBUS_TEST_PATH_SEAL`, which lets a nested apply keep the built seal instead of building a second. Every other ambient name is dropped, and [test/home.mjs](../../test/home.mjs) applies the same filter at module load, so a file run by hand is covered too. The session that starts `npm test` carries whatever its host and its harness put there, and a list of names to drop covers only the names someone has already found. A tool's location — `GIT_DIR`, `npm_config_userconfig` — and a credential get past such a list the same way. [test/runner.test.mjs](../../test/runner.test.mjs) starts a runner copy with names no list knows — a fictional service's lever and home, a product location override, two tools' locations — and requires that a suite file sees none of them, sees no name off the two lists, and still sees the inherited `TZ`; without that last check an emptied environment would pass as a closed one. macOS writes `__CF_USER_TEXT_ENCODING` into every process it starts, whatever the parent passed, so that name is on the list. A name is added with the reason its value cannot point at a person's state, written beside it. A consumer whose own suite calls its own hooks or services asserts there which of its variables those must not inherit: this suite drops such a variable because no list names it, not because it knows the variable.
 
@@ -648,6 +727,10 @@ A child that detaches into its own group survives that signal. This includes
 the warden, the Codex holder and long-lived stands. Detached files rely on
 the runner to relay terminal signals. If the runner dies, the watchdog still
 requires a responsive event loop.
+
+The [OpenCode cleanup fixture](../../test/promptobus-opencode-cleanup.test.mjs)
+waits for the replacement child's `exit` event before restoring the old record.
+The OS can report a zombie as dead while the PID still exists.
 
 Two further run-level gates at the tail of [test/run.mjs](../../test/run.mjs) watch what a run may LIFT, and they are mirror images. A warden may not be auto-lifted at all, so that gate judges the ACT: the lift point appends a line to the run's warden trace, and any line is a failure. A Codex holder is started on purpose — the Codex file lifts real participants — so its gate judges the MOMENT: the driver appends the pid and the session file at every holder start, and the tail refuses a holder still alive when the run ends, matching the pid against the session file in its live argv because the system reuses process numbers. A holder reaps itself once its session record goes, and the record goes with the run directory, so a red gate means a holder was still holding a live session. Neither gate kills anything; both name what is left.
 
@@ -928,7 +1011,7 @@ Both Codex live scripts refuse an unavailable config or process baseline before 
 
 A review round in `live-mixed.mjs` is answered by the reviewer's next result that was not in the orchestrator's mailbox before the round, and a separate verdict requires that result to name the round's diff file. In `live-cursor.mjs` the review subject carries its own marker, the round's diff file has to carry it, and the reviewer's report has to name that diff file. Persist-session and process verdicts refuse when `tmux` or `ps` cannot be read, rather than reading an empty list, and `live-cursor.mjs` and `live-mixed.mjs` exit 1 with the reason before they raise anything when the `tmux` list cannot be read at start.
 
-What the suite proves about these scripts without a harness: `test/live-codex-stand.test.mjs` refuses a model the stub catalog does not know and a catalog the stub cannot read, with nothing raised, drives `live-codex.mjs` whole against the stub `codex app-server` on a model the catalog knows, then cuts a third run off after the participant is up: the verdict is the child's own — the stop's note read off the stream's line, and a pre-exit sample of the holder and app-server taken while the sandbox still existed — while the parent observes only after the holder's record watch, as insurance. `test/live-mixed-stand.test.mjs` refuses `live-mixed.mjs` on an unknown reviewer model before the Cursor worker is raised, cuts a started run off after both participants are up — each stop's note read off that participant's own line, both gone in the child's pre-exit sample, the parent's insurance view polled for up to 6 s, past the holder's record watch — and gives a third run a worker whose `agent persist stop` sleeps a minute past every budget: the run must still end inside the awaited-cleanup bound, with both stops and the warden attempted. `test/codex-models.test.mjs` reads the catalog from the owner home the lift authenticates from, on distinct owner and ambient homes with distinct catalogs. `test/live-abort.test.mjs` sends real signals to a fixture that raises a sandbox before its cleanup, covers the awaited cleanup with and without the sandbox signal cleanup, runs every script with `--help` and an unknown flag, and pins by source the fixes no stand reaches. It also releases a queued postcard while native stop is held: normal control dispatches the mailbox/body/answer flow and edits the worker note; abort must dispatch no MCP call and leave that note absent. `test/live-verdicts.test.mjs` covers the sweep, the `tmux` and review verdicts and the config hash on fixtures, and `test/scenario-identity.test.mjs` covers task identity for two runs in one UTC minute. `test/live-e2e-abort.test.mjs` drives E2E against a stub through interruption. The Cursor cleanup stand runs the entrypoint against fake native tools. The hygiene stand completes both mixed review rounds with fake providers. Live runs exercise the installed binaries.
+What the suite proves about these scripts without a harness: `test/live-codex-stand.test.mjs` refuses a model the stub catalog does not know and a catalog the stub cannot read, with nothing raised, drives `live-codex.mjs` whole against the stub `codex app-server` on a model the catalog knows, then cuts a third run off after the participant is up: the verdict is the child's own — the stop's note read off the stream's line, and a pre-exit sample of the holder and app-server taken while the sandbox still existed — while the parent observes only after the holder's record watch, as insurance. `test/integration/live/mixed-startup.test.mjs` checks refusal of an unknown reviewer model before the Cursor worker is raised and interrupts warden startup with valid and malformed seats. `test/live-mixed-stand.test.mjs` cuts a started run off after both participants are up — each stop's note read off that participant's own line, both gone in the child's pre-exit sample, the parent's insurance view polled for up to 6 s, past the holder's record watch — and gives another run a worker whose `agent persist stop` sleeps a minute past every budget: the run must still end inside the awaited-cleanup bound, with both stops and the warden attempted. `test/codex-models.test.mjs` reads the catalog from the owner home the lift authenticates from, on distinct owner and ambient homes with distinct catalogs. `test/live-abort.test.mjs` sends real signals to a fixture that raises a sandbox before its cleanup, covers the awaited cleanup with and without the sandbox signal cleanup, runs every script with `--help` and an unknown flag, and pins by source the fixes no stand reaches. It also releases a queued postcard while native stop is held: normal control dispatches the mailbox/body/answer flow and edits the worker note; abort must dispatch no MCP call and leave that note absent. `test/live-verdicts.test.mjs` covers the sweep, the `tmux` and review verdicts and the config hash on fixtures, and `test/scenario-identity.test.mjs` covers task identity for two runs in one UTC minute. `test/live-e2e-abort.test.mjs` drives E2E against a stub through interruption. The Cursor cleanup stand runs the entrypoint against fake native tools. The hygiene stand completes both mixed review rounds with fake providers. Live runs exercise the installed binaries.
 
 ## Inline comments, and moving one into the documentation
 

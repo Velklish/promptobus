@@ -9,7 +9,6 @@ if (!Number.isInteger(nodeMajor) || nodeMajor < 26) {
   );
   process.exit(1);
 }
-const { runPromptobus } = await import('../lib/cli.js');
 
 const pkg: { version: string } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const argv = process.argv.slice(2);
@@ -25,14 +24,7 @@ function helpHost() {
 
 function isHelpish(args: readonly string[]) {
   const first = args[0];
-  return (
-    first === undefined ||
-    first === 'help' ||
-    first === '--help' ||
-    first === '-h' ||
-    first === '--version' ||
-    first === '-v'
-  );
+  return first === undefined || first === 'help' || first === '--help' || first === '-h';
 }
 
 async function loadHost(cwd = process.cwd()) {
@@ -47,13 +39,19 @@ async function loadHost(cwd = process.cwd()) {
   });
 }
 
-const host = isHelpish(argv) ? helpHost() : await loadHost();
-const code = await runPromptobus(argv, {
-  host,
-  cwd: process.cwd(),
-  env: process.env,
-  input: process.stdin,
-  output: process.stdout,
-  createHost: ({ cwd }) => loadHost(cwd),
-});
-if (typeof code === 'number' && code !== 0) process.exitCode = code;
+const versionOnly = argv[0] === '--version' || argv[0] === '-v';
+const host = versionOnly || isHelpish(argv) ? helpHost() : await loadHost();
+if (versionOnly) {
+  process.stdout.write(`promptobus ${pkg.version}\n`);
+} else {
+  const { runPromptobus } = await import('../lib/cli.js');
+  const code = await runPromptobus(argv, {
+    host,
+    cwd: process.cwd(),
+    env: process.env,
+    input: process.stdin,
+    output: process.stdout,
+    createHost: ({ cwd }) => loadHost(cwd),
+  });
+  if (typeof code === 'number' && code !== 0) process.exitCode = code;
+}

@@ -625,11 +625,14 @@ test('Claude teamlead registration binds both journals and survives interrupted 
       /injected after first link/,
     );
     const fresh = participant(task, 'teamlead:group-three');
-    assert.equal(participant(freshPlan.childTask, 'root:' + task).metadata.rootTask, task);
+    // The preview and the actual launch can generate their timestamps in different seconds.
+    const freshChild = fresh.metadata.childTask;
+    assert.match(freshChild, /^group-three-t\d{8}-\d{6}$/);
+    assert.equal(participant(freshChild, 'root:' + task).metadata.rootTask, task);
     assert.equal(fresh.metadata.sessionId, sid7);
     assert.equal(fresh.sessionRef, freshPlan.name);
     assert.equal(fresh.metadata.name, freshPlan.name);
-    const owner = participant(freshPlan.childTask, 'orchestrator');
+    const owner = participant(freshChild, 'orchestrator');
     assert.equal(owner.metadata.owner, sid7);
     assert.equal(owner.metadata.sessionId, sid7);
     assert.equal(launches(), before + 1);
@@ -638,8 +641,9 @@ test('Claude teamlead registration binds both journals and survives interrupted 
     assert.match(retry.stderr, /already running/);
     assert.equal(launches(), before + 1);
     assert.equal(participant(task, 'teamlead:group-three').metadata.sessionId, sid7);
-    assert.equal(participant(freshPlan.childTask, 'orchestrator').metadata.owner, sid7);
-    await deliver(sid7, freshPlan.childTask, 'orchestrator', 'first-link', fresh.id);
+    assert.equal(participant(task, 'teamlead:group-three').metadata.childTask, freshChild);
+    assert.equal(participant(freshChild, 'orchestrator').metadata.owner, sid7);
+    await deliver(sid7, freshChild, 'orchestrator', 'first-link', fresh.id);
   });
   await t.test('missing predecessor log keeps all token totals unknown on both roles', async () => {
     const missingPlan = await planTeamlead(host, { ...siblingOpts, sessions: [] });

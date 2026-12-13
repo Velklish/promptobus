@@ -793,13 +793,22 @@ await test('CI initializes and lints with the installed backslop, and no package
     `package scripts: ${JSON.stringify(pkg.scripts ?? {})}`,
   );
 });
-await test('CI names the build before the test step', () => {
-  const buildStep = workflow.match(/^\s+- name: Build\n\s+run: npm run build$/m);
-  const testStep = workflow.indexOf('- name: Test');
+await test('CI builds once before packing the BB dependency and still installs native dependencies', () => {
+  const install = workflow.indexOf('run: npm ci --ignore-scripts\n');
+  const build = workflow.indexOf('- name: Build\n        run: npm run build\n');
+  const bb = workflow.indexOf('npm ci --prefix integrations/bb --ignore-scripts\n');
+  const rebuild = workflow.indexOf('npm rebuild --prefix integrations/bb\n');
+  const observer = workflow.indexOf('npm ci --prefix integrations/bb-native-observer\n');
+  const testStep = workflow.indexOf('- name: Test\n');
+  assert.ok(install >= 0 && install < build, 'skip root prepare before the named Build step');
   assert.ok(
-    buildStep !== null && testStep >= 0 && buildStep.index < testStep,
-    'the workflow must run npm run build before Test',
+    build < bb && bb < rebuild && rebuild < observer && observer < testStep,
+    'pack the build and run native install hooks before Test',
   );
+  assert.equal(workflow.match(/\bnpm run build\b/g)?.length, 1);
+  assert.equal(pkg.scripts.prepare, 'npm run build');
+  assert.equal(pkg.scripts.pretest, 'npm run build');
+  assert.equal(pkg.scripts.test, 'node test/run.mjs');
 });
 await test('CI covers the declared Node 26 minimum', () => {
   const nodeMatrix =

@@ -31,7 +31,11 @@ worker observation and confirmed service exit; see
 [suite isolation](../guides/contributing.md#suite-isolation).
 The same section describes the keyed-publication diagnostics and the history and reviewer stdio portability checks.
 
+The [reviewer checkpoint tests](../../test/native-reviewer-checkpoint.test.mjs) verify that preview setup leaves no automatic Git maintenance running before the [checkout snapshot](../guides/contributing.md#suite-isolation).
+
 The [installation tests](../../test/install.test.mjs) check that installation preserves the Git index. The [worktree tests](../../test/promptobus-worktree.test.mjs) exercise both `done` and `sweep` against current and legacy registrations. A matching path and branch alone cannot prove that a recreated checkout belongs to the task.
+
+Worker launch uses the first available default branch, checking the local branch before its remote-tracking ref under `origin`. An approver needs the local branch. Cleanup checks both refs so it can recognize work merged upstream while the local branch is behind.
 
 <!-- quote:03-cli.md -->
 Pending lifetime observations remain active work after client revocation.
@@ -39,10 +43,12 @@ The owner refuses shutdown until those observations settle.
 <!-- /quote -->
 
 `npm run test:local -- --base <commit>` selects local iteration groups from an
-explicit Git base plus current dirty input. It reports selected and omitted groups
+explicit Git base plus current dirty input. Ordinary integration test edits select
+the changed files directly. The plan reports selected and omitted groups
 and test files, and unknown or shared inputs fall back to the full suite. `--list`
 prints the plan without execution. The runner retains its isolation and nonzero
-exit codes; `npm test`, acceptance gates and CI retain full acceptance coverage.
+exit codes. `npm test`, acceptance gates and CI retain full acceptance coverage.
+The [Linux job](../guides/contributing.md#suite-isolation) runs four files in parallel before the serial group.
 The path mapping and fallback rules are in
 [Local test groups](../guides/contributing.md#local-test-groups).
 
@@ -53,8 +59,21 @@ The ledger uses the relative path, so moving a file starts a new timing history.
 JavaScript and declarations for TypeScript, ESM and CommonJS sources. The
 runtime project includes all three source families under `lib/` and `bin/`,
 including unreferenced modules. See
-[Suite isolation](../guides/contributing.md#suite-isolation) for the separate
-delivery-order and Cursor session-identity checks.
+[Suite isolation](../guides/contributing.md#suite-isolation) for delivery order,
+Cursor session identity and cleanup, teamlead child IDs and deferred startup checks. The
+[bounded Cursor Stop test](../../test/cursor-stop-bounded.test.mjs) requires
+the fixture to show its owned pane before measuring Stop.
+The [Claude loop](../../test/scenario.mjs) checks fresh mailbox delivery
+on the silent turn and both scripted stalls.
+The [Cursor driver tests](../../test/promptobus-driver-cursor.test.mjs) check
+that the bundled stub opens MCP after the owner confirms the native binding.
+They verify detached worker cleanup with a session marker and a live control PID.
+The [HTTP test](../../test/cursor-http-auth.test.mjs) covers a pending Cursor client separately.
+The [mixed hygiene](../../test/live-hygiene-entrypoint.mjs) and
+[SIGTERM](../../test/live-mixed-stand.test.mjs) fixtures open the Cursor
+MCP session after the worker launch completes.
+The [Codex hygiene tests](../../test/live-codex-hygiene.test.mjs) require
+the first status message to follow a successful worker launch.
 
 The POSIX native launch fixture creates its FIFO with `mkfifo` through the
 sealed test `PATH`. Integration preflight checks access to that utility before

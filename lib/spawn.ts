@@ -1943,10 +1943,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     throw new GateError(resolvedTree.reason);
   }
   const { wtName, worktreePath, branch, generation: knownWorktreeGeneration } = resolvedTree;
-  // Base of a new worktree is the LOCAL default branch: the worker must see the person's
-  // unpushed commits. Preference order comes from `defaultRefs` — the same ladder
-  // cleanup compares against.
-  const base = defaultRefs(repoAbs, host.defaultBranch(repoAbs))[0] ?? 'HEAD';
+  // Start at the local tip when available so the worker sees unpushed commits.
+  const [base = 'HEAD'] = defaultRefs(repoAbs, host.defaultBranch(repoAbs));
   if (!routed) throw new GateError('Worker model selection is missing');
   const model = routed.model;
   const effort = resolveEffort(routed.effort ?? undefined, driver);

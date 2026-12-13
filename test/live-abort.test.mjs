@@ -74,20 +74,23 @@ test('abort: an async cleanup that has not ended yet does not exit', async (t) =
   assert.deepEqual(exits, []);
   gate.resolve();
   await t.test("abort: an ended async cleanup exits with the signal's code", async () => {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(awaited, ['SIGINT', 'ended']);
     assert.deepEqual(exits, [exitCodeOf('SIGINT')]);
   });
 });
 
-test('abort: a cleanup that never ends is left at its budget, and the exit keeps its code', async () => {
-  const start = Date.now();
+test('abort: a cleanup that never ends is left at its budget, and the exit keeps its code', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { handlers, exits, said } = signals(() => new Promise(() => {}), 60);
   handlers.get('SIGHUP')();
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  t.mock.timers.tick(59);
+  assert.deepEqual(exits, []);
+  assert.deepEqual(said, []);
+  t.mock.timers.tick(1);
   assert.deepEqual(exits, [exitCodeOf('SIGHUP')]);
   assert.equal(said.length, 1, said.join(''));
-  assert.ok(Date.now() - start >= 60);
+  assert.match(said[0], /cleanup after SIGHUP did not end in 60 ms/);
 });
 
 test('abort: an async cleanup that rejects still exits, and names its fault', async () => {
@@ -95,7 +98,7 @@ test('abort: an async cleanup that rejects still exits, and names its fault', as
     throw new Error('async fault');
   });
   handlers.get('SIGTERM')();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(exits, [exitCodeOf('SIGTERM')]);
   assert.ok(
     said.some((line) => line.includes('async fault')),

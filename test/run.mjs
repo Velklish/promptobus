@@ -275,11 +275,8 @@ const loadLine = () =>
 //   after it; process clocks are shifted by a 20 ms timer. Fifty
 //   milliseconds under six neighbours may not be enough for a socket
 //   round;
-// - `promptobus-e2e.test.mjs` gives each knock 30 s and waits for
-//   the warden heartbeat to report a silent Claude turn;
-// - `live-mixed-stand.test.mjs`: a hung persist stop must end the
-//   cut-off run inside 10 s — a 5 s stop budget plus a 5 s allowance,
-//   measured with `Date.now()` around the signal;
+// - `live-mixed-stand.test.mjs`: a clean Stop must overlap the held preflight
+//   before its deadline. A hung Stop must exit inside 10 seconds;
 // - `shared-service-standalone-root.test.mjs`: its native fixtures
 //   observe cross-process contention and run a bounded missing-receipt control;
 // - `cursor-stop-bounded.test.mjs`: Cursor Stop checks a 1500 ms
@@ -290,6 +287,8 @@ const loadLine = () =>
 //   is sound under load, but the elapsed guards measure the machine's
 //   neighbours, so the whole file runs here without them.
 //
+// Both orchestration loops and Cursor wake wait for durable evidence. The Claude loop
+// still waits for the real heartbeat. No verdict measures the time between beats.
 // Who is not in the group, and why. `runner.test.mjs` raises nested
 // runner copies with lanes of their own, but its verdicts read the
 // peak of live children and contiguous output, not a clock: it takes
@@ -373,8 +372,6 @@ const loadLine = () =>
 // whose boundary is `run` in [exec.js](../lib/exec.js), not a test
 // file's own `spawnSync`.
 const SERIAL = [
-  'promptobus-e2e.test.mjs',
-  'promptobus-cursor-wake.test.mjs',
   'promptobus-warden.test.mjs',
   'model-routing-preflight.test.mjs',
   'live-mixed-stand.test.mjs',

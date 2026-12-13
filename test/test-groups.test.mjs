@@ -39,6 +39,29 @@ const files = [
 ];
 const select = (paths) => selector.selectTests(paths, files);
 
+test('local edits to integration tests select those files and preserve other required groups', () => {
+  const nested = 'integration/cli/driver.test.mjs';
+  const all = [...files, nested];
+  const paths = ['test/' + nested, 'test/cli.test.mjs'];
+  const focused = selector.selectTests(paths, all);
+  assert.deepEqual(focused.files, ['cli.test.mjs', nested]);
+  assert.deepEqual(focused.focusedFiles, focused.files);
+  assert.equal(focused.full, false);
+  assert.deepEqual(selector.selectTests([...paths, 'lib/stop.ts'], all).files, [
+    'cli.test.mjs',
+    'documentation-contract.test.mjs',
+    nested,
+    'lead-lifecycle.test.mjs',
+    'promptobus-adapter.test.mjs',
+    'scenario-delivery.test.mjs',
+  ]);
+  for (const extra of ['test/deleted.test.mjs', 'test/home.mjs', 'lib/cli.ts']) {
+    const plan = selector.selectTests([...paths, extra], all);
+    assert.equal(plan.full, true);
+    assert.deepEqual(plan.files, [...all].sort());
+  }
+});
+
 test('one subsystem selects its group and reports omitted groups and files', () => {
   const plan = select(['test/model-routing-sources.test.mjs']);
   assert.equal(plan.full, false);

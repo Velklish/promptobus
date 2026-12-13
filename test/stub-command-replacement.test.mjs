@@ -1,11 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, openSync, statSync } from 'node:fs';
+import { closeSync, openSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { copyNodeExecutable, makeSandbox, stubCommand } from './sandbox.mjs';
+import { copyNodeExecutable, makeSandbox, stubCommand, stubOutput } from './sandbox.mjs';
 
 // A running native image holds the executable inode deterministically on Linux.
 // A shell launcher holds it only during exec, so racing shell starts would not be a proof.
@@ -98,3 +98,14 @@ process.send({ kind: 'ready', pid: process.pid });
     console.log(JSON.stringify({ ownedPid: child.pid, exitCode: code, signal }));
   }
 }
+
+test('fixed output is literal and needs no Node body on POSIX', { skip: process.platform === 'win32' }, () => {
+  const dir = makeSandbox('promptobus-stub-replacement-');
+  const reply = "agent's %s $HOME `pwd` \nwith no final newline";
+  stubOutput(dir, 'agent', reply);
+  unlinkSync(path.join(dir, 'agent.stub.mjs'));
+  const child = spawnSync(path.join(dir, 'agent'), ['ignored'], { encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, reply);
+  assert.equal(child.stderr, '');
+});

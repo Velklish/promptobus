@@ -6,7 +6,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeSandbox, snapshotOfList, stubCommand, writeHostConfig } from './sandbox.mjs';
+import { makeSandbox, snapshotOfList, stubOutput, writeHostConfig } from './sandbox.mjs';
 import { capture, captureSplit, expectFail } from './console.mjs';
 
 const SB = makeSandbox('promptobus-promptobus-dismiss-');
@@ -227,7 +227,7 @@ await test('Reusing a live reviewer returns it to warden observation', async () 
   const LIVE = [{ id: 'cafe12', name: REUSE_SESSION, state: 'working', pid: process.pid }];
   const BIN = path.join(ROOT, 'bin');
   mkdirSync(BIN, { recursive: true });
-  stubCommand(BIN, 'claude', `process.stdout.write(${JSON.stringify(JSON.stringify(LIVE))});`);
+  stubOutput(BIN, 'claude', JSON.stringify(LIVE));
   const PATH_WAS = process.env.PATH;
   process.env.PATH = `${BIN}${path.delimiter}${PATH_WAS}`;
 

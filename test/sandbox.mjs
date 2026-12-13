@@ -45,6 +45,7 @@ import process from 'node:process';
 // at call time; the load order that makes this safe is pinned by the
 // sentinels in tmpdir-sweep.test.mjs: the apply point in home.mjs is
 // imported before any module that is not a Node built-in).
+import { shellQuote } from '../dist/fs/shell.js';
 import { resetBgSessionsCache } from '../lib/liftoff.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { addressOf, createTask, participantOf, participantRecord, upsertParticipant } from '../lib/store.js';
@@ -92,6 +93,12 @@ export function stubCommand(dir, name, body, { platform = process.platform, posi
   // is no longer true.
   resetCliCaches();
   return script;
+}
+
+export function stubOutput(dir, name, text) {
+  stubCommand(dir, name, `process.stdout.write(${JSON.stringify(text)});`, {
+    posix: `printf '%s' ${shellQuote(text)}; exit`,
+  });
 }
 
 // Sandbox PATH: the directory with stub binaries ahead of the system

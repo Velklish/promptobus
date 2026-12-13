@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `promptobus --version` and `-v` read the package version without loading drivers. The installation smoke check also runs `--help` to verify CLI loading.
+- [Local test selection](docs/guides/contributing.md#local-test-groups) runs edited integration tests directly unless the change requires wider coverage. The full suite runs delivery and deferred startup checks in the process pool. Stop deadlines and native hook contention still run serially.
+- Worktree launch stops looking up Git refs once it finds the local default branch. Cleanup still checks both local and remote-tracking refs.
+- CLI preview tests copy independent Git repositories from verified templates. Cursor cleanup tests wait for launch evidence before checking refusal. The bounded Stop test verifies the owned pane before starting its timer.
+- Managed launch tests wait for pending observations at shutdown and check that the previous Codex session stopped before testing a new launch.
+- Linux CI builds the root package once and runs four test files in parallel. Every run still checks the full suite.
+- OpenCode cleanup tests wait for Node to collect the replacement process before restoring the original session record.
+- Mixed cleanup, Codex hygiene and SIGTERM tests wait for worker launch to finish before the stub opens its MCP session and sends its first message.
+- Preview test commits disable automatic Git maintenance so the checkout stays stable during copying and hashing.
+- The bundled Cursor test client waits for the native binding before opening its first MCP session. A separate HTTP check covers early initialization and refusal of a task read before binding.
+- Teamlead tests follow the child linked at launch. Cursor tests check tool children from one process snapshot, verify the detached worker query against a live PID and use the shell launcher for fixed native refusals.
+- The Claude orchestration test waits for the warden to record delivery before advancing past the permission dialog or usage limit.
+
 ## [0.40.1] — 2026-12-12
 
 ### Fixed

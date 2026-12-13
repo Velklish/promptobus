@@ -9,7 +9,9 @@ const runtime = process.argv[2] ? pathToFileURL(`${path.resolve(process.argv[2])
 const { makeSandbox, loadScale, stubCommand, withStubPath } = await import(new URL('test/sandbox.mjs', runtime));
 const { waitFor } = await import(new URL('test/harness.mjs', runtime));
 const { cursorDriver } = await import(new URL('lib/driver-cursor.js', runtime));
-const { dropSession, readSession, sessionFile, writeSession } = await import(new URL('lib/cursor-persist.js', runtime));
+const { dropSession, readSession, readTmuxSessionsAsync, sessionFile, writeSession } = await import(
+  new URL('lib/cursor-persist.js', runtime)
+);
 const { processState, requireProcess } = await import(new URL('lib/service-state.js', runtime));
 const { shellQuote } = await import(new URL('dist/fs/shell.js', runtime));
 const lateFallbackStart = process.argv.includes('--late-fallback-start');
@@ -88,6 +90,16 @@ log('native/requested');
 if(record?.mode==='native-positive') {process.kill(record.panePid,'SIGTERM');rmSync(file);log('native/confirmed');}
 else {log('native/refused');process.exitCode=1;}
 `,
+      {
+        // The fixed refusal must leave the Stop budget for observing the real fallback process.
+        posix: `case "$*" in
+  "persist stop fallback-delayed"|"persist stop fallback-positive")
+    for event in requested refused; do
+      printf '{"kind":"native/%s","name":"%s","pid":%s}\\n' "$event" "$3" "$$"
+    done >> ${shellQuote(ledger)}
+    exit 1 ;;
+esac`,
+      },
     );
     stubCommand(
       bins,
@@ -186,6 +198,16 @@ esac
     async function stopWithFallback(mode) {
       const scale = lateFallbackStart ? 1 : await loadScale(),
         current = await actor(mode, mode, { delayMs: stretch(3500, scale) });
+      // Confirm the stub can list this exact pane. Stop takes its own fresh snapshots on the original budget.
+      const ready = await readTmuxSessionsAsync({ server: current.record.tmuxServer, timeoutMs: stretch(5000, scale) });
+      const pane = ready.sessions?.find((session) => session.name === current.name);
+      assert.ok(
+        pane &&
+          pane.panePid === current.identity.pid &&
+          pane.chatId === current.record.chatId &&
+          pane.hash === current.record.workspaceHash,
+        `fallback fixture did not list its owned pane before Stop — ${JSON.stringify(ready)}`,
+      );
       const began = Date.now(),
         edge = began + stretch(1500, scale);
       if (lateFallbackStart && mode === 'fallback-delayed')
@@ -212,7 +234,7 @@ esac
       if (mode === 'fallback-delayed')
         assert.ok(
           !settled && !!fallbackIdentity && processState(fallbackIdentity) === 'alive' && Date.now() < edge,
-          `a delayed native fallback yields while its exact child is still alive — ${JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge })}`,
+          `a delayed native fallback yields while its exact child is still alive — ${JSON.stringify({ settled, settledAt, fallbackIdentity, launchedPid, launchObservedAt, began, edge, result: settled ? await pending : undefined })}`,
         );
       const result = await pending,
         returned = Date.now();
@@ -248,6 +270,7 @@ esac
               trace.recordPresent &&
               trace.homePresent &&
               trace.nativePresent &&
+              trace.rows.some((row) => row.kind === 'native/refused') &&
               !trace.rows.some((row) => row.kind === 'fallback/mutated'),
             `expired fallback is terminated with no later native mutation and UNKNOWN retains its pane/record/home — ${JSON.stringify(trace)}`,
           );

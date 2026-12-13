@@ -273,6 +273,12 @@ export function diagnoseTrace(home, address, tail = 8) {
   return formatTraceDiagnosis(readTrace(home, address), address, tail);
 }
 
+export function initializedAfterRelease(trace) {
+  const release = trace.findIndex((event) => event.kind === 'release-file' && event.released);
+  const session = trace.findIndex((event) => event.kind === 'mcp-session');
+  return release >= 0 && release < session;
+}
+
 // --- install --------------------------------------------------------------------
 
 /**
@@ -882,9 +888,10 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     note(home, address, { kind: 'no-bus', workspace });
     return 'error';
   }
+  const actions = plan.do ?? [];
+  // A leading release also gates initialize, which can race native publication.
+  while (actions[0]?.untilFile) await act({ home, address, action: actions.shift() });
   const firstConnection = !busState?.client;
-  const bus = await (busState ? (busState.client ??= openBus(cfg, env)) : openBus(cfg, env));
-  if (cfg.url) note(home, address, { kind: 'mcp-session', turn, sessionId: bus.sessionId });
   if (cfg.url && firstConnection && env.PROMPTOBUS_E2E_CURSOR_BUNDLED === home) {
     const file = env[SESSION_ENV_VAR],
       clientFile = env.PROMPTOBUS_CLIENT_FILE;
@@ -920,7 +927,7 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
         client.nativeBinding?.kind !== 'cursor'
       )
         throw new Error('Cursor fixture owner realization changed its exact startup scope');
-      // Pacing after the actual hook/initialize; this ACK never replaces authenticated HTTP admission.
+      // Starting initialize during publication can invalidate its lifetime proof mid-request.
       if (client.nativeBinding.state === 'bound' && client.nativeBinding.sessionId === chatId) break;
       const remaining = edge - Date.now();
       if (client.nativeBinding.state !== 'pending' || remaining <= 0)
@@ -929,7 +936,8 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     }
     note(home, address, { kind: 'native-ready', turn, chatId, clientId: credential.id });
   }
-  const actions = plan.do ?? [];
+  const bus = await (busState ? (busState.client ??= openBus(cfg, env)) : openBus(cfg, env));
+  if (cfg.url) note(home, address, { kind: 'mcp-session', turn, sessionId: bus.sessionId });
   const gate = actions.find((action) => action.untilDelivered);
   const busHome = cfg.env?.PROMPTOBUS_HOME ?? env.PROMPTOBUS_HOME;
   const task = cfg.env?.PROMPTOBUS_TASK ?? env.PROMPTOBUS_TASK;

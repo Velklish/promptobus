@@ -141,7 +141,7 @@ function prepare({ root, bare, put, git, command, state }) {
   put('build.cjs', `console.log('↷ SKIP fixture optional body — deliberate fixture');\n`);
   put(
     'bin/promptobus.js',
-    `import { readFileSync } from 'node:fs';\nconsole.log('promptobus '+JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version);\n`,
+    `import { readFileSync } from 'node:fs';\nif (process.argv[2] === '--help') console.log('Usage: promptobus <command>');\nelse console.log('promptobus '+JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version);\n`,
   );
   for (const name of ['scripts/release.mjs', 'lib/exec.js']) put(name, read(path.join(repo, name)));
   put('scripts/integration-preflight.mjs', `console.log(JSON.stringify({ status: 'passed' }));\n`);
@@ -674,7 +674,7 @@ test('failed public installation or installed version/ref/CLI checks retain immu
   const published = f.refs();
   const hook = path.join(f.root, 'node_modules/.bin/npm');
   // Invoke Node directly so only the installation subprocess uses the npm fixture.
-  for (const mode of ['install-failure', 'version', 'ref', 'repository', 'cli']) {
+  for (const mode of ['install-failure', 'version', 'ref', 'repository', 'cli', 'version-only']) {
     stubCommand(
       path.dirname(hook),
       'npm',
@@ -694,7 +694,9 @@ writeFileSync(path.join(prefix,'node_modules/promptobus/bin/promptobus.js'),${JS
       f.exec(['node', 'scripts/release.mjs', 'smoke', '--receipt', f.file], f.root, {
         PATH: path.dirname(hook) + path.delimiter + process.env.PATH,
       }),
-      /Public Git installation failed|version or resolved commit mismatch|CLI version mismatch/,
+      mode === 'version-only'
+        ? /Installed CLI help failed/
+        : /Public Git installation failed|version or resolved commit mismatch|CLI version mismatch/,
     );
     assert.equal(f.refs(), published);
     const attempt = f.receipt().publication.smoke.at(-1);
@@ -705,7 +707,7 @@ writeFileSync(path.join(prefix,'node_modules/promptobus/bin/promptobus.js'),${JS
       assert.match(read(attempt.stderr), /fixture installation failed/);
     }
   }
-  assert.equal(f.receipt().publication.smoke.length, 5);
+  assert.equal(f.receipt().publication.smoke.length, 6);
 });
 
 test('release guide and workflow retain main/PR coverage and qualify once before immutable publication', () => {
@@ -713,7 +715,16 @@ test('release guide and workflow retain main/PR coverage and qualify once before
   assert.match(workflow, /push:\s*\n\s*branches: \[main\]/);
   assert.match(workflow, /\n  pull_request:/);
   assert.doesNotMatch(workflow, /\btags:|workflow_dispatch:|gh run list|if:.*success/);
-  assert.match(workflow, /- name: Test\n\s+env:\n\s+TMPDIR: [^\n]+\n\s+run: npm test\n/);
+  assert.doesNotMatch(workflow, /continue-on-error:/);
+  const testStep = workflow.split('      - name: Test\n')[1]?.split('\n\n')[0];
+  assert.deepEqual(testStep?.split('\n'), [
+    '        env:',
+    '          TMPDIR: ${{ runner.temp }}',
+    "          PROMPTOBUS_TEST_POOL: '4'",
+    "          npm_config_ignore_scripts: 'true'",
+    '        run: npm test',
+  ]);
+  assert.equal(workflow.match(/npm_config_ignore_scripts:/g)?.length, 1);
   assert.equal([...workflow.matchAll(/^\s+run: npm test$/gm)].length, 1);
   for (const command of [
     'npm run build',

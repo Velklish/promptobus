@@ -437,9 +437,30 @@ if(event.hook_event_name==='sessionStart'){
   stubCommand(
     bin,
     'tmux',
-    `import {tmuxMain} from ${JSON.stringify(path.join(import.meta.dirname, 'harness-cursor.mjs'))};
-import {appendFileSync} from 'node:fs';
-const args=process.argv.slice(2);
+    `import {tmuxMain} from ${JSON.stringify(path.join(import.meta.dirname, 'harness-cursor-tmux.mjs'))};
+import {appendFileSync,closeSync,openSync,readFileSync} from 'node:fs';
+const args=process.argv.slice(2),file=process.env.PB_FIXTURE_CURSOR_START;
+if(file && args.includes('list-sessions') && args.includes('cursor-agent')){
+  const read=()=>JSON.parse(readFileSync(file,'utf8')), pending=read().nativeCreationPending;
+  if(pending){
+    const {persistStartedName}=await import(${JSON.stringify(path.join(import.meta.dirname, '../lib/cursor-persist.js'))});
+    const edge=Date.now()+7000;
+    const fd=openSync(file+'.'+pending.nonce+'.stderr','r');
+    let start,name;
+    try {
+      while(!(start=read().nativeStartEvidence) || !(name=persistStartedName(fd))){
+        if(Date.now()>=edge) throw new Error('Missing native start or persist receipt before the negative control');
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+    } finally {closeSync(fd);}
+    const write=process.stdout.write.bind(process.stdout);
+    process.stdout.write=(text,...rest)=>{
+      const row=text.split('\\n').find(line=>line.split('|').includes(start.nativeId));
+      appendFileSync(file+'.observations',JSON.stringify({name,id:start.nativeId,row})+'\\n');
+      return write(text,...rest);
+    };
+  }
+}
 if(args.includes('new-session') && process.env.PB_FIXTURE_BASELINE_REFUSAL) appendFileSync(${JSON.stringify(baselineSpawns)},'new-session\\n');
 if(args.includes('list-sessions')&&process.env.PB_FIXTURE_BASELINE_REFUSAL){console.error('fixture baseline refused');process.exitCode=1;}
 else if(args.includes('set-option')&&args.includes('@promptobus_task')){console.error('fixture task mark refused');process.exitCode=1;}
@@ -522,7 +543,11 @@ else await tmuxMain(args,{...process.env,PROMPTOBUS_E2E_CURSOR:${JSON.stringify(
           }),
         );
         if (control === 'baseline refusal') context.env = { ...context.env, PB_FIXTURE_BASELINE_REFUSAL: '1' };
-        context.awaitOptions = { tries: 35, delayMs: 200 };
+        else {
+          // Wait for both real receipts before the first post-launch list. Repeat that observation once.
+          context.env = { ...context.env, PB_FIXTURE_CURSOR_START: cursorFile(other) };
+          context.awaitOptions = { tries: 2, delayMs: 200 };
+        }
         const probe = prepare(context, control, { settingsPath: path.join(root, other + '.settings.json') });
         probe.service = {
           launchId: generation,
@@ -572,6 +597,21 @@ else await tmuxMain(args,{...process.env,PROMPTOBUS_E2E_CURSOR:${JSON.stringify(
             return;
           }
           assert.ok(created?.chatId, error?.stack);
+          const observations = readFileSync(cursorFile(other) + '.observations', 'utf8')
+            .trim()
+            .split('\n')
+            .map(JSON.parse);
+          const observed = {
+            name: control === 'foreign start receipt' ? 'cursor-foreign' : created.name,
+            id: created.chatId,
+          };
+          assert.equal(observations.length, 2, error?.stack);
+          for (const { row, ...start } of observations) {
+            assert.deepEqual(start, observed, error?.stack);
+            assert.equal(row?.split('|')[0], created.name, error?.stack);
+            assert.ok(row.split('|').includes(String(created.panePid)), row);
+          }
+          if (control === 'existing chat ID') assert.equal(created.chatId, existingId);
           for (const session of [created.chatId, cursorFile(other)])
             assert.throws(
               () => senderFor(home, task, { session, hint: context.address, declaredTask: task }),

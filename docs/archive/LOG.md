@@ -861,3 +861,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-517"></a>`PB-517-adaptive-model-selection` · 2026-12-12 · completed · — · Choose native models from confirmed local outcomes
 - <a id="pb-520"></a>`PB-520-current-state-docs` · 2026-12-12 · completed · — · Keep working documentation current and free of release history
 - <a id="pb-521"></a>`PB-521-concurrent-approver-session-refs` · 2026-12-12 · completed · — · Reserve distinct session references for concurrent approvers
+- <a id="pb-522"></a>`PB-522-suite-throughput` · 2026-12-13 · completed · — · Reduce process startup and isolate timed checks in the full and local test runs

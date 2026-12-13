@@ -6,7 +6,7 @@ import { assertDriver } from './driver-contract.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeSandbox, resetCliCaches, stubCommand } from './sandbox.mjs';
+import { makeSandbox, resetCliCaches, stubCommand, stubOutput } from './sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SB = makeSandbox('promptobus-driver-claude-');
@@ -259,7 +259,7 @@ await test('missing Claude binary refuses inspect and stop with the host reason'
 
 await test('an unreadable Claude registry leaves state unknown and refuses stop', async () => {
   const dir = path.join(SB, 'garbled-bin');
-  stubCommand(dir, 'claude', "process.stdout.write('not a list');");
+  stubOutput(dir, 'claude', 'not a list');
   bindBinary({ ok: true, bin: path.join(dir, 'claude') });
   assert.equal(claudeDriver.inspect(ref), null);
   const result = await claudeDriver.stop(ref);
