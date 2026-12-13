@@ -31,6 +31,8 @@ worker observation and confirmed service exit; see
 [suite isolation](../guides/contributing.md#suite-isolation).
 The same section describes the keyed-publication diagnostics and the history and reviewer stdio portability checks.
 
+The [reviewer checkpoint tests](../../test/native-reviewer-checkpoint.test.mjs) verify that preview setup leaves no automatic Git maintenance running before the [checkout snapshot](../guides/contributing.md#suite-isolation).
+
 The [installation tests](../../test/install.test.mjs) check that installation preserves the Git index. The [worktree tests](../../test/promptobus-worktree.test.mjs) exercise both `done` and `sweep` against current and legacy registrations. A matching path and branch alone cannot prove that a recreated checkout belongs to the task.
 
 Worker launch uses the first available default branch, checking the local branch before its remote-tracking ref under `origin`. An approver needs the local branch. Cleanup checks both refs so it can recognize work merged upstream while the local branch is behind.

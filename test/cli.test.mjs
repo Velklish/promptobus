@@ -33,7 +33,7 @@ const { HostResolveError } = await import('../dist/host.js');
 const { COMMANDS, helpText, runPromptobus } = await import('../lib/cli.js');
 const { REGISTRY } = await import('../lib/drivers.js');
 const { createStandaloneHost } = await import('../dist/host-index.js');
-const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+const { planningJournal, planningTreeHash, PREVIEW_COMMIT } = await import('./planning-journal.mjs');
 
 const { openLaunchStore } = await import('../lib/spawn.js');
 const { planReport } = await import('../lib/report.js');
@@ -277,7 +277,7 @@ function copyPreviewRepo(repo, filename) {
     git('init', '-b', 'main');
     writeFileSync(path.join(seed, filename), 'fixture\n');
     git('add', filename);
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+    git(...PREVIEW_COMMIT, 'fixture');
     assert.match(git('rev-parse', 'HEAD'), /^[0-9a-f]{40,64}$/);
     assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
     previewSeeds.set(filename, seed);
@@ -811,8 +811,7 @@ test('review preview keeps system and user sources, worktree nesting and index f
   mkdirSync(nested);
   process.env.XDG_CONFIG_HOME = xdg;
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
-  const commit = () =>
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attrs fixture');
+  const commit = () => git(...PREVIEW_COMMIT, 'attrs fixture');
   const file = 'sub/fixture.txt';
   const nestedAttributes = path.join(nested, '.gitattributes');
   writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\n');
@@ -878,7 +877,7 @@ test('review preview pins Git attribute tree selectors before isolating refs', (
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
   writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt -text\n');
   git('add', '.gitattributes');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attr source');
+  git(...PREVIEW_COMMIT, 'attr source');
   writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt text\n');
   writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\r\n');
   git('config', 'core.autocrlf', 'true');
@@ -1003,7 +1002,7 @@ test('filter-free review preview reads a SHA-256 linked worktree and split index
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   writeFileSync(path.join(repo, 'tracked.txt'), 'original\n');
   git('add', 'tracked.txt');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  git(...PREVIEW_COMMIT, 'fixture');
   git('worktree', 'add', '-b', 'linked', checkout);
   execFileSync('git', ['update-index', '--split-index'], { cwd: checkout, stdio: 'pipe' });
   writeFileSync(path.join(checkout, 'tracked.txt'), 'modified in linked worktree\n');
@@ -1023,7 +1022,7 @@ function partialClone(t) {
   const base = git(source, 'rev-parse', 'HEAD');
   const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
   git(source, 'add', 'fixture.txt');
-  git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
+  git(source, ...PREVIEW_COMMIT, 'edited');
   const checkout = path.join(root, 'partial');
   git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
   git(checkout, 'checkout', '-q', 'HEAD');
