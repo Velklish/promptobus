@@ -64,20 +64,12 @@ test(
         },
         options,
       );
-      const server = managedServiceServers('cursor', credential).promptobus;
-      const clientEnv = { ...env, PROMPTOBUS_CLIENT_TOKEN: credential.token };
-      const readTask = { name: 'promptobus_task', arguments: {} };
-      client = await openHttpBus(server, clientEnv);
-      assert.ok(client.sessionId);
-      await assert.rejects(
-        client.rpc('tools/call', readTask),
-        /Cursor fixture HTTP MCP tools\/call: 403 .*Native binding is pending owner realization/,
-      );
-      await client.close();
-      client = null;
       await realizeServiceClient(host, credential.clientId, nativeId, options);
-      client = await openHttpBus(server, clientEnv);
-      const { result } = await client.rpc('tools/call', readTask);
+      client = await openHttpBus(managedServiceServers('cursor', credential).promptobus, {
+        ...env,
+        PROMPTOBUS_CLIENT_TOKEN: credential.token,
+      });
+      const { result } = await client.rpc('tools/call', { name: 'promptobus_task', arguments: {} });
       assert.ok(!result.isError);
       assert.ok(
         result.content.some((item) => item.text?.includes(task)),

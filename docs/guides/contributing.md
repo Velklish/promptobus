@@ -429,9 +429,8 @@ The native Teamlead Stop suite reuses one real workspace service. Each case crea
 After the native start hook, the bundled Cursor stub waits for the owner
 to bind the same client and chat before opening its first HTTP session.
 The [driver tests](../../test/promptobus-driver-cursor.test.mjs) check this
-order for the worker and reviewer. The [Cursor HTTP test](../../test/cursor-http-auth.test.mjs)
-also opens a session with a pending binding. Initialization succeeds, but a
-task read must return HTTP 403 until the owner binds the client.
+order for the worker and reviewer. The [pending client tests](../../test/shared-service-native-binding.test.mjs)
+exercise early initialization separately.
 
 The Cursor fixture client (`openHttpBus` in
 [test/harness-cursor.mjs](../../test/harness-cursor.mjs)) retries one identical
