@@ -1,115 +1,214 @@
-name: Verify the worker SHA on Linux and Windows
-
-on:
+name: Compare the base and candidate on the same runner
+'on':
   push:
-    branches: [pb-522-ci-measure-20261213]
-
+    branches:
+    - pb-522-ci-measure-20261213
 permissions:
   contents: read
-
 jobs:
-  check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [26]
-
+  base-first:
+    name: Node 26 / ubuntu-latest / base-first
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 26d89353e57816a70e3a76283ea886b36fcd926a
-      - name: Confirm the worker checkout
-        run: |
-          test "$(git rev-parse HEAD)" = "26d89353e57816a70e3a76283ea886b36fcd926a"
-          test ! -f .github/workflows/suite-measure.yml
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - name: Install and check tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-
-      # The explicit Build below replaces prepare and pretest in this job.
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # The ambient gate asserts that ast-grep is present: without it the gate
-      # would go quiet instead of red, which is the failure it exists to prevent.
-      - name: Install ast-grep
-        run: npm install -g @ast-grep/cli@0.45.3
-
-      - name: Build
-        run: npm run build
-
-      # Pack the built file: dependency without running prepare again.
-      # Rebuild runs the install hooks for native dependencies.
-      - name: Install BB integration dependencies
-        run: |
-          npm ci --prefix integrations/bb --ignore-scripts
-          npm rebuild --prefix integrations/bb
-          npm ci --prefix integrations/bb-native-observer
-
-      - name: Check source quality
-        run: npm run lint
-
-      - name: Test
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: '4'
-          npm_config_ignore_scripts: 'true'
-        run: npm test
-
-      - name: Publicity audit
-        run: npm run audit
-
-      # Check the package and lockfile pin before init regenerates adapter output.
-      - name: Pin gate
-        run: npm run pins
-
-      # Generate the untracked adapter skills before validating the checkout.
-      - name: backslop init
-        run: npx --no-install backslop init --hooks claude
-
-      - name: backslop lint
-        run: npx --no-install backslop lint
-
-      # Live harness runs are never started in CI: they spend account limits
-      # and write into the home directory. When a harness exists, keep it
-      # local-only; do not add a workflow step that invokes it.
-
-  windows:
-    name: Node 26 / Windows command wrapper
-    runs-on: windows-latest
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: a
+        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
+    - name: Verify a
+      working-directory: a
+      run: |
+        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: b
+        ref: 26d89353e57816a70e3a76283ea886b36fcd926a
+    - name: Verify b
+      working-directory: b
+      run: |
+        test "$(git rev-parse HEAD)" = "26d89353e57816a70e3a76283ea886b36fcd926a"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: a/package-lock.json
+    - name: Install and check tmux
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y tmux
+        tmux -V
+    - name: Install ast-grep
+      run: npm install -g @ast-grep/cli@0.45.3
+    - name: Base Install dependencies
+      run: npm ci
+      working-directory: a
+    - name: Base Build
+      run: npm run build
+      working-directory: a
+    - name: Base Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: a
+    - name: Base Check source quality
+      run: npm run lint
+      working-directory: a
+    - name: Base Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: npm test
+      working-directory: a
+    - name: Base Publicity audit
+      run: npm run audit
+      working-directory: a
+    - name: Base Pin gate
+      run: npm run pins
+      working-directory: a
+    - name: Base backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: a
+    - name: Base backslop lint
+      run: npx --no-install backslop lint
+      working-directory: a
+    - name: Candidate Install dependencies
+      run: npm ci --ignore-scripts
+      working-directory: b
+    - name: Candidate Build
+      run: npm run build
+      working-directory: b
+    - name: Candidate Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb --ignore-scripts
+        npm rebuild --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: b
+    - name: Candidate Check source quality
+      run: npm run lint
+      working-directory: b
+    - name: Candidate Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+        PROMPTOBUS_TEST_POOL: '4'
+        npm_config_ignore_scripts: 'true'
+      run: npm test
+      working-directory: b
+    - name: Candidate Publicity audit
+      run: npm run audit
+      working-directory: b
+    - name: Candidate Pin gate
+      run: npm run pins
+      working-directory: b
+    - name: Candidate backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: b
+    - name: Candidate backslop lint
+      run: npx --no-install backslop lint
+      working-directory: b
+  candidate-first:
+    name: Node 26 / ubuntu-latest / candidate-first
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 26d89353e57816a70e3a76283ea886b36fcd926a
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: Confirm the source and platform
-        run: |
-          if ((git rev-parse HEAD) -ne '26d89353e57816a70e3a76283ea886b36fcd926a') { throw 'Unexpected revision' }
-          node -e "require('node:assert/strict').equal(process.platform, 'win32'); console.log(process.platform, process.version)"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build
-        run: npm run build
-
-      - name: Run the Windows command wrapper tests
-        run: node test/exec-async-batch.test.mjs
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: a
+        ref: 26d89353e57816a70e3a76283ea886b36fcd926a
+    - name: Verify a
+      working-directory: a
+      run: |
+        test "$(git rev-parse HEAD)" = "26d89353e57816a70e3a76283ea886b36fcd926a"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        path: b
+        ref: 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806
+    - name: Verify b
+      working-directory: b
+      run: |
+        test "$(git rev-parse HEAD)" = "1f6d7d6ba326e6c6ea333900e26b8847bbcf1806"
+        test ! -f .github/workflows/suite-measure.yml
+        test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: a/package-lock.json
+    - name: Install and check tmux
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y tmux
+        tmux -V
+    - name: Install ast-grep
+      run: npm install -g @ast-grep/cli@0.45.3
+    - name: Candidate Install dependencies
+      run: npm ci --ignore-scripts
+      working-directory: a
+    - name: Candidate Build
+      run: npm run build
+      working-directory: a
+    - name: Candidate Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb --ignore-scripts
+        npm rebuild --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: a
+    - name: Candidate Check source quality
+      run: npm run lint
+      working-directory: a
+    - name: Candidate Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+        PROMPTOBUS_TEST_POOL: '4'
+        npm_config_ignore_scripts: 'true'
+      run: npm test
+      working-directory: a
+    - name: Candidate Publicity audit
+      run: npm run audit
+      working-directory: a
+    - name: Candidate Pin gate
+      run: npm run pins
+      working-directory: a
+    - name: Candidate backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: a
+    - name: Candidate backslop lint
+      run: npx --no-install backslop lint
+      working-directory: a
+    - name: Base Install dependencies
+      run: npm ci
+      working-directory: b
+    - name: Base Build
+      run: npm run build
+      working-directory: b
+    - name: Base Install BB integration dependencies
+      run: |
+        npm ci --prefix integrations/bb
+        npm ci --prefix integrations/bb-native-observer
+      working-directory: b
+    - name: Base Check source quality
+      run: npm run lint
+      working-directory: b
+    - name: Base Test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: npm test
+      working-directory: b
+    - name: Base Publicity audit
+      run: npm run audit
+      working-directory: b
+    - name: Base Pin gate
+      run: npm run pins
+      working-directory: b
+    - name: Base backslop init
+      run: npx --no-install backslop init --hooks claude
+      working-directory: b
+    - name: Base backslop lint
+      run: npx --no-install backslop lint
+      working-directory: b
