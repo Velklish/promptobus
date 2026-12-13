@@ -715,7 +715,11 @@ test('release guide and workflow retain main/PR coverage and qualify once before
   assert.match(workflow, /push:\s*\n\s*branches: \[main\]/);
   assert.match(workflow, /\n  pull_request:/);
   assert.doesNotMatch(workflow, /\btags:|workflow_dispatch:|gh run list|if:.*success/);
-  assert.match(workflow, /- name: Test\n\s+env:\n\s+TMPDIR: [^\n]+\n\s+run: npm test\n/);
+  assert.match(
+    workflow,
+    /- name: Test\n\s+env:\n\s+TMPDIR: \$\{\{ runner\.temp \}\}\n\s+npm_config_ignore_scripts: 'true'\n\s+run: npm test\n/,
+  );
+  assert.equal(workflow.match(/npm_config_ignore_scripts:/g)?.length, 1);
   assert.equal([...workflow.matchAll(/^\s+run: npm test$/gm)].length, 1);
   for (const command of [
     'npm run build',

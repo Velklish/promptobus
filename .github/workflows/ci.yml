@@ -29,31 +29,44 @@ jobs:
           sudo apt-get install -y tmux
           tmux -V
 
+      # The explicit Build below replaces prepare and pretest in this job.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The ambient gate asserts that ast-grep is present: without it the gate
       # would go quiet instead of red, which is the failure it exists to prevent.
       - name: Install ast-grep
         run: npm install -g @ast-grep/cli@0.45.3
 
-      # Build is explicit so TypeScript failures are named; npm ci and npm test also
-      # invoke it through prepare and pretest.
       - name: Build
         run: npm run build
 
+      # Pack the built file: dependency without running prepare again.
+      # Rebuild runs the install hooks for native dependencies.
       - name: Install BB integration dependencies
         run: |
-          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb --ignore-scripts
+          npm rebuild --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
       - name: Check source quality
         run: npm run lint
 
+      - name: Restore test timings
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/promptobus-test-ledger.jsonl
+          key: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-${{ github.sha }}
+          restore-keys: test-times-v1-${{ runner.os }}-node${{ matrix.node }}-
+
       - name: Test
         env:
           TMPDIR: ${{ runner.temp }}
+          npm_config_ignore_scripts: 'true'
         run: npm test
+
+      - name: Keep recent test timings
+        run: node test/ledger.mjs --compact
 
       - name: Publicity audit
         run: npm run audit
