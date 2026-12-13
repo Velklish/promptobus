@@ -25,11 +25,36 @@ const { approveStandaloneRootProfile } = await import(new URL('lib/standalone-ro
 const { readStandaloneLaunch, readStandaloneProfile, standaloneProfileFile } = await import(
   new URL('lib/standalone-root-state.js', selectedRuntime)
 );
-const { readPrivate, sameRecordVersion, writePrivate } = await import(new URL('lib/service-state.js', selectedRuntime));
+const { recordNativeBinding } = await import(new URL('lib/native-admission.js', selectedRuntime));
+const { acquireServiceLock, readPrivate, requireProcess, sameRecordVersion, writePrivate } = await import(
+  new URL('lib/service-state.js', selectedRuntime)
+);
 
 const ownerError = await withStandaloneOwner(async (factories, children) => {
   const input = { id: 'ordinary', harness: 'claude', nativeStore, executable: nativeExecutable };
   await approveStandaloneRootProfile(host, input, env);
+
+  // A new launch shares the store with earlier generations, even in a fresh service fixture.
+  const nonce = randomUUID();
+  const prior = {
+    harness: input.harness,
+    nativeStore,
+    nativeId: randomUUID(),
+    source: 'standalone',
+    runtime,
+    ownerKey: nonce,
+    process: requireProcess(),
+    nonce,
+    profile: input.id,
+    phase: 'bound',
+  };
+  const unlock = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
+  assert.ok(unlock, 'standalone startup fixture takes the admission lock');
+  try {
+    await recordNativeBinding(paths, prior, { host, env });
+  } finally {
+    unlock();
+  }
 
   // Six cases can spend at most half of the 240 s file watchdog waiting for setup.
   const deferredSetupMs = 20_000;
@@ -335,7 +360,8 @@ publish(output,result);
   await test(`Captured Claude startup discovers until its transcript authorizes the first read`, async () => {
     const positive = await deferredStart('positive');
     assert.ok(
-      positive.before?.hook.code === 0 &&
+      positive.deferredLedger === 1 &&
+        positive.before?.hook.code === 0 &&
         positive.before.absent &&
         positive.before.pid === positive.before.launcherPid &&
         positive.before.args.length === 0 &&
@@ -369,6 +395,7 @@ publish(output,result);
         positive.result.finalBinding.sessionId === positive.deferredId &&
         positive.result.final.nativeStart?.source === 'startup' &&
         positive.result.finalLedger.length === positive.deferredLedger + 1 &&
+        positive.result.finalLedger.some((binding) => isDeepStrictEqual(binding, prior)) &&
         positive.result.finalLedger.some(
           (binding) => binding.nativeId === positive.deferredId && binding.nonce === positive.result.final.nonce,
         ) &&

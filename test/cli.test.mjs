@@ -40,7 +40,7 @@ const { planReport } = await import('../lib/report.js');
 const { planReview } = await import('../lib/review.js');
 const { planApprover } = await import('../lib/approver.js');
 const { participantOf, participantRecord } = await import('../lib/store.js');
-const { stubCommand, writeHostConfig } = await import('./sandbox.mjs');
+const { makeSandbox, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
 const { brokenMessagesDir, intentFile, intentsDir, messagesDir } = await import('../dist/bus/layout.js');
 const { commitIntent, newMessage } = await import('../dist/bus/messages.js');
 
@@ -268,15 +268,11 @@ for (const stage of ['before', 'after']) {
 }
 
 const previewSeeds = new Map();
-test.after(() => {
-  for (const dir of previewSeeds.values()) rmSync(dir, { recursive: true, force: true });
-});
 
 function copyPreviewRepo(repo, filename) {
   let seed = previewSeeds.get(filename);
   if (!seed) {
-    seed = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-preview-template-'));
-    previewSeeds.set(filename, seed);
+    seed = makeSandbox('promptobus-test-preview-template-');
     const git = (...args) => execFileSync('git', args, { cwd: seed, stdio: 'pipe', encoding: 'utf8' }).trim();
     git('init', '-b', 'main');
     writeFileSync(path.join(seed, filename), 'fixture\n');
@@ -284,6 +280,7 @@ function copyPreviewRepo(repo, filename) {
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
     assert.match(git('rev-parse', 'HEAD'), /^[0-9a-f]{40,64}$/);
     assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
+    previewSeeds.set(filename, seed);
   }
   assert.equal(fs.lstatSync(repo, { throwIfNoEntry: false }), undefined);
   fs.cpSync(seed, repo, { recursive: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE });
