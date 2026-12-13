@@ -9,19 +9,23 @@ permissions:
 
 jobs:
   check:
-    name: Node ${{ matrix.node }} / ${{ matrix.os }} / pool ${{ matrix.pool }}
+    name: Node ${{ matrix.node }} / ${{ matrix.os }} / ${{ matrix.revision }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node: [26]
-        pool: [2, 4, 6]
+        revision: [d2901fc2b2480e1fde5d8aeed04f772bd56d3bbc, 1f6d7d6ba326e6c6ea333900e26b8847bbcf1806]
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ matrix.revision }}
+
+      - name: Verify the tested source
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
 
       - uses: actions/setup-node@v4
         with:
@@ -54,44 +58,16 @@ jobs:
           npm ci --prefix integrations/bb
           npm ci --prefix integrations/bb-native-observer
 
-      - name: Check source quality
-        run: npm run lint
-
-      - name: Restore identical timing history on rerun
-        if: github.run_attempt != '1'
-        uses: actions/cache/restore@v6
-        with:
-          path: node_modules/.cache/promptobus-test-ledger.jsonl
-          key: measurement-times-${{ github.run_id }}-2
-          fail-on-cache-miss: true
-
-      - name: Test
+      - name: Replay twice in isolation
         env:
           TMPDIR: ${{ runner.temp }}
-          PROMPTOBUS_TEST_POOL: ${{ matrix.pool }}
-        run: npm test
-
-      - name: Publicity audit
-        run: npm run audit
-
-      # Check the package and lockfile pin before init regenerates adapter output.
-      - name: Pin gate
-        run: npm run pins
-
-      # Generate the untracked adapter skills before validating the checkout.
-      - name: backslop init
-        run: npx --no-install backslop init --hooks claude
-
-      - name: backslop lint
-        run: npx --no-install backslop lint
-
-      # Live harness runs are never started in CI: they spend account limits
-      # and write into the home directory. When a harness exists, keep it
-      # local-only; do not add a workflow step that invokes it.
-
-      - name: Save timings for comparison
-        if: github.run_attempt == '1'
-        uses: actions/cache/save@v6
-        with:
-          path: node_modules/.cache/promptobus-test-ledger.jsonl
-          key: measurement-times-${{ github.run_id }}-${{ matrix.pool }}
+          PROMPTOBUS_TEST_POOL: '6'
+        run: |
+          status=0
+          for n in 1 2; do
+            code=0
+            PROMPTOBUS_TEST_LEDGER="$RUNNER_TEMP/attempt-$n.jsonl" npm test -- --files promptobus-opencode-cleanup.test.mjs || code=$?
+            echo "attempt $n exit $code"
+            if [ "$code" != 0 ]; then status=$code; fi
+          done
+          exit "$status"
