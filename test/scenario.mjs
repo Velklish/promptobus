@@ -949,9 +949,14 @@ export async function runScenario({
     at(REVIEW_ROUND_STEP);
   }
 
+  function workerDeliveryAfter(sentAt) {
+    // A fast take can precede the guard returning. Require a delivery newer than this send.
+    const h = healthOf(WORKER);
+    return h.unread === 0 && Date.parse(h.deliveredAt ?? '') > sentAt ? h : null;
+  }
+
   async function observeSilence() {
     await mailbox();
-    // A fast take can precede the guard returning. Require a delivery newer than this send.
     const quietAt = Date.now();
     await send({
       to: WORKER,
@@ -959,10 +964,7 @@ export async function runScenario({
       body: `${MARK.quiet}: send nothing, just end the turn`,
     });
     orchGuard();
-    const quiet = await waitStep(() => {
-      const h = healthOf(WORKER);
-      return h.unread === 0 && Date.parse(h.deliveredAt ?? '') > quietAt ? h : null;
-    });
+    const quiet = await waitStep(() => workerDeliveryAfter(quietAt));
     const lastSent = store.lastSentAt(home, TASK, WORKER);
     const spoke = lastSent !== null && lastSent > Date.parse(quiet?.deliveredAt ?? '');
     await test('step 8: the worker fetched the mailbox and ended the turn without sending anything', () => {
@@ -1023,9 +1025,12 @@ export async function runScenario({
   async function observeBlocks() {
     const stallStep = async (mark, order, want) => {
       await mailbox();
-      await send({ to: WORKER, type: 'answer', body: `${mark}: ${order}` });
+      const sentAt = Date.now();
+      const sent = await send({ to: WORKER, type: 'answer', body: `${mark}: ${order}` });
+      assert.ok(!sent.isError, `${mark} · ${tail(sent.text)}`);
       orchGuard();
       const view = await waitStep(() => {
+        if (!workerDeliveryAfter(sentAt)) return null;
         const v = wh.inspect(participantOf(WORKER)?.sessionRef);
         return v?.stall?.kind === want.kind ? v : null;
       });
@@ -1045,7 +1050,7 @@ export async function runScenario({
     });
     await test('step 9: a participant stall on the permission dialog is parsed as permission — the dialog label is the reason', () => {
       if (!(perm.view?.stall?.kind === 'permission' && perm.view.stall.reason === 'permission prompt'))
-        assert.fail(`${JSON.stringify(perm.view)} · ${wh.diagnose()}`);
+        assert.fail(`${JSON.stringify(perm.view)} · ${JSON.stringify(healthOf(WORKER))} · ${wh.diagnose()}`);
     });
     await test('step 9: the report route names claude attach and claims none of the three readings', () => {
       assert.ok(perm.said?.includes(WORKER), tail(perm.said));
@@ -1062,7 +1067,7 @@ export async function runScenario({
     await test('step 10: a participant stall on an exhausted limit is parsed as limit — the reason is from state.json', () => {
       assert.ok(
         limit.view?.stall?.kind === 'limit' && /hit your usage limit/.test(limit.view.stall.reason ?? ''),
-        `${JSON.stringify(limit.view)} · session detail: ${sessionDetail(fieldsOf(WORKER).session)}`,
+        `${JSON.stringify(limit.view)} · ${JSON.stringify(healthOf(WORKER))} · session detail: ${sessionDetail(fieldsOf(WORKER).session)}`,
       );
     });
     await test('step 10: the limit route does not call a person — the limit will reset itself, wake with a message', () => {

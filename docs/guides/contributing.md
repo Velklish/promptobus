@@ -470,6 +470,11 @@ The shared warden observation fixture replaces the record atomically, as the run
 The process pool runs both orchestration loops and the Cursor wake test.
 They check delivery, session identity and event order with bounded waits.
 The Claude loop still requires a silent-turn report from a real warden heartbeat.
+For both the permission dialog and the usage limit, the session can report
+the stall before the warden records delivery. Before advancing, the loop
+requires the expected stall, zero unread messages and a delivery timestamp
+newer than the send. The same step deadline covers all three checks.
+
 Mixed startup, standalone Codex exec and policy checks, and
 [deferred Claude startup](../../test/integration/service/standalone-root-startup.test.mjs)
 run in separate homes in the pool. The deferred startup fixture checks the

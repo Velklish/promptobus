@@ -63,6 +63,8 @@ including unreferenced modules. See
 Cursor session identity and cleanup, teamlead child IDs and deferred startup checks. The
 [bounded Cursor Stop test](../../test/cursor-stop-bounded.test.mjs) requires
 the fixture to show its owned pane before measuring Stop.
+The [Claude loop](../../test/scenario.mjs) checks fresh mailbox delivery
+on the silent turn and both scripted stalls.
 The [Cursor driver tests](../../test/promptobus-driver-cursor.test.mjs) check
 that the bundled stub opens MCP after the owner confirms the native binding.
 They verify detached worker cleanup with a session marker and a live control PID.
