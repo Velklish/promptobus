@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStandaloneHost } from '../dist/host-index.js';
+import { createStandaloneHost, writeFileAtomic } from '../dist/host-index.js';
 import {
   createTask,
   ensureRootRecord,
@@ -388,8 +388,8 @@ test('service closure requires terminal proof across parent and child routes', a
       parentMeta = readTask(home, parent);
     const routeFile = path.join(home, 'tasks', routeTask, 'task.json'),
       parentFile = path.join(home, 'tasks', parent, 'task.json');
-    const routeBytes = readFileSync(routeFile),
-      parentBytes = readFileSync(parentFile);
+    const routeText = readFileSync(routeFile, 'utf8'),
+      parentText = readFileSync(parentFile, 'utf8');
     const missingRouteParents = [
       ['terminal parent', () => {}],
       [
@@ -428,8 +428,8 @@ test('service closure requires terminal proof across parent and child routes', a
           root = structuredClone(parentMeta);
         child.participants = child.participants.filter((participant) => participant.role !== 'root');
         mutate(root);
-        writeFileSync(routeFile, JSON.stringify(child));
-        writeFileSync(parentFile, JSON.stringify(root));
+        writeFileAtomic(routeFile, JSON.stringify(child));
+        writeFileAtomic(parentFile, JSON.stringify(root));
         try {
           await rejected(
             `missing entire root route with ${name} refuses child closure and preserves metadata/watch`,
@@ -438,8 +438,8 @@ test('service closure requires terminal proof across parent and child routes', a
             routeTask,
           );
         } finally {
-          writeFileSync(routeFile, routeBytes);
-          writeFileSync(parentFile, parentBytes);
+          writeFileAtomic(routeFile, routeText);
+          writeFileAtomic(parentFile, parentText);
           writeFileSync(rootReceipt, rootBytes);
           rmSync(sessionFile(rootRecord.ref, env), { force: true });
           if (!(await workspaceServiceStatus(host, options)).warden.tasks.some((row) => row.task === routeTask)) {
@@ -521,8 +521,8 @@ test('service closure requires terminal proof across parent and child routes', a
           childOwner: participantOf(child, 'orchestrator').metadata,
           lead: participantOf(root, 'teamlead:lead0'),
         });
-        writeFileSync(routeFile, JSON.stringify(child));
-        writeFileSync(parentFile, JSON.stringify(root));
+        writeFileAtomic(routeFile, JSON.stringify(child));
+        writeFileAtomic(parentFile, JSON.stringify(root));
         try {
           await rejected(
             `root routing refuses ${name} and preserves metadata/watch`,
@@ -531,8 +531,8 @@ test('service closure requires terminal proof across parent and child routes', a
             routeTask,
           );
         } finally {
-          writeFileSync(routeFile, routeBytes);
-          writeFileSync(parentFile, parentBytes);
+          writeFileAtomic(routeFile, routeText);
+          writeFileAtomic(parentFile, parentText);
         }
       });
     }
@@ -567,7 +567,7 @@ test('service closure requires terminal proof across parent and child routes', a
       );
     } finally {
       writeFileSync(rootReceipt, rootBytes);
-      writeFileSync(parentFile, parentBytes);
+      writeFileAtomic(parentFile, parentText);
     }
     reserveLiveSeat(host, home, parent, 'worker:parent-reserved', 'codex', 'parent-reserved-fixture', env);
     const parentReservation = readFileSync(reservationFile(home, parent));

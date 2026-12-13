@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled Cursor test client waits for the native binding before opening its first MCP session. A separate HTTP check covers early initialization and refusal of a task read before binding.
 - Teamlead tests follow the child linked at launch. Cursor tests check tool children from one process snapshot, verify the detached worker query against a live PID and use the shell launcher for fixed native refusals.
 - The Claude orchestration test waits for the warden to record delivery before advancing past the permission dialog or usage limit.
+- Service closure tests replace task journals atomically so the warden can keep watching while the tests change routes.
 
 ## [0.40.1] — 2026-12-12
 
