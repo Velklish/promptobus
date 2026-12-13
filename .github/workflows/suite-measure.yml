@@ -25,11 +25,11 @@ jobs:
       with:
         persist-credentials: false
         path: b
-        ref: 28ab07b153b97507b9935b2868a3eedbef92367b
+        ref: 7082c0e70cc738c6ac18f0ff33850ae19180f222
     - name: Verify b
       working-directory: b
       run: |
-        test "$(git rev-parse HEAD)" = "28ab07b153b97507b9935b2868a3eedbef92367b"
+        test "$(git rev-parse HEAD)" = "7082c0e70cc738c6ac18f0ff33850ae19180f222"
         test ! -f .github/workflows/suite-measure.yml
         test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
     - uses: actions/setup-node@v4
@@ -117,11 +117,11 @@ jobs:
       with:
         persist-credentials: false
         path: a
-        ref: 28ab07b153b97507b9935b2868a3eedbef92367b
+        ref: 7082c0e70cc738c6ac18f0ff33850ae19180f222
     - name: Verify a
       working-directory: a
       run: |
-        test "$(git rev-parse HEAD)" = "28ab07b153b97507b9935b2868a3eedbef92367b"
+        test "$(git rev-parse HEAD)" = "7082c0e70cc738c6ac18f0ff33850ae19180f222"
         test ! -f .github/workflows/suite-measure.yml
         test ! -f node_modules/.cache/promptobus-test-ledger.jsonl
     - uses: actions/checkout@v4
