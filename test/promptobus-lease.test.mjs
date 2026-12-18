@@ -253,61 +253,71 @@ test('machine lease serializes commands and reports waits', async () => {
 });
 
 // Two approval branches start from one main tip. Only one publisher may touch its index at a time.
-test('keyed publications serialize fast-forwards and preserve refusal evidence', async () => {
-  const repo = path.join(SB, 'publication');
-  mkdirSync(repo);
-  const git = (...args) =>
-    spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
-  const mustGit = (...args) => {
-    const r = git(...args);
-    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
-    return r.stdout.trim();
-  };
-  mustGit('init', '-q', '-b', 'main');
-  writeFileSync(path.join(repo, '.gitignore'), '.claude/worktrees/\n');
-  writeFileSync(path.join(repo, 'base.txt'), 'base\n');
-  mustGit('add', '.');
-  mustGit('commit', '-qm', 'base');
-  const branch = (name) => {
-    const at = path.join(repo, '.claude', 'worktrees', name);
-    mustGit('worktree', 'add', '-q', '-b', `accept-${name}`, at, 'main');
-    writeFileSync(path.join(at, `${name}.txt`), `${name}\n`);
-    const r = spawnSync('git', ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], {
-      encoding: 'utf8',
+test(
+  'keyed publications serialize fast-forwards and preserve refusal evidence',
+  { skip: process.platform === 'win32' && 'keyed publication lease currently requires a POSIX shell on win32' },
+  async () => {
+    const repo = path.join(SB, 'publication');
+    mkdirSync(repo);
+    const git = (...args) =>
+      spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    const mustGit = (...args) => {
+      const r = git(...args);
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    mustGit('init', '-q', '-b', 'main');
+    writeFileSync(path.join(repo, '.gitignore'), '.claude/worktrees/\n');
+    writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+    mustGit('add', '.');
+    mustGit('commit', '-qm', 'base');
+    const branch = (name) => {
+      const at = path.join(repo, '.claude', 'worktrees', name);
+      mustGit('worktree', 'add', '-q', '-b', `accept-${name}`, at, 'main');
+      writeFileSync(path.join(at, `${name}.txt`), `${name}\n`);
+      const r = spawnSync('git', ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], {
+        encoding: 'utf8',
+      });
+      if (r.status !== 0) throw new Error(r.stderr);
+      const committed = spawnSync(
+        'git',
+        ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', name],
+        {
+          encoding: 'utf8',
+        },
+      );
+      if (committed.status !== 0) throw new Error(committed.stderr);
+    };
+    branch('a');
+    branch('b');
+    writeFileSync(path.join(repo, 'owner-untracked.txt'), 'owner bytes\n');
+    const stamps = path.join(SB, 'publish-stamps.log');
+    const events = () =>
+      existsSync(stamps)
+        ? readFileSync(stamps, 'utf8')
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+        : [];
+    const result = (name) => path.join(SB, `publish-${name}.json`);
+    const evidence = (name, cli, allEvents = events()) => ({
+      cli,
+      events: allEvents.filter((event) => event.name === name),
+      file: result(name),
+      exists: existsSync(result(name)),
     });
-    if (r.status !== 0) throw new Error(r.stderr);
-    const committed = spawnSync('git', ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', name], {
-      encoding: 'utf8',
-    });
-    if (committed.status !== 0) throw new Error(committed.stderr);
-  };
-  branch('a');
-  branch('b');
-  writeFileSync(path.join(repo, 'owner-untracked.txt'), 'owner bytes\n');
-  const stamps = path.join(SB, 'publish-stamps.log');
-  const events = () =>
-    existsSync(stamps)
-      ? readFileSync(stamps, 'utf8')
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
-  const result = (name) => path.join(SB, `publish-${name}.json`);
-  const evidence = (name, cli, allEvents = events()) => ({
-    cli,
-    events: allEvents.filter((event) => event.name === name),
-    file: result(name),
-    exists: existsSync(result(name)),
-  });
-  const resultReady = ({ cli, events, exists }, code) =>
-    cli.code === code && cli.signal === null && exists && events.map((event) => event.event).join(',') === 'enter,exit';
-  const neverEntered = ({ cli, events, exists }) => cli.signal === null && !exists && events.length === 0;
-  const release = path.join(SB, 'release-publisher-a');
-  const publisherScript = path.join(SB, 'publisher.cjs');
-  writeFileSync(
-    publisherScript,
-    `
+    const resultReady = ({ cli, events, exists }, code) =>
+      cli.code === code &&
+      cli.signal === null &&
+      exists &&
+      events.map((event) => event.event).join(',') === 'enter,exit';
+    const neverEntered = ({ cli, events, exists }) => cli.signal === null && !exists && events.length === 0;
+    const release = path.join(SB, 'release-publisher-a');
+    const publisherScript = path.join(SB, 'publisher.cjs');
+    writeFileSync(
+      publisherScript,
+      `
     const fs = require('fs'), cp = require('child_process'), path = require('path');
     const [name, releaseFile] = process.argv.slice(2);
     const repo = ${JSON.stringify(repo)};
@@ -333,167 +343,204 @@ test('keyed publications serialize fast-forwards and preserve refusal evidence',
       const timer = setInterval(() => { if (fs.existsSync(releaseFile)) { clearInterval(timer); publish(); } }, 20);
     } else { publish(); }
   `,
-  );
-  const publisher = (name, ...args) => [process.execPath, publisherScript, name, ...args];
-  const publishUnderLease = (name, key, wait, command) =>
-    run(['--as', `approver:${name}`, '--key', key, '--wait', String(wait), '--', ...command], {
-      drainStdio: true,
-      waitFor: ' — waiting, up to ',
-      env: { LC_ALL: 'C' },
-    });
-  const a = publishUnderLease('a', repo, 30, publisher('a', release));
-  let b, ra, rb;
-  try {
-    await until(() => existsSync(stamps) || a.child.exitCode !== null || a.child.signalCode !== null);
-    const alias = path.join(SB, 'publication-alias');
-    symlinkSync(repo, alias);
-    const timedOut = evidence('timeout', await publishUnderLease('timeout', alias, 0, publisher('timeout')).done);
-    assert.ok(
-      neverEntered(timedOut) &&
-        timedOut.cli.code === 1 &&
-        /clone publication lease is held by approver:a .* — waited .* the bound; your command was not run/.test(
-          timedOut.cli.err,
-        ),
-      'a keyed lease wait refusal leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(timedOut),
     );
-    b = publishUnderLease('b', alias, 30, publisher('b'));
-    await Promise.race([b.saw, b.done]);
-    const otherRepo = path.join(SB, 'other-publication');
-    mkdirSync(otherRepo);
-    const otherMarker = path.join(SB, 'other-publisher.ran');
-    const other = await publishUnderLease('other', otherRepo, 5, [
-      process.execPath,
+    const publisher = (name, ...args) => [process.execPath, publisherScript, name, ...args];
+    const publishUnderLease = (name, key, wait, command) =>
+      run(['--as', `approver:${name}`, '--key', key, '--wait', String(wait), '--', ...command], {
+        drainStdio: true,
+        waitFor: ' — waiting, up to ',
+        env: { LC_ALL: 'C' },
+      });
+    const a = publishUnderLease('a', repo, 30, publisher('a', release));
+    let b, ra, rb;
+    try {
+      await until(() => existsSync(stamps) || a.child.exitCode !== null || a.child.signalCode !== null);
+      const alias = path.join(SB, 'publication-alias');
+      symlinkSync(repo, alias);
+      const timedOut = evidence('timeout', await publishUnderLease('timeout', alias, 0, publisher('timeout')).done);
+      assert.ok(
+        neverEntered(timedOut) &&
+          timedOut.cli.code === 1 &&
+          /clone publication lease is held by approver:a .* — waited .* the bound; your command was not run/.test(
+            timedOut.cli.err,
+          ),
+        'a keyed lease wait refusal leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(timedOut),
+      );
+      b = publishUnderLease('b', alias, 30, publisher('b'));
+      await Promise.race([b.saw, b.done]);
+      const otherRepo = path.join(SB, 'other-publication');
+      mkdirSync(otherRepo);
+      const otherMarker = path.join(SB, 'other-publisher.ran');
+      const other = await publishUnderLease('other', otherRepo, 5, [
+        process.execPath,
+        '-e',
+        `require('fs').writeFileSync(${JSON.stringify(otherMarker)}, '1')`,
+      ]).done;
+      const aHolding = (seen) => seen.length === 1 && seen[0].name === 'a' && seen[0].event === 'enter';
+      const duringOther = events();
+      assert.ok(
+        other.code === 0 && existsSync(otherMarker) && aHolding(duringOther),
+        'a different clone key can publish while the first publisher is held' +
+          ' — ' +
+          JSON.stringify({ other, events: duringOther }),
+      );
+      const machineA = run(['--as', 'worker:machine-a', '--wait', '10', '--', ...measure('within-a')]);
+      const machineB = run(['--as', 'worker:machine-b', '--wait', '10', '--', ...measure('within-b')]);
+      const machineResults = await Promise.all([machineA.done, machineB.done]);
+      const machineSpans = measuredSpans('within-');
+      const [machineFirst, machineSecond] = machineSpans;
+      const duringMachine = events();
+      assert.ok(
+        machineResults.every((r) => r.code === 0) &&
+          machineSecond?.enter >= machineFirst?.exit &&
+          aHolding(duringMachine),
+        'machine holders still exclude each other while a keyed publisher holds the clone' +
+          ' — ' +
+          JSON.stringify({ machineResults, machineSpans, events: duringMachine }),
+      );
+    } finally {
+      writeFileSync(release, 'go');
+      [ra, rb] = await Promise.all([a.done, b?.done]);
+    }
+    const finished = events();
+    const first = evidence('a', ra, finished);
+    const second = evidence('b', rb, finished);
+    assert.ok(resultReady(first, 0), JSON.stringify(first));
+    assert.ok(resultReady(second, 128), JSON.stringify(second));
+    const aExit = first.events.find((event) => event.event === 'exit')?.at;
+    const bEnter = second.events.find((event) => event.event === 'enter')?.at;
+    assert.ok(
+      bEnter >= aExit && rb.err.includes('clone publication lease is held by approver:a'),
+      'two publishers keyed by the canonical clone root, including a symlink alias, do not overlap' +
+        ' — ' +
+        JSON.stringify({ a: first, b: second }),
+    );
+    const accepted = JSON.parse(readFileSync(first.file, 'utf8'));
+    const rejected = JSON.parse(readFileSync(second.file, 'utf8'));
+    const target = mustGit('rev-parse', 'accept-a');
+    assert.equal(accepted.code, 0);
+    assert.notEqual(accepted.before.head, accepted.after.head);
+    assert.equal(accepted.after.head, target);
+    assert.equal(rejected.code, rb.code);
+    assert.match(rejected.stderr, /not possible to fast-forward/i);
+    assert.equal(JSON.stringify(rejected.before), JSON.stringify(rejected.after));
+    assert.equal(rejected.before.head, target);
+    assert.equal(rejected.before.status, '?? owner-untracked.txt\n');
+    const missingCommand = path.join(SB, 'publisher-executable-does-not-exist');
+    const failedLaunch = evidence('launch', await publishUnderLease('launch', repo, 0, [missingCommand]).done);
+    assert.ok(
+      neverEntered(failedLaunch) &&
+        [126, 127].includes(failedLaunch.cli.code) &&
+        failedLaunch.cli.err.includes(missingCommand) &&
+        /not found|no such file/i.test(failedLaunch.cli.err),
+      'a keyed child launch failure leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(failedLaunch),
+    );
+    const missingMarker = path.join(SB, 'missing-key-command.ran');
+    const missing = await run([
+      '--key',
+      path.join(SB, 'no-such-clone'),
+      '--',
+      'node',
       '-e',
-      `require('fs').writeFileSync(${JSON.stringify(otherMarker)}, '1')`,
+      `require('fs').writeFileSync(${JSON.stringify(missingMarker)}, '1')`,
     ]).done;
-    const aHolding = (seen) => seen.length === 1 && seen[0].name === 'a' && seen[0].event === 'enter';
-    const duringOther = events();
     assert.ok(
-      other.code === 0 && existsSync(otherMarker) && aHolding(duringOther),
-      'a different clone key can publish while the first publisher is held' +
-        ' — ' +
-        JSON.stringify({ other, events: duringOther }),
+      missing.code === 1 && missing.err.includes('--key') && !existsSync(missingMarker),
+      'a missing clone key refuses before running the publication command' + ' — ' + JSON.stringify(missing),
     );
-    const machineA = run(['--as', 'worker:machine-a', '--wait', '10', '--', ...measure('within-a')]);
-    const machineB = run(['--as', 'worker:machine-b', '--wait', '10', '--', ...measure('within-b')]);
-    const machineResults = await Promise.all([machineA.done, machineB.done]);
-    const machineSpans = measuredSpans('within-');
-    const [machineFirst, machineSecond] = machineSpans;
-    const duringMachine = events();
-    assert.ok(
-      machineResults.every((r) => r.code === 0) &&
-        machineSecond?.enter >= machineFirst?.exit &&
-        aHolding(duringMachine),
-      'machine holders still exclude each other while a keyed publisher holds the clone' +
-        ' — ' +
-        JSON.stringify({ machineResults, machineSpans, events: duringMachine }),
-    );
-  } finally {
-    writeFileSync(release, 'go');
-    [ra, rb] = await Promise.all([a.done, b?.done]);
-  }
-  const finished = events();
-  const first = evidence('a', ra, finished);
-  const second = evidence('b', rb, finished);
-  assert.ok(resultReady(first, 0), JSON.stringify(first));
-  assert.ok(resultReady(second, 128), JSON.stringify(second));
-  const aExit = first.events.find((event) => event.event === 'exit')?.at;
-  const bEnter = second.events.find((event) => event.event === 'enter')?.at;
-  assert.ok(
-    bEnter >= aExit && rb.err.includes('clone publication lease is held by approver:a'),
-    'two publishers keyed by the canonical clone root, including a symlink alias, do not overlap' +
-      ' — ' +
-      JSON.stringify({ a: first, b: second }),
-  );
-  const accepted = JSON.parse(readFileSync(first.file, 'utf8'));
-  const rejected = JSON.parse(readFileSync(second.file, 'utf8'));
-  const target = mustGit('rev-parse', 'accept-a');
-  assert.equal(accepted.code, 0);
-  assert.notEqual(accepted.before.head, accepted.after.head);
-  assert.equal(accepted.after.head, target);
-  assert.equal(rejected.code, rb.code);
-  assert.match(rejected.stderr, /not possible to fast-forward/i);
-  assert.equal(JSON.stringify(rejected.before), JSON.stringify(rejected.after));
-  assert.equal(rejected.before.head, target);
-  assert.equal(rejected.before.status, '?? owner-untracked.txt\n');
-  const missingCommand = path.join(SB, 'publisher-executable-does-not-exist');
-  const failedLaunch = evidence('launch', await publishUnderLease('launch', repo, 0, [missingCommand]).done);
-  assert.ok(
-    neverEntered(failedLaunch) &&
-      [126, 127].includes(failedLaunch.cli.code) &&
-      failedLaunch.cli.err.includes(missingCommand) &&
-      /not found|no such file/i.test(failedLaunch.cli.err),
-    'a keyed child launch failure leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(failedLaunch),
-  );
-  const missingMarker = path.join(SB, 'missing-key-command.ran');
-  const missing = await run([
-    '--key',
-    path.join(SB, 'no-such-clone'),
-    '--',
-    'node',
-    '-e',
-    `require('fs').writeFileSync(${JSON.stringify(missingMarker)}, '1')`,
-  ]).done;
-  assert.ok(
-    missing.code === 1 && missing.err.includes('--key') && !existsSync(missingMarker),
-    'a missing clone key refuses before running the publication command' + ' — ' + JSON.stringify(missing),
-  );
-});
+  },
+);
 
 // A dead wrapper cannot free a clone lock while its exec'd publication command survives.
-test('keyed holder lasts until its child exits', async () => {
-  const repo = path.join(SB, 'surviving-publication');
-  mkdirSync(repo);
-  const pidFile = path.join(SB, 'surviving-publisher.pid');
-  const release = path.join(SB, 'release-survivor');
-  const ran = path.join(SB, 'after-survivor.ran');
-  orphans.push(pidFile);
-  const survivor = [
-    'node',
-    '-e',
-    `
+test(
+  'keyed holder lasts until its child exits',
+  { skip: process.platform === 'win32' && 'keyed publication lease currently requires a POSIX shell on win32' },
+  async () => {
+    const repo = path.join(SB, 'surviving-publication');
+    mkdirSync(repo);
+    const pidFile = path.join(SB, 'surviving-publisher.pid');
+    const release = path.join(SB, 'release-survivor');
+    const ran = path.join(SB, 'after-survivor.ran');
+    orphans.push(pidFile);
+    const survivor = [
+      'node',
+      '-e',
+      `
     const fs = require('fs');
     fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid) + '\\n');
     const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) clearInterval(timer); }, 20);
   `,
-  ];
-  const holder = run(['--as', 'approver:killed-wrapper', '--key', repo, '--wait', '10', '--', ...survivor]);
-  const { pid: commandPid, raw: rawPidBytes } = await waitForPid(pidFile);
-  holder.child.kill('SIGKILL');
-  await holder.done;
-  const held = lease.readLease(ROOT, repo).holder;
-  const waiter = run([
-    '--as',
-    'approver:after-kill',
-    '--key',
-    repo,
-    '--wait',
-    '10',
-    '--',
-    'node',
-    '-e',
-    `require('fs').writeFileSync(${JSON.stringify(ran)}, '1')`,
-  ]);
-  let next;
-  try {
-    await until(() => waiter.err().includes('waiting') || existsSync(ran), 5000);
-    assert.ok(held?.alive, JSON.stringify(held));
-    assert.equal(held.childPid, commandPid, rawPidBytes);
-    assert.match(waiter.err(), /waiting/);
-    assert.equal(existsSync(ran), false);
-  } finally {
-    writeFileSync(release, 'go');
-    next = await waiter.done;
-  }
-  assert.ok(
-    next.code === 0 &&
-      existsSync(ran) &&
-      /^clone publication lease: free/.test(lease.leaseLines(ROOT, Date.now(), repo)[0]),
-    'the next keyed publisher runs after the surviving child exits' +
-      ' — ' +
-      JSON.stringify({ next, lines: lease.leaseLines(ROOT, Date.now(), repo) }),
-  );
-});
+    ];
+    const holder = run(['--as', 'approver:killed-wrapper', '--key', repo, '--wait', '10', '--', ...survivor]);
+    const { pid: commandPid, raw: rawPidBytes } = await waitForPid(pidFile);
+    holder.child.kill('SIGKILL');
+    await holder.done;
+    const held = lease.readLease(ROOT, repo).holder;
+    const waiter = run([
+      '--as',
+      'approver:after-kill',
+      '--key',
+      repo,
+      '--wait',
+      '10',
+      '--',
+      'node',
+      '-e',
+      `require('fs').writeFileSync(${JSON.stringify(ran)}, '1')`,
+    ]);
+    let next;
+    try {
+      await until(() => waiter.err().includes('waiting') || existsSync(ran), 5000);
+      assert.ok(held?.alive, JSON.stringify(held));
+      assert.equal(held.childPid, commandPid, rawPidBytes);
+      assert.match(waiter.err(), /waiting/);
+      assert.equal(existsSync(ran), false);
+    } finally {
+      writeFileSync(release, 'go');
+      next = await waiter.done;
+    }
+    assert.ok(
+      next.code === 0 &&
+        existsSync(ran) &&
+        /^clone publication lease: free/.test(lease.leaseLines(ROOT, Date.now(), repo)[0]),
+      'the next keyed publisher runs after the surviving child exits' +
+        ' — ' +
+        JSON.stringify({ next, lines: lease.leaseLines(ROOT, Date.now(), repo) }),
+    );
+  },
+);
+
+test(
+  'keyed publication refuses on win32 without running the command or leaving a lock',
+  { skip: process.platform !== 'win32' && 'Windows refusal check' },
+  async () => {
+    const repo = path.join(SB, 'win32-keyed-refusal');
+    mkdirSync(repo);
+    const marker = path.join(SB, 'win32-keyed-refusal.ran');
+    const result = await run([
+      '--as',
+      'approver:win32',
+      '--key',
+      repo,
+      '--wait',
+      '5',
+      '--',
+      process.execPath,
+      '-e',
+      `require('fs').writeFileSync(${JSON.stringify(marker)}, '1')`,
+    ]).done;
+    const scope = createHash('sha256').update(realpathSync(repo)).digest('hex');
+    const lock = path.join(ROOT, 'keys', `${scope}.lock`);
+    assert.ok(
+      result.code !== 0 &&
+        result.err.includes('requires a POSIX shell') &&
+        !existsSync(marker) &&
+        !existsSync(lock) &&
+        lease.readLease(ROOT, repo).holder === null,
+      'win32 keyed publication refuses cleanly — ' + JSON.stringify({ result, lockExists: existsSync(lock) }),
+    );
+  },
+);
 
 // If the wrapper died before its child registered, automatic recovery has no safe proof.
 test('a dead wrapper without a known child requires explicit recovery', async () => {
