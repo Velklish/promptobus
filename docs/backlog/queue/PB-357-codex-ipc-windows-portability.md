@@ -1,5 +1,6 @@
 # PB-357 · Use platform-appropriate Windows named pipes for Codex session IPC
 
+- **Order:** 30
 - **Scope:** [Codex session driver](../../reference/05-drivers.md)
 - **Created:** 2026-10-08
 - **Dependencies:** none
@@ -37,3 +38,10 @@ The existing Windows keyed-publication record concerns POSIX child-PID registrat
 - **Deferred:** 2026-10-09
 - **Reason:** The required Windows IPC failure, connection, reconnect and cleanup checks cannot be measured on the current macOS host. A POSIX-only test is insufficient evidence of Windows support.
 - **Return condition:** A disposable Windows host with the supported Codex CLI is available and its IPC verification is authorized. First capture the current endpoint outcome, then implement platform selection and verify both Windows and POSIX boundaries.
+
+## Queue update (2026-12-19)
+
+Returned from `deferred/` to `queue/` by owner decision to implement Windows named pipes for Codex session IPC. Current source locations verified on `main` at `fba1c4246406356d7232a42700ff012c47d6bfbd`:
+
+- `socketPath` is now in `lib/codex-session.ts:450-461` with a hardcoded `'/tmp'` fallback instead of `tmpdir()`, and still lacks a Windows branch.
+- Socket ownership and cleanup in `lib/codex-session.ts:1578-1582` and `lib/codex-session.ts:2560-2567` call `lstatSync(sock)`, track `{ dev, ino }`, and call `rmSync(sock)`, which must also be adapted for Windows named pipes (`\\.\pipe\...`).
