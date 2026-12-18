@@ -466,12 +466,17 @@ test('out-of-store files, non-regular entries and oversize records fail without 
     home,
   ]) {
     const outside = path.join(cwd, 'outside-fixture');
+    const isDir = file === directory || file === home;
     renameSync(file, outside);
-    symlinkSync(outside, file, file === directory || file === home ? 'dir' : 'file');
+    let linked = false;
     try {
+      symlinkSync(outside, file, isDir ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file');
+      linked = true;
       assertUnavailable();
+    } catch (error) {
+      if (process.platform !== 'win32' || isDir || error?.code !== 'EPERM') throw error;
     } finally {
-      unlinkSync(file);
+      if (linked) unlinkSync(file);
       renameSync(outside, file);
     }
   }

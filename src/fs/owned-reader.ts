@@ -11,13 +11,18 @@ const sameInode = (a: { dev: number; ino: number }, b: { dev: number; ino: numbe
 export class OwnedReadChanged extends Error {}
 
 export function ownedReader(configured: string, { bounded = true } = {}) {
+  const isWin = process.platform === 'win32';
   const uid = process.getuid?.();
-  if (uid === undefined || !constants.O_NOFOLLOW)
+  if (!isWin && (uid === undefined || !constants.O_NOFOLLOW))
     throw new Error('cannot verify store file ownership on this platform');
-  const owned = (stat: { uid: number }) => stat.uid === uid;
+  // Windows reports uid 0 without ACL ownership; rely on reparse-point and inode checks instead.
+  const owned = isWin ? () => true : (stat: { uid: number }) => stat.uid === uid;
+  const realpath = isWin ? realpathSync.native : realpathSync;
+  const openFlags = isWin ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
   const base = lstatSync(configured);
-  if (!base.isDirectory() || !owned(base)) throw new Error('store root is not an owned directory');
-  const root = realpathSync(configured);
+  if (!base.isDirectory() || base.isSymbolicLink() || !owned(base))
+    throw new Error('store root is not an owned directory');
+  const root = realpath(configured);
   if (!sameInode(base, lstatSync(root))) throw new Error('store root changed during resolution');
   let bytesLeft = bounded ? READ_BUDGET : Infinity;
   const refuse = (file: string): never => {
@@ -28,11 +33,11 @@ export function ownedReader(configured: string, { bounded = true } = {}) {
     if (path.isAbsolute(rel) || rel === '..' || rel.startsWith(`..${path.sep}`) || path.resolve(dir) !== dir)
       refuse(dir);
     let current = root;
-    if (!sameInode(base, lstatSync(root)) || realpathSync(root) !== root) refuse(root);
+    if (!sameInode(base, lstatSync(root)) || realpath(root) !== root) refuse(root);
     for (const component of rel ? rel.split(path.sep) : []) {
       current = path.join(current, component);
       const stat = lstatSync(current);
-      if (!stat.isDirectory() || !owned(stat)) refuse(current);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat)) refuse(current);
     }
   };
   const text = (file: string, max = bounded ? DEFAULT_BYTES : Infinity): string | null => {
@@ -41,8 +46,9 @@ export function ownedReader(configured: string, { bounded = true } = {}) {
       if (path.resolve(file) !== file) refuse(file);
       directory(path.dirname(file));
       const before = lstatSync(file);
-      if (!before.isFile() || !owned(before) || before.size > max || realpathSync(file) !== file) refuse(file);
-      fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      if (!before.isFile() || before.isSymbolicLink() || !owned(before) || before.size > max || realpath(file) !== file)
+        refuse(file);
+      fd = openSync(file, openFlags);
       const stat = fstatSync(fd);
       if (!stat.isFile() || !owned(stat) || stat.size > max) refuse(file);
       if (!sameInode(before, stat))
@@ -57,7 +63,7 @@ export function ownedReader(configured: string, { bounded = true } = {}) {
         size += n;
       }
       directory(path.dirname(file));
-      if (size !== stat.size || realpathSync(file) !== file) refuse(file);
+      if (size !== stat.size || realpath(file) !== file) refuse(file);
       return buffer.subarray(0, size).toString('utf8');
     } catch (error) {
       if (fd === undefined && missing(error)) return null;

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Convert local filesystem paths to `file://` URLs for dynamic ESM imports in tests and scripts, and enforce the rule with a unit test.
 - Guard POSIX keyed-publication lease tests on Windows and explicitly verify the current `win32` refusal.
 - Review previews normalize physical checkout and workspace paths with `realpathSync.native` so Windows short and long spellings resolve consistently, and pass a packaged empty global Git configuration file instead of `os.devNull` during isolated comparison.
+- Support fail-closed Windows reparse-point, physical-path and NTFS inode checks in `ownedReader`, unblocking Windows review checkpoint previews and `observe` without weakening POSIX checks.
 
 ## [0.40.1] — 2026-12-12
 
