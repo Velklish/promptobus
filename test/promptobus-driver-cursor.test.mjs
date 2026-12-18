@@ -106,18 +106,20 @@ const {
   workspaceHash,
   writeSession,
   searchPath,
-} = await import(path.join(here, '..', 'lib', 'cursor-persist.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'cursor-persist.js')).href);
 const tmuxSessions = (options) => requiredTmuxSessions(readTmuxSessions, options);
 const resolvedTmux = tmuxBin({ env: process.env });
 if (resolvedTmux !== path.join(SB, 'bin', 'tmux'))
   throw new Error(`Cursor fixture did not resolve its own tmux: ${resolvedTmux}`);
-const { driverByHarness, REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
-const { liftHarness, skillsNote, writeLaunchFiles } = await import(path.join(here, '..', 'lib', 'spawn.js'));
-const { approverLayer } = await import(path.join(here, '..', 'lib', 'approver.js'));
-const { guardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
-const { APPROVER } = await import(path.join(here, '..', 'dist', 'index.js'));
+const { driverByHarness, REGISTRY } = await import(pathToFileURL(path.join(here, '..', 'lib', 'drivers.js')).href);
+const { liftHarness, skillsNote, writeLaunchFiles } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'spawn.js')).href
+);
+const { approverLayer } = await import(pathToFileURL(path.join(here, '..', 'lib', 'approver.js')).href);
+const { guardHookCommand } = await import(pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href);
+const { APPROVER } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
 const { readPrivate, writePrivate, recordVersion, sameRecordVersion } = await import(
-  path.join(here, '..', 'lib', 'service-state.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'service-state.js')).href
 );
 
 const TASK = 'cursorbus-t20260903-000000';
@@ -2697,7 +2699,7 @@ const {
   GateError: OffGateError,
   snapshotSessions: offSnapshot,
   liveParticipant: offLive,
-} = await import(path.join(here, '..', 'dist', 'index.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
 const offNowhere = await withTmuxAt({ HOME: offEmptyHome, installs: '' }, () => ({
   inspected: offThrown(() => cursorDriver.inspect(offRef)),
   snapshot: offSnapshot([offParticipant], REGISTRY),

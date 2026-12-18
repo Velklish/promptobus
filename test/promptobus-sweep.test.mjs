@@ -14,13 +14,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 writeHostConfig(SB);
 const HOME = path.join(SB, '.promptobus');
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const bus = await import(path.join(here, '..', 'dist', 'index.js'));
-const telemetry = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
-const { childOf, keptBy, keptPaths, sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
-const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const bus = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
+const telemetry = await import(pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')).href);
+const { childOf, keptBy, keptPaths, sweep } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'sweep.js')).href
+);
+const { createWorktree } = await import(pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href);
+const { done } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
 
 const HOST = hostOf(SB);
 const git = (cwd, ...args) =>

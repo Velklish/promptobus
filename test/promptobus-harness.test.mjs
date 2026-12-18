@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { listenTestSocket, makeSandbox, makeSockPath, writeHostConfig } from './sandbox.mjs';
 import {
@@ -40,10 +40,12 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.join(here, '..', 'bin', 'promptobus.js');
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { claudeDriver, knockSocket } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { claudeDriver, knockSocket } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href
+);
 const { bgSessions, findSession, resetBgSessionsCache, sessionLiveness } = await import(
-  path.join(here, '..', 'lib', 'liftoff.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'liftoff.js')).href
 );
 
 const SB = makeSandbox('promptobus-harness-');
@@ -129,7 +131,7 @@ if (service) {
   await test('the harness-owned service physically exits before fixture removal', () =>
     assert.ok(!sameProcess(service.process)));
 }
-const { run } = await import(path.join(here, '..', 'lib', 'exec.js'));
+const { run } = await import(pathToFileURL(path.join(here, '..', 'lib', 'exec.js')).href);
 const claude = (...args) => run('claude', args, { cwd: SB, encoding: 'utf8' });
 
 planParticipant(HARNESS, ADDR, {

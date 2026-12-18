@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from '../lib/exec.js';
 import { dropSessionLeaks, SESSION_LEAK_VARS } from '../test/hygiene.mjs';
 import { TEST_SOCKET_ROOT, writeHostConfig } from '../test/sandbox.mjs';
@@ -351,7 +351,7 @@ try {
   let sessions = null;
   let registryError;
   try {
-    const { runClaude } = await import(path.join(PKG, 'lib', 'liftoff.js'));
+    const { runClaude } = await import(pathToFileURL(path.join(PKG, 'lib', 'liftoff.js')).href);
     const { r, missing } = runClaude(['agents', '--json']);
     if (missing) registryError = missing;
     else sessions = parseLiveSessions(r);

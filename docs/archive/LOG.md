@@ -865,3 +865,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-416.21"></a>`PB-416.21-windows-wrapper-runtime-proof-unavailable` · 2026-12-19 · completed · — · Retain unavailable Windows wrapper runtime coverage
 - <a id="pb-528"></a>`PB-528-windows-crlf-gitattributes-audit` · 2026-12-19 · completed · — · Enforce LF line endings via .gitattributes and handle CRLF in scripts/audit-public.mjs
 - <a id="pb-530"></a>`PB-530-windows-cli-test-symlink-and-path` · 2026-12-19 · completed · — · Fix Windows symlink EPERM and info/attributes path separator failures in test/cli.test.mjs
+- <a id="pb-529"></a>`PB-529-windows-esm-file-url-imports` · 2026-12-19 · completed · — · Convert raw filesystem paths to file:// URLs for dynamic ESM imports in test/ and scripts/

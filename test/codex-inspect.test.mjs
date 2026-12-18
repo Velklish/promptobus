@@ -7,7 +7,7 @@ import test from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dropSession, oldestPending, outstandingAfterResolved, readyMs, writeSession } from '../lib/codex-session.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +20,7 @@ process.on('exit', () => {
   }
 });
 process.env.PROMPTOBUS_CODEX_HOME = HOME;
-const { codexDriver } = await import(path.join(here, '..', 'lib', 'driver-codex.js'));
+const { codexDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-codex.js')).href);
 
 const DEAD = 999_999_999;
 
@@ -268,7 +268,7 @@ await test('Successful turn clears the stall', () => {
 // a turn a knock just started is running. The text is the one measured on 2026-09-17, time moved ahead.
 
 await test('Only a future named reset holds the session', async () => {
-  const { namedReset } = await import(path.join(here, '..', 'dist', 'index.js'));
+  const { namedReset } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
   const year = new Date().getFullYear() + 1;
   const QUOTA = `You've hit your usage limit. Upgrade to Pro or try again at Sep 19th, ${year} 12:15 PM.`;
   const failed = (error) => ({ id: 'turn-q', status: 'failed', at: new Date().toISOString(), error });

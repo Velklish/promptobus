@@ -2,9 +2,10 @@
 // BEFORE any session is spent. A script-local helper of the live scripts, not a suite module.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { MECHANISM_ROOT } from '../test/scenario.mjs';
 
-const { ownerCodexHome } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js'));
+const { ownerCodexHome } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js')).href);
 
 const CATALOG_TIMEOUT_MS = 15000;
 

@@ -56,9 +56,9 @@ const PACKAGE_VERSION = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8')).version;
 const reviewUrl = new URL('../lib/review.js', import.meta.url).href;
 const { planReview, review, requireStepResults, denyToolsRefusal, writeDiff } = await import(reviewUrl);
 const { EFFORT_LEVELS, REVIEWER_DENY, SESSION_ENV_DROP } = await import(
-  path.join(here, '..', 'lib', 'driver-claude.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href
 );
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
 function stoppedCodexFixture(home, task) {
   const p = store.participantOf(store.readTask(home, task), 'reviewer:orders-api');
   const record = {
@@ -86,9 +86,11 @@ function stoppedCodexFixture(home, task) {
   assert.ok(readStopConfirmation(file, record).ok);
   store.withTaskLock(home, task, () => retainNativeStop(record, file));
 }
-const { status } = await import(path.join(here, '..', 'lib', 'status.js'));
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
-const { GUARD_HOOK_EVENT, managedGuardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
+const { status } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
+const { GUARD_HOOK_EVENT, managedGuardHookCommand } = await import(
+  pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href
+);
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
@@ -767,7 +769,9 @@ writeFileSync(path.join(store.filesDir(home, task.id), 'review-orders-api.diff')
 claudeSays(JSON.stringify([{ name: SESSION, status: 'running' }]));
 const TOOL = { ok: true, bin: path.join(BIN, 'claude') };
 const { boundSessionOf, openEngine } = await import('../dist/index.js');
-const { telemetryRecords, tallies } = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
+const { telemetryRecords, tallies } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')).href
+);
 
 await test('A live reviewer receives a new diff and keeps its model and effort', async () => {
   const { plan: again, output: dryReuse } = await captureLaunch(() =>
@@ -3201,7 +3205,7 @@ await test('Reviewer reads gate records without executing commands', async (t) =
   assert.match(gatePlan.prompt, /a mutation that reddens nothing is not saved by writing one/);
 });
 
-const wdn = await import(path.join(here, '..', 'lib', 'warden.js'));
+const wdn = await import(pathToFileURL(path.join(here, '..', 'lib', 'warden.js')).href);
 const LIFT_SESSION = 'sess-pb233-orkestrator';
 const LIFT_SOCK = path.join(SB, 'pb233-orch.sock');
 const LIFT_A = 'pb233-a-t20260917-100000';

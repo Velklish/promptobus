@@ -5,7 +5,7 @@ import './home.mjs';
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
@@ -19,16 +19,16 @@ const ROOT = realpathSync(SB);
 const HOME = path.join(ROOT, '.promptobus');
 const TASK = 'sendtest-t20260912-000000';
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { helpText, runPromptobus } = await import(path.join(here, '..', 'lib', 'cli.js'));
-const { serve } = await import(path.join(here, '..', 'lib', 'server.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { helpText, runPromptobus } = await import(pathToFileURL(path.join(here, '..', 'lib', 'cli.js')).href);
+const { serve } = await import(pathToFileURL(path.join(here, '..', 'lib', 'server.js')).href);
 const runPromptobusHelp = () => {
   console.log(helpText(host));
 };
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
-const { sessionEnv } = await import(path.join(here, '..', 'lib', 'spawn.js'));
-const { driverByHarness } = await import(path.join(here, '..', 'lib', 'drivers.js'));
-const { bindSharedWarden } = await import(path.join(here, '..', 'lib', 'warden.js'));
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
+const { sessionEnv } = await import(pathToFileURL(path.join(here, '..', 'lib', 'spawn.js')).href);
+const { driverByHarness } = await import(pathToFileURL(path.join(here, '..', 'lib', 'drivers.js')).href);
+const { bindSharedWarden } = await import(pathToFileURL(path.join(here, '..', 'lib', 'warden.js')).href);
 
 const OWNER = 'orch-session';
 // The identity this process presents. Without it `send` cannot prove it is the task owner

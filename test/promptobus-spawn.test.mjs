@@ -143,17 +143,19 @@ const spawnWorker = (root, opts = {}) =>
     tool: { ok: true, bin: stubClaude() },
     ...opts,
   });
-const { installWorktreeDeps, npmCiCommand } = await import(path.join(here, '..', 'lib', 'worktree.js'));
-const { IDENTITY_VARS } = await import(path.join(here, 'hygiene.mjs'));
-const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
-const { planApprover } = await import(path.join(here, '..', 'lib', 'approver.js'));
-const throughput = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
-const { GUARD_HOOK_EVENT, managedGuardHookCommand, guardHookSettings } = await import(
-  path.join(here, '..', 'dist', 'hooks.js')
+const { installWorktreeDeps, npmCiCommand } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href
 );
-const { shellQuote } = await import(path.join(here, '..', 'dist', 'fs', 'shell.js'));
+const { IDENTITY_VARS } = await import(pathToFileURL(path.join(here, 'hygiene.mjs')).href);
+const { claudeDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href);
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
+const { planApprover } = await import(pathToFileURL(path.join(here, '..', 'lib', 'approver.js')).href);
+const throughput = await import(pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')).href);
+const { GUARD_HOOK_EVENT, managedGuardHookCommand, guardHookSettings } = await import(
+  pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href
+);
+const { shellQuote } = await import(pathToFileURL(path.join(here, '..', 'dist', 'fs', 'shell.js')).href);
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
@@ -1924,7 +1926,7 @@ await test('Worker handoff describes artifact, gate and probe evidence', () => {
 
 await test('MCP send returns the landed attachment names in order', async () => {
   const { Readable } = await import('node:stream');
-  const { createMcpServer } = await import(path.join(here, '..', 'dist', 'index.js'));
+  const { createMcpServer } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
   const MCP_ARTIFACT_TASK = 'mcp-artifact-t20260913-120000';
   const MCP_ARTIFACT_ADDRESS = 'worker:mcp-artifact';
   const MCP_ARTIFACT_SESSION = 'mcp-artifact-session';
@@ -2002,7 +2004,7 @@ await test('MCP send returns the landed attachment names in order', async () => 
   assert.equal(mcpResult?.body, mcpHeader);
 });
 
-const { guardVerdict } = await import(path.join(here, '..', 'lib', 'guard.js'));
+const { guardVerdict } = await import(pathToFileURL(path.join(here, '..', 'lib', 'guard.js')).href);
 const ORDER_TASK = 'handoff-order-t20260913-163533';
 const ORDER_ADDR = 'worker:handoff-order';
 store.createTask(HOME, { id: ORDER_TASK, title: 'artifact hand-off order' });

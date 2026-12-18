@@ -15,7 +15,7 @@ import { createServer } from 'node:net';
 import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { captureSplit } from './console.mjs';
 import {
@@ -33,8 +33,8 @@ const BIN = path.join(here, '..', 'bin', 'promptobus.js');
 const TASK = 'guard-t20260829-120000';
 const SESSION = 'sess-guard-1111';
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const guardModule = await import(path.join(here, '..', 'lib', 'guard.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const guardModule = await import(pathToFileURL(path.join(here, '..', 'lib', 'guard.js')).href);
 const {
   guardVerdict,
   guardMarkFile,
@@ -47,15 +47,15 @@ const {
   declaredParticipant,
 } = guardModule;
 const { readThroughputSidecar, throughputSidecarFile } = await import(
-  path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')).href
 );
 const { GUARD_HOOK_EVENT, GUARD_START_EVENT, guardHookSettings } = await import(
-  path.join(here, '..', 'dist', 'hooks.js')
+  pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href
 );
-const { createStandaloneHost } = await import(path.join(here, '..', 'lib', 'host.js'));
-const { runPromptobus } = await import(path.join(here, '..', 'lib', 'cli.js'));
-const { status, WARDEN_MARK } = await import(path.join(here, '..', 'lib', 'status.js'));
-const { UNANSWERED_MARK } = await import(path.join(here, '..', 'lib', 'answers.js'));
+const { createStandaloneHost } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
+const { runPromptobus } = await import(pathToFileURL(path.join(here, '..', 'lib', 'cli.js')).href);
+const { status, WARDEN_MARK } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
+const { UNANSWERED_MARK } = await import(pathToFileURL(path.join(here, '..', 'lib', 'answers.js')).href);
 const WORKER_NAME = `a2a-${TASK}-api`;
 const sockPath = makeSockPath('ags-');
 const ORCH_SOCK = sockPath('orch');
@@ -970,7 +970,9 @@ test('Stop names a warden exit once and distinguishes a live replacement', async
   assert.ok(exitText.includes(WARDEN_MARK));
   assert.match(exitText, /promptobus warden/, exitText || JSON.stringify(exitRun));
   assert.equal(store.readWardenExit(HOME, EXIT_TASK), null);
-  const { bindSharedWarden, ensureWarden } = await import(path.join(here, '..', 'lib', 'warden.js'));
+  const { bindSharedWarden, ensureWarden } = await import(
+    pathToFileURL(path.join(here, '..', 'lib', 'warden.js')).href
+  );
   const releaseWardenBinding = bindSharedWarden(() => {});
   t.after(releaseWardenBinding);
   const ERASE_TASK = 'guard-erase-exit-t20260913';

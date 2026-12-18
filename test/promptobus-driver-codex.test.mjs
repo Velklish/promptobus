@@ -26,7 +26,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { processProbe } from './process-probe.mjs';
 import Ajv from 'ajv';
@@ -104,7 +104,7 @@ const {
   sweepParticipantHomes,
   trustPath,
   workspaceSkillsDir,
-} = await import(path.join(here, '..', 'lib', 'driver-codex.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-codex.js')).href);
 const {
   readSession,
   writeSession,
@@ -126,19 +126,21 @@ const {
   sessionFile,
   SESSION_ENV_VAR,
   PARTICIPANT_ARGV,
-} = await import(path.join(here, '..', 'lib', 'codex-session.js'));
-const { bindHarnessHomes } = await import(path.join(here, '..', 'lib', 'harness-home.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'codex-session.js')).href);
+const { bindHarnessHomes } = await import(pathToFileURL(path.join(here, '..', 'lib', 'harness-home.js')).href);
 const {
   status: printStatus,
   stallStands,
   justSpawned,
   SPAWN_GRACE_SEC,
-} = await import(path.join(here, '..', 'lib', 'status.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
 
-const { liftHarness, skillsNote, toolName, writeLaunchFiles } = await import(path.join(here, '..', 'lib', 'spawn.js'));
-const { approverLayer } = await import(path.join(here, '..', 'lib', 'approver.js'));
-const { createStandaloneHost } = await import(path.join(here, '..', 'dist', 'host-index.js'));
-const { guardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
+const { liftHarness, skillsNote, toolName, writeLaunchFiles } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'spawn.js')).href
+);
+const { approverLayer } = await import(pathToFileURL(path.join(here, '..', 'lib', 'approver.js')).href);
+const { createStandaloneHost } = await import(pathToFileURL(path.join(here, '..', 'dist', 'host-index.js')).href);
+const { guardHookCommand } = await import(pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href);
 
 // The override key prefix is the CONSUMER's name, so it comes from a host and not from
 // a constant. `HOST` stands in for the workspace everywhere below; `OTHER` is a second

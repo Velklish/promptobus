@@ -13,6 +13,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import process from 'node:process';
 import { finishLiveArgs, parseLiveArgs } from './live-args.mjs';
 import { guardStubLaunch, liveRoutingEnv, refuseImportedEntry } from './live-entry.mjs';
@@ -53,13 +54,17 @@ const LIVE_ARGS = finishLiveArgs(parseLiveArgs(process.argv.slice(2), LIVE_FLAGS
   flags: LIVE_FLAGS,
 });
 
-const { cursorDriver } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-cursor.js'));
-const { codexDriver, DEFAULT_MODEL: CODEX_DEFAULT } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js'));
-const { hostOf } = await import(path.join(MECHANISM_ROOT, 'lib', 'host.js'));
-const { READS_DIFF, registryOf, roleEntry } = await import(path.join(MECHANISM_ROOT, 'dist', 'index.js'));
-const { wardenMarkFile } = await import(path.join(MECHANISM_ROOT, 'dist', 'sidecar.js'));
-const cursorPersist = await import(path.join(MECHANISM_ROOT, 'lib', 'cursor-persist.js'));
-const codexSession = await import(path.join(MECHANISM_ROOT, 'lib', 'codex-session.js'));
+const { cursorDriver } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-cursor.js')).href);
+const { codexDriver, DEFAULT_MODEL: CODEX_DEFAULT } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js')).href
+);
+const { hostOf } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'host.js')).href);
+const { READS_DIFF, registryOf, roleEntry } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'dist', 'index.js')).href
+);
+const { wardenMarkFile } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'dist', 'sidecar.js')).href);
+const cursorPersist = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'cursor-persist.js')).href);
+const codexSession = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'codex-session.js')).href);
 
 // The Cursor model is named by its flag or the default here; the Codex one is verified below,
 // against the binary's own catalog, before the first raise — no reason to invent a number here.

@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { finishLiveArgs, parseLiveArgs } from './live-args.mjs';
 import { guardStubLaunch, liveRoutingEnv, refuseImportedEntry } from './live-entry.mjs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import process from 'node:process';
 import os from 'node:os';
 import { resolveToolBin, TEST_SOCKET_ROOT } from '../test/sandbox.mjs';
@@ -24,7 +25,7 @@ finishLiveArgs(parseLiveArgs(process.argv.slice(2)), {
 
 // Use the selected mechanism root for imports as well as participant commands.
 const { bgSessions, findSession, resetBgSessionsCache, runClaude, sessionLiveness } = await import(
-  path.join(MECHANISM_ROOT, 'lib', 'liftoff.js')
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'liftoff.js')).href
 );
 
 // The live route leaves PATH as the caller set it. A proved stub guard replaces

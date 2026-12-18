@@ -5,7 +5,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeSandbox, makeSockDir, writeHostConfig } from './sandbox.mjs';
 import { taskServiceFixture } from './task-service-fixture.mjs';
 import { processState } from '../lib/service-state.js';
@@ -33,9 +33,9 @@ test('a single Cursor pane receives idle and queued answers over one MCP session
   const start = performance.now();
   const phase = (label) => t.diagnostic(label + ' at ' + Math.round(performance.now() - start) + 'ms');
 
-  const { cursorDriver } = await import(path.join(here, '..', 'lib', 'driver-cursor.js'));
+  const { cursorDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-cursor.js')).href);
   const { readTmuxSessions, readSession, CURSOR_TMUX_SERVER } = await import(
-    path.join(here, '..', 'lib', 'cursor-persist.js')
+    pathToFileURL(path.join(here, '..', 'lib', 'cursor-persist.js')).href
   );
   const { requiredTmuxSessions } = await import('../scripts/tmux-check.mjs');
   const tmuxSessions = (options) => requiredTmuxSessions(readTmuxSessions, options);

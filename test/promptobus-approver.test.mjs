@@ -23,22 +23,24 @@ mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 const SB = realpathSync(makeSandbox('promptobus-approver-'));
 const here = path.dirname(fileURLToPath(import.meta.url));
 const NODE_BIN = path.join(here, '..', 'node_modules', '.bin');
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { approverLayer, planApprover, approverLift } = await import(path.join(here, '..', 'lib', 'approver.js'));
-const { codexDriver } = await import(path.join(here, '..', 'lib', 'driver-codex.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { approverLayer, planApprover, approverLift } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'approver.js')).href
+);
+const { codexDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-codex.js')).href);
 const { ATTACHMENT_CONTRACT, GATE_LINE_COUNTS, GATE_LINE_VERIFICATION } = await import(
-  path.join(here, '..', 'lib', 'handoff.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'handoff.js')).href
 );
-const { planReview, review } = await import(path.join(here, '..', 'lib', 'review.js'));
-const { readBgSessions } = await import(path.join(here, '..', 'lib', 'liftoff.js'));
-const { helpText } = await import(path.join(here, '..', 'lib', 'cli.js'));
-const { routingContext, models } = await import(path.join(here, '..', 'lib', 'models.js'));
-const { PROMPTOBUS_SERVER } = await import(path.join(here, '..', 'lib', 'contract.js'));
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+const { planReview, review } = await import(pathToFileURL(path.join(here, '..', 'lib', 'review.js')).href);
+const { readBgSessions } = await import(pathToFileURL(path.join(here, '..', 'lib', 'liftoff.js')).href);
+const { helpText } = await import(pathToFileURL(path.join(here, '..', 'lib', 'cli.js')).href);
+const { routingContext, models } = await import(pathToFileURL(path.join(here, '..', 'lib', 'models.js')).href);
+const { PROMPTOBUS_SERVER } = await import(pathToFileURL(path.join(here, '..', 'lib', 'contract.js')).href);
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
 const { PROMPTOBUS_WORKTREE_DIR_REL, WORKTREE_MARKER_FILE, createWorktree } = await import(
-  path.join(here, '..', 'lib', 'worktree.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href
 );
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { done } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
 
 const g = (cwd, ...args) => {
   const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
@@ -103,10 +105,10 @@ const briefNames = (home, taskId) =>
   existsSync(store.filesDir(home, taskId))
     ? readdirSync(store.filesDir(home, taskId)).filter((name) => name.startsWith('brief-'))
     : [];
-const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
-const { stop } = await import(path.join(here, '..', 'lib', 'stop.js'));
-const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
-const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
+const { claudeDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href);
+const { stop } = await import(pathToFileURL(path.join(here, '..', 'lib', 'stop.js')).href);
+const { sweep } = await import(pathToFileURL(path.join(here, '..', 'lib', 'sweep.js')).href);
+const { createRegistry } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
 
 function reviewResult(home, task, slug = 'orders-api', body = 'review done') {
   store.sendMessage(home, task, { from: `reviewer:${slug}`, to: store.ORCHESTRATOR, type: 'result', body });
@@ -231,7 +233,7 @@ test('only a result after the current published review unlocks approval', async 
   assert.throws(approval, /type=result message from reviewer:orders-api/);
   reviewResult(HOME, preview.task);
   assert.doesNotThrow(approval);
-  const { tallies } = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
+  const { tallies } = await import(pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js')).href);
   const firstResultAt = tallies(HOME, preview.task).get('reviewer-orders-api')?.lastResultAt;
   const nextAssignment = new Date(Date.parse(firstResultAt) + 1).toISOString();
   store.stampReviewAssignment(HOME, preview.task, 'reviewer:orders-api', null);
@@ -286,8 +288,8 @@ test('a reviewer result alone cannot authorize an ownerless piece', () => {
 });
 
 test('approver routing offers Cursor and Codex and excludes below-floor tuples', async () => {
-  const { ERROR_CODES } = await import(path.join(here, '..', 'dist', 'index.js'));
-  const { eligibleHarnessesForRole } = await import(path.join(here, '..', 'lib', 'drivers.js'));
+  const { ERROR_CODES } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
+  const { eligibleHarnessesForRole } = await import(pathToFileURL(path.join(here, '..', 'lib', 'drivers.js')).href);
 
   assert.ok(ERROR_CODES.includes('harness-refused'));
   const eligible = eligibleHarnessesForRole(hostOf(WS), 'approver');
@@ -862,7 +864,7 @@ describe('approver lifted from the worker worktree', () => {
   });
 
   test('status points relift at the worker worktree and its recorded address', async () => {
-    const { stallLine } = await import(path.join(here, '..', 'lib', 'status.js'));
+    const { stallLine } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
     const reliftLine = stallLine(
       {
         kind: 'gone',

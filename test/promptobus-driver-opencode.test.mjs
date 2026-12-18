@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listenTestSocket, makeSandbox, stubCommand } from './sandbox.mjs';
 import { participantRecord } from '../lib/store.js';
 
@@ -39,7 +39,7 @@ const {
   renderNotification,
   holderRecord,
   waitManagedMcp,
-} = await import(path.join(here, '..', 'lib', 'driver-opencode.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-opencode.js')).href);
 const { sessionKey } = await import('../lib/harness-registry.js');
 const {
   holderPassword,
@@ -51,14 +51,16 @@ const {
   readMessages,
   deleteSession,
   waitReady,
-} = await import(path.join(here, '..', 'lib', 'opencode-session.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'opencode-session.js')).href);
 
-const { launchHarnesses } = await import(path.join(here, '..', 'lib', 'strict-launch.js'));
-const { planRun } = await import(path.join(here, '..', 'lib', 'exec.js'));
+const { launchHarnesses } = await import(pathToFileURL(path.join(here, '..', 'lib', 'strict-launch.js')).href);
+const { planRun } = await import(pathToFileURL(path.join(here, '..', 'lib', 'exec.js')).href);
 
 await test('opencode is admitted to teamlead lifts', () =>
   assert.ok(launchHarnesses('teamlead').includes('opencode'), launchHarnesses('teamlead').join(',')));
-const { opencodeAvailability } = await import(path.join(here, '..', 'lib', 'model-routing', 'adapter-opencode.js'));
+const { opencodeAvailability } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'model-routing', 'adapter-opencode.js')).href
+);
 
 await test('opencode resolves its own registration and recorded identity', () =>
   assertDriver('opencode', opencodeDriver));
@@ -1070,7 +1072,7 @@ await test('the notification names the task, the address and the mailbox fetch',
 
 const WAKE_HOME = path.join(SB, 'wake');
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
 store.createTask(WAKE_HOME, { id: WAKE_TASK, title: 'wake probe' });
 store.upsertParticipant(
   WAKE_HOME,
@@ -1128,7 +1130,7 @@ await test('with no session anywhere there is nothing to hand over', () =>
     'empty handoff',
   ));
 
-const { mcpIdentityCandidates } = await import(path.join(here, '..', 'lib', 'drivers.js'));
+const { mcpIdentityCandidates } = await import(pathToFileURL(path.join(here, '..', 'lib', 'drivers.js')).href);
 const homedRecord = path.join(SB, 'homed-session.json');
 writeFileSync(
   homedRecord,

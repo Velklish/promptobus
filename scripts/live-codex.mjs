@@ -3,6 +3,7 @@
 import { existsSync, writeFileSync, rmSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import process from 'node:process';
 import { finishLiveArgs, parseLiveArgs } from './live-args.mjs';
 import { guardStubLaunch, liveRoutingEnv, refuseImportedEntry } from './live-entry.mjs';
@@ -28,8 +29,12 @@ const LIVE_ARGS = finishLiveArgs(parseLiveArgs(process.argv.slice(2), LIVE_FLAGS
   flags: LIVE_FLAGS,
 });
 
-const { codexDriver, DEFAULT_MODEL } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js'));
-const { pidAlive, readSession, sessionsDir } = await import(path.join(MECHANISM_ROOT, 'lib', 'codex-session.js'));
+const { codexDriver, DEFAULT_MODEL } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-codex.js')).href
+);
+const { pidAlive, readSession, sessionsDir } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'codex-session.js')).href
+);
 
 const RELIED = [
   'initialize',

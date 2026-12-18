@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { makeSandbox, snapshotOfList, writeHostConfig } from './sandbox.mjs';
 import { capture, captureSplit } from './console.mjs';
@@ -13,10 +13,10 @@ const SB = makeSandbox('promptobus-promptobus-done-');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HOME = path.join(SB, '.promptobus');
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { stopManaged } = await import(path.join(here, '..', 'lib', 'done.js'));
-const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
-const bus = await import(path.join(here, '..', 'dist', 'index.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { stopManaged } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
+const { createWorktree } = await import(pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href);
+const bus = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
 
 process.env.CLAUDE_CODE_SESSION_ID = 'sess-done-stand';
 
@@ -252,7 +252,7 @@ await test('Invalid modes cannot acquire managed authority', async () => {
   );
 });
 
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { done } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
 writeFileSync(path.join(SB, 'AGENTS.md'), 'sandbox\n');
 writeHostConfig(SB);
 const KEEP = 'done-keep-t20260901-230400';
@@ -265,7 +265,9 @@ await test('Keep sessions bypasses automatic Stop', async () => {
   assert.ok(!/stopping participant sessions/.test(keptOut), keptOut.trim());
 });
 
-const { PRUNE_DEFAULT_DAYS, sweepJournals } = await import(path.join(here, '..', 'lib', 'prune.js'));
+const { PRUNE_DEFAULT_DAYS, sweepJournals } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'prune.js')).href
+);
 const SWEEP = path.join(SB, 'sweep-ws');
 const sweepHome = path.join(SWEEP, '.promptobus');
 mkdirSync(sweepHome, { recursive: true });
@@ -508,7 +510,7 @@ await test('Child task closure preserves the parent and blocks premature root cl
       }) === 'orchestrator',
     'sender resolution lets one session speak under its address in each task',
   );
-  const { status } = await import(path.join(here, '..', 'lib', 'status.js'));
+  const { status } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
   const treeStatus = await capture(() => status(TREE, { task: rootTask, sessions: {} }));
   assert.ok(treeStatus.includes(rootTask), treeStatus);
   assert.ok(

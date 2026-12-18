@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { waitFor } from './harness.mjs';
 import { taskServiceFixture } from './task-service-fixture.mjs';
 
@@ -24,12 +24,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const MECHANISM_ROOT = process.env.PROMPTOBUS_E2E_ROOT ?? path.join(here, '..');
 export const PROMPTOBUS_BIN = path.join(MECHANISM_ROOT, 'bin', 'promptobus.js');
 
-export const store = await import(path.join(MECHANISM_ROOT, 'lib', 'store.js'));
-const { readStalls } = await import(path.join(MECHANISM_ROOT, 'dist', 'index.js'));
+export const store = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'store.js')).href);
+const { readStalls } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'dist', 'index.js')).href);
 // Stall parse and the reason from `state.json` come from the mechanism, not from our
 // own file read: the report must be checked with the same thing the warden uses.
-const { lastActivation, stallStands } = await import(path.join(MECHANISM_ROOT, 'lib', 'status.js'));
-const { claudeDriver, sessionDetail } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-claude.js'));
+const { lastActivation, stallStands } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'status.js')).href);
+const { claudeDriver, sessionDetail } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-claude.js')).href
+);
 
 export const MARK = {
   status: 'E2E-STATUS-1',

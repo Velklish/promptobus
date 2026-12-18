@@ -24,7 +24,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 
 import { applyGitExclude, inspectGitExclude } from 'promptobus/integration';
@@ -48,20 +48,22 @@ const {
   worktreeBranch,
   worktreeDisposition,
   worktreeExcludeRoot,
-} = await import(path.join(here, '..', 'lib', 'worktree.js'));
+} = await import(pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href);
 const { sessionLiveness, awaitSession, findSession, spawnedSessionId, parseSessionId } = await import(
-  path.join(here, '..', 'lib', 'liftoff.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'liftoff.js')).href
 );
 
 const { ownedServiceFixture, snapshotOfList, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
 const { capture, expectFail } = await import('./console.mjs');
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { planSpawn, spawn: spawnWorker } = await import(path.join(here, '..', 'lib', 'spawn.js'));
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
-const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
-const { prune, sweepJournals, PRUNE_DEFAULT_DAYS } = await import(path.join(here, '..', 'lib', 'prune.js'));
-const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
-const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { planSpawn, spawn: spawnWorker } = await import(pathToFileURL(path.join(here, '..', 'lib', 'spawn.js')).href);
+const { done } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
+const { sweep } = await import(pathToFileURL(path.join(here, '..', 'lib', 'sweep.js')).href);
+const { prune, sweepJournals, PRUNE_DEFAULT_DAYS } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'prune.js')).href
+);
+const { createRegistry } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
+const { claudeDriver } = await import(pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href);
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));
 const git = (cwd, ...args) =>
@@ -1963,8 +1965,8 @@ test.describe('managed worktrees', () => {
   });
   test('ambient Git pointers and symlinks cannot expand host clone zones', async () => {
     const { COEXIST_WS, COEXIST_CLONE, COEXIST_SUBDIR, COEXIST_SANDBOX_CLONE, coexistTask, coexistHome } = workspace();
-    const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
-    const { planApprover } = await import(path.join(here, '..', 'lib', 'approver.js'));
+    const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
+    const { planApprover } = await import(pathToFileURL(path.join(here, '..', 'lib', 'approver.js')).href);
     const baseZoneHost = hostOf(COEXIST_WS);
     const wsExcludeFile = path.join(COEXIST_WS, '.git', 'info', 'exclude');
     const wsExcludeBefore = existsSync(wsExcludeFile) ? readFileSync(wsExcludeFile, 'utf8') : null;

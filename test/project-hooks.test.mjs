@@ -3,17 +3,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { makeSandbox } from './sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { judgeHookRecords, trustRule } = await import(path.join(here, '..', 'lib', 'project-hooks.js'));
-const { resolveProjectRoot } = await import(path.join(here, '..', 'lib', 'install.js'));
-const { WORKTREE_DIR_REL } = await import(path.join(here, '..', 'lib', 'worktree.js'));
-const { createStandaloneHost } = await import(path.join(here, '..', 'dist', 'host-index.js'));
-const { admitsAddress, registryOf } = await import(path.join(here, '..', 'dist', 'index.js'));
-const { guardHookCommand, managedGuardHookCommand } = await import(path.join(here, '..', 'dist', 'hooks.js'));
+const { judgeHookRecords, trustRule } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'project-hooks.js')).href
+);
+const { resolveProjectRoot } = await import(pathToFileURL(path.join(here, '..', 'lib', 'install.js')).href);
+const { WORKTREE_DIR_REL } = await import(pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href);
+const { createStandaloneHost } = await import(pathToFileURL(path.join(here, '..', 'dist', 'host-index.js')).href);
+const { admitsAddress, registryOf } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
+const { guardHookCommand, managedGuardHookCommand } = await import(
+  pathToFileURL(path.join(here, '..', 'dist', 'hooks.js')).href
+);
 
 const SB = makeSandbox('promptobus-project-hooks-');
 const projectWith = (name, files) => {

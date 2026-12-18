@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
@@ -25,7 +25,7 @@ const SB = makeSandbox('promptobus-lease-');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, '..', 'bin', 'promptobus.js');
 const ROOT = path.join(SB, 'lease');
-const lease = await import(path.join(here, '..', 'lib', 'lease.js'));
+const lease = await import(pathToFileURL(path.join(here, '..', 'lib', 'lease.js')).href);
 
 const ENV = { ...process.env, [lease.LEASE_DIR_VAR]: ROOT };
 

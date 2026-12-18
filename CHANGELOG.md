@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Enforce LF line endings with `.gitattributes` and handle CRLF line endings in the publicity audit, including packed tarball listings.
 - Normalize `info/attributes` path separators and skip the file-symlink check on Windows `EPERM` in CLI preview tests.
+- Convert local filesystem paths to `file://` URLs for dynamic ESM imports in tests and scripts, and enforce the rule with a unit test.
 - Review previews normalize physical checkout and workspace paths with `realpathSync.native` so Windows short and long spellings resolve consistently, and pass a packaged empty global Git configuration file instead of `os.devNull` during isolated comparison.
 
 ## [0.40.1] — 2026-12-12

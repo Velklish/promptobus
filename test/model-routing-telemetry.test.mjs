@@ -1,6 +1,6 @@
 import './home.mjs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 
@@ -17,13 +17,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 const SCHEMAS = path.join(ROOT, 'schemas', 'model-routing');
 
-const store = await import(path.join(ROOT, 'lib', 'store.js'));
-const { done } = await import(path.join(ROOT, 'lib', 'done.js'));
-const { models, routingContext, routingMetadata } = await import(path.join(ROOT, 'lib', 'models.js'));
-const { hostOf } = await import(path.join(ROOT, 'lib', 'host.js'));
+const store = await import(pathToFileURL(path.join(ROOT, 'lib', 'store.js')).href);
+const { done } = await import(pathToFileURL(path.join(ROOT, 'lib', 'done.js')).href);
+const { models, routingContext, routingMetadata } = await import(
+  pathToFileURL(path.join(ROOT, 'lib', 'models.js')).href
+);
+const { hostOf } = await import(pathToFileURL(path.join(ROOT, 'lib', 'host.js')).href);
 const telemetry = await import('../lib/model-routing/telemetry.js');
-const { ROUTED_ROLES } = await import(path.join(ROOT, 'lib', 'model-routing', 'catalog.js'));
-const publicTelemetry = await import(path.join(ROOT, 'dist', 'telemetry.js'));
+const { ROUTED_ROLES } = await import(pathToFileURL(path.join(ROOT, 'lib', 'model-routing', 'catalog.js')).href);
+const publicTelemetry = await import(pathToFileURL(path.join(ROOT, 'dist', 'telemetry.js')).href);
 
 // The owner gate is a positive proof, and the suite strips harness identity from the
 // environment: a file that cannot name its caller would only ever see the refusal.

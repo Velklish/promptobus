@@ -5,18 +5,18 @@ import { assertDriver } from './driver-contract.mjs';
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeSandbox, resetCliCaches, stubCommand, stubOutput } from './sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SB = makeSandbox('promptobus-driver-claude-');
 const HOME = path.join(SB, '.promptobus');
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
 const { claudeDriver, PERMISSION_MODES, PROMPT_BYPASS_MODES, bypassesPrompts, stallRoute, sessionStall } = await import(
-  path.join(here, '..', 'lib', 'driver-claude.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href
 );
-const { stallStands } = await import(path.join(here, '..', 'lib', 'status.js'));
+const { stallStands } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
 await test('claude resolves its own registration and recorded identity', () => assertDriver('claude', claudeDriver));
 const planFor = (permissionMode) =>
   claudeDriver.prepare({
@@ -225,7 +225,7 @@ await test('an approver without a session is returned to the review --approver l
 });
 
 // The operations are called directly; `sweep` and `stop` read the same answers through the snapshot.
-const { bindHarnessBins } = await import(path.join(here, '..', 'lib', 'harness-home.js'));
+const { bindHarnessBins } = await import(pathToFileURL(path.join(here, '..', 'lib', 'harness-home.js')).href);
 
 const ref = 'sess-offpath';
 function bindBinary(result) {

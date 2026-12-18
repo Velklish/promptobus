@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const packageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -31,8 +31,8 @@ export async function taskServiceFixture({
   mechanismRoot = packageRoot,
 }) {
   const [{ createStandaloneHost }, client] = await Promise.all([
-    import(path.join(mechanismRoot, 'dist/host-index.js')),
-    import(path.join(mechanismRoot, 'lib/service-client.js')),
+    import(pathToFileURL(path.join(mechanismRoot, 'dist/host-index.js')).href),
+    import(pathToFileURL(path.join(mechanismRoot, 'lib/service-client.js')).href),
   ]);
   const version = JSON.parse(readFileSync(path.join(mechanismRoot, 'package.json'), 'utf8')).version;
   const host = createStandaloneHost({
@@ -53,7 +53,7 @@ export async function taskServiceFixture({
       return client.workspaceServiceStatus(host, options);
     },
     async demand() {
-      const { servicePaths } = await import(path.join(mechanismRoot, 'lib/service-state.js'));
+      const { servicePaths } = await import(pathToFileURL(path.join(mechanismRoot, 'lib/service-state.js')).href);
       const file = path.join(servicePaths(host, ownedEnv).directory, 'warden-demand.json');
       return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).tasks[task] ?? null) : null;
     },
@@ -62,8 +62,8 @@ export async function taskServiceFixture({
       if (!status.running) return { stopped: false, process: null };
       await client.abortTaskWarden(host, task, options);
       const [{ readPrivate, servicePaths }, { canonicalPath }] = await Promise.all([
-        import(path.join(mechanismRoot, 'lib/service-state.js')),
-        import(path.join(mechanismRoot, 'lib/store.js')),
+        import(pathToFileURL(path.join(mechanismRoot, 'lib/service-state.js')).href),
+        import(pathToFileURL(path.join(mechanismRoot, 'lib/store.js')).href),
       ]);
       const paths = servicePaths(host, ownedEnv);
       for (const name of readdirSync(paths.clients)) {

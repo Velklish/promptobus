@@ -1,7 +1,7 @@
 import './home.mjs';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
@@ -10,13 +10,13 @@ import { capture, expectFail } from './console.mjs';
 const ROOT = makeSandbox('promptobus-promptobus-history-');
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
 
 writeHostConfig(ROOT);
 writeFileSync(path.join(ROOT, 'AGENTS.md'), 'history probe\n');
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { history } = await import(path.join(here, '..', 'lib', 'history.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { history } = await import(pathToFileURL(path.join(here, '..', 'lib', 'history.js')).href);
 
 const HOME = store.promptobusHome(ROOT, hostOf(ROOT));
 const TASK = 'istoriya-t20260902-120000';

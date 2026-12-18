@@ -6,7 +6,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 
@@ -17,12 +17,12 @@ process.env.PROMPTOBUS_CODEX_HOME = path.join(SB, 'codex-home');
 process.env.PROMPTOBUS_CURSOR_HOME = path.join(SB, 'cursor-home');
 for (const name of ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CURSOR_CONVERSATION_ID']) delete process.env[name];
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { writeSession } = await import(path.join(here, '..', 'lib', 'codex-session.js'));
-const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
-const { abandon } = await import(path.join(here, '..', 'lib', 'abandon.js'));
-const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
-const { createStandaloneHost } = await import(path.join(here, '..', 'dist', 'host-index.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { writeSession } = await import(pathToFileURL(path.join(here, '..', 'lib', 'codex-session.js')).href);
+const { createWorktree } = await import(pathToFileURL(path.join(here, '..', 'lib', 'worktree.js')).href);
+const { abandon } = await import(pathToFileURL(path.join(here, '..', 'lib', 'abandon.js')).href);
+const { done } = await import(pathToFileURL(path.join(here, '..', 'lib', 'done.js')).href);
+const { createStandaloneHost } = await import(pathToFileURL(path.join(here, '..', 'dist', 'host-index.js')).href);
 
 writeHostConfig(SB);
 const HOST = createStandaloneHost({ cwd: SB, commandName: 'promptobus', home: HOME });

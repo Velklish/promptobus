@@ -5,7 +5,7 @@ import test from 'node:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeSandbox, snapshotOfList, stubOutput, writeHostConfig } from './sandbox.mjs';
 import { capture, captureSplit, expectFail } from './console.mjs';
 
@@ -16,11 +16,11 @@ const HOME = path.join(ROOT, '.promptobus');
 const TASK = 'dismiss-t20260830-140000';
 const OWNER = 'sess-hozyain-0830';
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
 const { blockedParticipants, pendingStalls, stallLine, status, SPAWN_GRACE_SEC } = await import(
-  path.join(here, '..', 'lib', 'status.js')
+  pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href
 );
-const { dismiss } = await import(path.join(here, '..', 'lib', 'dismiss.js'));
+const { dismiss } = await import(pathToFileURL(path.join(here, '..', 'lib', 'dismiss.js')).href);
 
 const withSession = async (id, fn) => {
   const was = process.env.CLAUDE_CODE_SESSION_ID;
@@ -245,7 +245,7 @@ await test('Reusing a live reviewer returns it to warden observation', async () 
     String(dismissedBefore()),
   );
 
-  const { review } = await import(path.join(here, '..', 'lib', 'review.js'));
+  const { review } = await import(pathToFileURL(path.join(here, '..', 'lib', 'review.js')).href);
   const reviewOut = await withSession(OWNER, () => capture(() => review(ROOT, { target: REPO, task: REUSE_TASK })));
   process.env.PATH = PATH_WAS;
   assert.match(reviewOut, /already on the bus/, reviewOut.trim().split('\n').slice(-4).join(' | '));

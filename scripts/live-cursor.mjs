@@ -13,6 +13,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import process from 'node:process';
 import { finishLiveArgs, parseLiveArgs } from './live-args.mjs';
 import { guardStubLaunch, liveRoutingEnv, refuseImportedEntry } from './live-entry.mjs';
@@ -42,7 +43,9 @@ const LIVE_ARGS = finishLiveArgs(parseLiveArgs(process.argv.slice(2), LIVE_FLAGS
   flags: LIVE_FLAGS,
 });
 
-const { cursorDriver, reviewSandbox } = await import(path.join(MECHANISM_ROOT, 'lib', 'driver-cursor.js'));
+const { cursorDriver, reviewSandbox } = await import(
+  pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'driver-cursor.js')).href
+);
 const {
   cursorStateHome,
   readTmuxSessions,
@@ -53,9 +56,9 @@ const {
   findTranscript,
   pidAlive,
   LAUNCH_TMUX_SERVER,
-} = await import(path.join(MECHANISM_ROOT, 'lib', 'cursor-persist.js'));
+} = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'cursor-persist.js')).href);
 const listPanes = () => requiredTmuxSessions(readTmuxSessions);
-const { processState } = await import(path.join(MECHANISM_ROOT, 'lib', 'service-state.js'));
+const { processState } = await import(pathToFileURL(path.join(MECHANISM_ROOT, 'lib', 'service-state.js')).href);
 
 // The model is named by a flag, not taken from the driver default: the live
 // check is driven on the one the owner named, and it goes into the report.

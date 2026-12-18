@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import { stubCommand } from './sandbox.mjs';
 
@@ -62,10 +62,10 @@ for (const root of [SB, WRONG_ROOT]) {
   );
 }
 
-const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+const store = await import(pathToFileURL(path.join(here, '..', 'lib', 'store.js')).href);
+const { hostOf } = await import(pathToFileURL(path.join(here, '..', 'lib', 'host.js')).href);
 
-const { MECHANISM_VERSION_FIELD } = await import(path.join(here, '..', 'dist', 'index.js'));
+const { MECHANISM_VERSION_FIELD } = await import(pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
 
 const SUITE_ORCHESTRATOR = 'mcp-suite-orchestrator';
 const SUITE_WORKER = 'mcp-suite-worker';
@@ -80,8 +80,10 @@ const joinWorker = (home, id) =>
   );
 joinWorker(HOME, TASK);
 joinWorker(WRONG_HOME, TASK);
-const { PROMPTOBUS_TOOLS, PROTOCOL_VERSIONS } = await import(path.join(here, '..', 'lib', 'contract.js'));
-const { blockedParticipants } = await import(path.join(here, '..', 'lib', 'status.js'));
+const { PROMPTOBUS_TOOLS, PROTOCOL_VERSIONS } = await import(
+  pathToFileURL(path.join(here, '..', 'lib', 'contract.js')).href
+);
+const { blockedParticipants } = await import(pathToFileURL(path.join(here, '..', 'lib', 'status.js')).href);
 const canonicalPromptobus = {
   command: process.execPath,
   args: [BIN, 'mcp'],
@@ -383,8 +385,10 @@ test('cross-process mail stays in the configured workspace despite a foreign cwd
 });
 
 test('headers, bodies and postcards have distinct read effects', async () => {
-  const { guardVerdict } = await import(path.join(here, '..', 'lib', 'guard.js'));
-  const { renderNotification: claudePostcard } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
+  const { guardVerdict } = await import(pathToFileURL(path.join(here, '..', 'lib', 'guard.js')).href);
+  const { renderNotification: claudePostcard } = await import(
+    pathToFileURL(path.join(here, '..', 'lib', 'driver-claude.js')).href
+  );
   const TWO_LINES = 'Short task: first line\nsecond line, only in the body';
   await orch.tool('promptobus_send', { to: 'worker:orders-api', type: 'task', body: TWO_LINES });
   const pending = store.glanceInbox(HOME, TASK, 'worker:orders-api').find((m) => m.body === TWO_LINES);
