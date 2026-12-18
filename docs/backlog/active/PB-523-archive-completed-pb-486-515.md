@@ -1,10 +1,11 @@
 # PB-523 · Archive and fold 30 completed tasks PB-486 through PB-515 stranded in active/
 
-- **Order:** 18
 - **Scope:** [Reference](../../reference/README.md)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** major
+- **Previous order:** 18
+- **Taken:** 2026-12-19
 
 ## Context
 

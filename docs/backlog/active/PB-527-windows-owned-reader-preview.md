@@ -1,10 +1,11 @@
 # PB-527 · Support or scope Windows store ownership reads in src/fs/owned-reader.ts
 
-- **Order:** 15
 - **Scope:** [Launch previews](../../reference/03-cli.md#launch-previews)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** major
+- **Previous order:** 15
+- **Taken:** 2026-12-19
 
 ## Context
 

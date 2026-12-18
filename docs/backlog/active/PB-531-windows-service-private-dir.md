@@ -1,10 +1,11 @@
 # PB-531 · Support or scope Windows privateDirectory checks in lib/service-state.ts
 
-- **Order:** 16
 - **Scope:** [Shared service](../../reference/03-cli.md#shared-service)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** major
+- **Previous order:** 16
+- **Taken:** 2026-12-19
 
 ## Context
 
