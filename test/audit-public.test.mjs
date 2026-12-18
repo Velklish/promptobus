@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
+import { authoringFindings, staleAuthoringSnapshots } from '../scripts/audit-public.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dir = realpathSync(makeSandbox('promptobus-test-audit-'));
@@ -75,6 +76,47 @@ test('publicity audit exits 1 and names origin and organization leaks on both su
     }
   }
   assert.match(result.stdout, /publicity audit: 4 finding\(s\)/);
+});
+
+test('publicity audit fails when a packed tarball contains 0 text entries', () => {
+  const binaryPack = path.join(dir, 'binary-pack');
+  mkdirSync(path.join(binaryPack, 'package'), { recursive: true });
+  writeFileSync(path.join(binaryPack, 'package', 'binary.bin'), Buffer.from([0, 1, 2]));
+  execFileSync('tar', ['-czf', tarball, '-C', binaryPack, 'package']);
+  write(repo, 'tracked.txt', 'clean\n');
+  const result = spawnSync(process.execPath, [path.join(repo, audit)], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  });
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.ok(result.stdout.includes('✖ packed tarball contained no text entries:'), result.stdout);
+  assert.match(result.stdout, /0 packed text entries/);
+});
+
+test('authoringFindings accepts CRLF regions and snapshots and rejects unexcused CRLF Cyrillic', () => {
+  const excusedRegion = [
+    '// english-authoring: input — fixture',
+    'const sample = "\u0430";',
+    '// english-authoring: end',
+    '',
+  ].join('\r\n');
+  assert.deepEqual(authoringFindings('test/crlf-region.mjs', excusedRegion), []);
+
+  const unexcused = ['const clean = 1;', 'const bad = "\u0430";', ''].join('\r\n');
+  assert.deepEqual(authoringFindings('test/crlf-bad.mjs', unexcused), ['Cyrillic authored text: test/crlf-bad.mjs:2']);
+
+  const protocolCrlf = ['const TRANSLIT = {', '  "\u0430": "a",', '};', ''].join('\r\n');
+  assert.deepEqual(authoringFindings('src/protocol.ts', protocolCrlf), []);
+  assert.deepEqual(
+    staleAuthoringSnapshots(
+      new Map([
+        ['src/protocol.ts', protocolCrlf],
+        ['docs/archive/LOG.md', '\u0430\r\n'],
+      ]),
+    ),
+    [],
+  );
 });
 
 test('publicity audit refuses the former trace when it returns to a live card', () => {

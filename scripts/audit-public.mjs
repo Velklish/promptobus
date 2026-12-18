@@ -145,12 +145,13 @@ const regionReason = (line) =>
     .replace(/^\s*[—:-]?\s*/u, '')
     .trim();
 /** Findings for one file: the first line of Cyrillic nothing excuses, and every malformed or empty region. */
+const lf = (text) => text.replace(/\r\n/g, '\n');
 const authoringFindings = (name, text) => {
   const normalized = normalizedName(name);
   const source = GENERATED_FROM.get(normalized) ?? normalized;
   const excused = AUTHORING_SNAPSHOTS.filter(([file]) => namesFile(file, source)).reduce(
     (rest, [, span]) => rest.replace(span, blank),
-    text,
+    lf(text),
   );
   const findings = [];
   const runtime = RUNTIME_PATH.test(normalized);
@@ -186,7 +187,7 @@ const authoringFindings = (name, text) => {
 const staleAuthoringSnapshots = (texts) =>
   AUTHORING_SNAPSHOTS.filter(
     ([file, span]) =>
-      ![...texts].some(([name, text]) => namesFile(file, name) && CYRILLIC.test(text.match(span)?.[0] ?? '')),
+      ![...texts].some(([name, text]) => namesFile(file, name) && CYRILLIC.test(lf(text).match(span)?.[0] ?? '')),
   ).map(([file]) => String(file));
 export { authoringFindings, staleAuthoringSnapshots };
 function scanAuthoring(name, text) {
@@ -223,7 +224,7 @@ const parsedManifest = (text) => {
 };
 /** [where, text] units of a packed entry: manifest fields bar the remainder, or numbered lines; null for an unreadable manifest. */
 const boundaryUnits = (rel, text) => {
-  if (rel !== 'package.json') return text.split('\n').map((line, index) => [`:${index + 1}`, line]);
+  if (rel !== 'package.json') return text.split(/\r?\n/).map((line, index) => [`:${index + 1}`, line]);
   const manifest = parsedManifest(text);
   return manifest === null ? null : manifestFields(manifest).filter(([where]) => where !== ` ${MANIFEST_REMAINDER}`);
 };
@@ -244,7 +245,7 @@ function scanTracker(name, text) {
 
 if (IS_MAIN) {
   // --- surface 1: what git tracks -------------------------------------------
-  const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
   let trackedTextCount = 0;
   const trackedTexts = new Map();
 
@@ -263,12 +264,15 @@ if (IS_MAIN) {
   const LINK = /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
   // In markdown a fenced block or an inline code span is not prose either: a sentence
   // that QUOTES the link pattern would otherwise be read as a link to its example.
-  const mdProse = (text) => text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '').replace(/`[^`\n]*`/g, '');
+  const mdProse = (text) =>
+    lf(text)
+      .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
+      .replace(/`[^`\n]*`/g, '');
   const proseOf = (rel, text) =>
     rel.endsWith('.md')
       ? mdProse(text)
       : text
-          .split('\n')
+          .split(/\r?\n/)
           .filter((l) => /^\s*(\/\/|\*)/.test(l))
           .join('\n');
   for (const rel of tracked) {
@@ -292,13 +296,13 @@ if (IS_MAIN) {
     checkRun('npm', buildArgs, run('npm', buildArgs, { cwd: ROOT, stdio: 'ignore' }));
     const packArgs = ['pack', '--pack-destination', tmp];
     const packedResult = checkRun('npm', packArgs, run('npm', packArgs, { cwd: ROOT, encoding: 'utf8' }));
-    const packed = packedResult.stdout.trim().split('\n').pop();
+    const packed = packedResult.stdout.trim().split(/\r?\n/).pop();
     const tarball = path.join(tmp, packed);
     const extractArgs = ['-xzf', tarball, '-C', tmp];
     checkRun('tar', extractArgs, run('tar', extractArgs));
     const listArgs = ['-tzf', tarball];
     const listed = checkRun('tar', listArgs, run('tar', listArgs, { encoding: 'utf8' }))
-      .stdout.split('\n')
+      .stdout.split(/\r?\n/)
       .filter(Boolean);
     say(`tarball: ${packed} · ${listed.length} entries`);
     for (const entry of listed) {
@@ -313,6 +317,7 @@ if (IS_MAIN) {
       scanAuthoring('tarball:' + entry, text);
       scanTracker('tarball:' + entry, text);
     }
+    if (packedTextCount === 0) failures.push(`packed tarball contained no text entries: ${packed}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
