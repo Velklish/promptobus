@@ -787,7 +787,7 @@ test('review preview discards the diff if info/attributes appears during compari
     assert.equal(comparisons, 2, 'fixture reached both comparisons');
     assert.ok(afterWriter, 'fixture writer reached the changed-path comparison');
     assert.match(plan.refusal ?? '', /review preview cannot preserve repository Git attributes/);
-    assert.ok(plan.refusal.includes(info));
+    assert.ok(plan.refusal.replaceAll('\\', '/').includes(info.replaceAll('\\', '/')), plan.refusal);
     assert.equal(planningTreeHash(root), afterWriter);
   } finally {
     childProcess.spawnSync = spawn;
@@ -1193,7 +1193,15 @@ test('approver preview refuses a valid canonical message reached through a symli
   const file = path.join(messagesDir(home, planTask), message.id + '.json');
   const moved = path.join(root, 'original-message.json');
   fs.renameSync(file, moved);
-  fs.symlinkSync(moved, file);
+  try {
+    fs.symlinkSync(moved, file);
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') {
+      fs.renameSync(moved, file);
+      return t.skip('Windows file symlinks require Developer Mode or administrator privileges');
+    }
+    throw error;
+  }
   const before = planningTreeHash(root);
   const host = createStandaloneHost({ cwd: root, home });
   assert.throws(() => planApprover(host, { target: repo, task: planTask }), /owned regular-file boundary/);
