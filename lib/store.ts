@@ -2486,7 +2486,7 @@ export function canonicalPath(value: string) {
     existing = parent;
   }
   try {
-    return path.join(realpathSync(existing), ...tail);
+    return path.join(realpathSync.native(existing), ...tail);
   } catch {
     return abs;
   }

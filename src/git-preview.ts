@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
-import { devNull } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GateError } from './protocol.js';
@@ -154,7 +153,7 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     GIT_COMMON_DIR: fileURLToPath(new URL(`../git-preview/${format}`, import.meta.url)),
     GIT_INDEX_FILE: index,
     GIT_OBJECT_DIRECTORY: objects,
-    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_GLOBAL: fileURLToPath(new URL('../git-preview/global-config', import.meta.url)),
     GIT_CONFIG_NOSYSTEM: '1',
   };
   if (resolvedAttrSource !== undefined) env.GIT_ATTR_SOURCE = resolvedAttrSource;

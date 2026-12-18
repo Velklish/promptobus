@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Claude orchestration test waits for the warden to record delivery before advancing past the permission dialog or usage limit.
 - Service closure tests replace task journals atomically so the warden can keep watching while the tests change routes.
 
+### Fixed
+
+- Review previews normalize physical checkout and workspace paths with `realpathSync.native` so Windows short and long spellings resolve consistently, and pass a packaged empty global Git configuration file instead of `os.devNull` during isolated comparison.
+
 ## [0.40.1] — 2026-12-12
 
 ### Fixed

@@ -749,3 +749,124 @@ test(
     );
   },
 );
+
+test('review preview accepts Windows short and long checkout spellings while refusing nested and outside repos', async (t) => {
+  const outer = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-review-spellings-'));
+  const home = path.join(outer, 'workspace');
+  mkdirSync(home);
+  store.bus(home, { cli: JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version });
+  t.after(() => rmSync(outer, { recursive: true, force: true }));
+  const task = store.createTask(home, { id: 't20261219-100000', title: 'spellings', owner: 'owner' }).id;
+  const repo = path.join(home, 'orders-long-checkout-name');
+  const nested = path.join(home, 'nested-without-git');
+  const outside = mkdtempSync(path.join(os.tmpdir(), 'promptobus-outside-review-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(nested, { recursive: true });
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  git(outer, 'init', '-b', 'main');
+  git(repo, 'init', '-b', 'main');
+  writeFileSync(path.join(repo, 'tracked'), 'before\n');
+  git(repo, 'add', 'tracked');
+  git(repo, ...PREVIEW_COMMIT, 'fixture');
+  writeFileSync(path.join(repo, 'tracked'), 'after\n');
+  git(outside, 'init', '-b', 'main');
+  writeFileSync(path.join(outside, 'other'), 'value\n');
+  git(outside, 'add', 'other');
+  git(outside, ...PREVIEW_COMMIT, 'outside');
+
+  const host = createStandaloneHost({ cwd: home, home, config: { tools: ['opencode'] } });
+  host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
+  interruptPlanningLink(home, task);
+  const before = planningTreeHash(home);
+
+  const spellings = [repo];
+  const hosts = [host];
+  if (process.platform === 'win32') {
+    const shortName = (dir) =>
+      execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${dir}") do @echo %~sI`], {
+        encoding: 'utf8',
+        windowsVerbatimArguments: true,
+      }).trim();
+    const shortRepo = shortName(repo);
+    if (shortRepo && shortRepo.toLowerCase() !== repo.toLowerCase()) spellings.push(shortRepo);
+    const shortHome = shortName(home);
+    if (shortHome && shortHome.toLowerCase() !== home.toLowerCase()) {
+      const shortHost = createStandaloneHost({ cwd: shortHome, home: shortHome, config: { tools: ['opencode'] } });
+      shortHost.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
+      hosts.push(shortHost);
+    }
+  }
+  for (const activeHost of hosts) {
+    for (const spelling of spellings) {
+      const args = ['review', spelling, '--task', task, '--base', 'HEAD', '--harness', 'opencode'];
+      const out = await capture(async () =>
+        assert.equal(await runPromptobus([...args, '--dry-run'], { host: activeHost, cwd: home, env: {} }), 0),
+      );
+      assert.match(out, /tracked/);
+      const plan = planReview(activeHost, { target: spelling, task, base: 'HEAD', harness: 'opencode' });
+      assert.ok(!plan.refusal, plan.refusal);
+      assert.match(plan.diff ?? '', /\+after/);
+    }
+    assert.throws(
+      () => planReview(activeHost, { target: nested, task, base: 'HEAD', harness: 'opencode' }),
+      /not a clone/i,
+    );
+    assert.throws(
+      () => planReview(activeHost, { target: outside, task, base: 'HEAD', harness: 'opencode' }),
+      /outside the workspace/i,
+    );
+  }
+  assert.equal(planningTreeHash(home), before, 'preview recovered a pending journal link');
+  if (process.platform === 'win32') {
+    assert.equal(spellings.length, 2, 'expected a distinct Windows 8.3 spelling for the long checkout directory');
+    assert.equal(hosts.length, 2, 'expected a distinct Windows 8.3 spelling for the workspace root');
+  }
+});
+
+test('review preview refuses tracked external filters and ignores global diff configuration', async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-review-filters-'));
+  store.bus(home, { cli: JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version });
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const task = store.createTask(home, { id: 't20261219-100001', title: 'filters', owner: 'owner' }).id;
+  const repo = path.join(home, 'orders-filter');
+  mkdirSync(repo);
+  const marker = path.join(home, 'global-diff-ran');
+  const globalCfg = path.join(home, 'user.gitconfig');
+  const helper = path.join(home, 'external-diff.mjs');
+  writeFileSync(helper, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+  const helperCmd = `"${process.execPath.replaceAll('\\', '/')}" "${helper.replaceAll('\\', '/')}"`;
+  writeFileSync(globalCfg, `[diff]\n\texternal = ${helperCmd}\n`);
+
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('init', '-b', 'main');
+  writeFileSync(path.join(repo, 'tracked'), 'before\n');
+  git('add', 'tracked');
+  git(...PREVIEW_COMMIT, 'fixture');
+  writeFileSync(path.join(repo, 'tracked'), 'after\n');
+
+  const host = createStandaloneHost({ cwd: home, home, config: { tools: ['opencode'] } });
+  host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
+  interruptPlanningLink(home, task);
+  const before = planningTreeHash(home);
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = globalCfg;
+  t.after(() => {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  });
+
+  const plan = planReview(host, { target: repo, task, base: 'HEAD', harness: 'opencode' });
+  assert.ok(!plan.refusal, plan.refusal);
+  assert.match(plan.diff ?? '', /\+after/);
+  assert.equal(planningTreeHash(home), before, 'preview recovered a pending journal link');
+  assert.equal(readdirSync(home).includes('global-diff-ran'), false, 'preview executed global diff.external');
+
+  writeFileSync(path.join(repo, '.gitattributes'), 'tracked filter=boom\n');
+  git('config', 'filter.boom.clean', helperCmd);
+  const beforeRefused = planningTreeHash(home);
+  const refused = planReview(host, { target: repo, task, base: 'HEAD', harness: 'opencode' });
+  assert.match(refused.refusal ?? '', /external Git filter "boom" is configured for "tracked"/);
+  assert.equal(planningTreeHash(home), beforeRefused, 'refused preview recovered a pending journal link');
+  assert.equal(readdirSync(home).includes('global-diff-ran'), false, 'refused preview executed external filter');
+});

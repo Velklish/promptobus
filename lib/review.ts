@@ -793,7 +793,7 @@ function prepareReviewTarget(
   const stepKind = roleEntry(registryOf(host), stepName)?.kind;
   if (stepKind !== READS_DIFF) throw new GateError(`step ${stepName} is ${stepKind ?? 'unknown'}, not ${READS_DIFF}`);
   const ownerStep = pipelineOf(host)[0];
-  const root = realpathSync(host.workspaceRoot());
+  const root = realpathSync.native(host.workspaceRoot());
   if (!String(target ?? '').trim()) {
     throw new GateError(missingTarget(host, { task, title, base, model, effort: effortOpt, harness, dryRun }));
   }
@@ -2181,7 +2181,7 @@ function claimingTasks(ownerStep: DeclaredStep, home: string, repoDir: string, s
 // The directory may already be gone (task closed, worktree removed) — the path from the journal is absolute.
 function canonical(p: unknown) {
   try {
-    return realpathSync(p as string);
+    return realpathSync.native(p as string);
   } catch {
     return path.resolve(p as string);
   }
@@ -2292,7 +2292,7 @@ function cwdRepo(host: PromptobusHost) {
   if (r.error || r.status !== 0 || !r.stdout?.trim()) return null;
   let dir;
   try {
-    dir = realpathSync(path.resolve(r.stdout.trim()));
+    dir = realpathSync.native(path.resolve(r.stdout.trim()));
   } catch {
     return null;
   }
@@ -2308,7 +2308,7 @@ export function resolveRepoDir(
   const r = gitIn(start, ['rev-parse', '--show-toplevel']);
   if (r.error || r.status !== 0) return { refusal: `${start}: not a git repository` };
   // On Windows git prints the path with forward slashes — path.resolve returns the native form.
-  return { targetDir: realpathSync(start), repoDir: realpathSync(path.resolve(r.stdout.trim())) };
+  return { targetDir: realpathSync.native(start), repoDir: realpathSync.native(path.resolve(r.stdout.trim())) };
 }
 
 function detectBase(repoDir: string) {

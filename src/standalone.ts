@@ -160,7 +160,7 @@ function canonicalPath(target: string): string {
     missing.push(path.basename(dir));
     dir = parent;
   }
-  let abs = realpathSync(dir);
+  let abs = realpathSync.native(dir);
   for (let i = missing.length - 1; i >= 0; i -= 1) abs = path.join(abs, missing[i]);
   return abs;
 }
@@ -305,8 +305,8 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
       if (!existsSync(abs)) {
         throw new HostResolveError(`«${query}» was not found on disk (${abs})`);
       }
-      const canonical = realpathSync(abs);
-      const installRoot = realpathSync(root);
+      const canonical = realpathSync.native(abs);
+      const installRoot = realpathSync.native(root);
       if (pathOutsideRoot(root, abs)) {
         throw new HostResolveError(
           `${canonical} is outside the install root ${installRoot}: name a repository inside it`,
