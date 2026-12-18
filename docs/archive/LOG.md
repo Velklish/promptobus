@@ -862,3 +862,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-520"></a>`PB-520-current-state-docs` · 2026-12-12 · completed · — · Keep working documentation current and free of release history
 - <a id="pb-521"></a>`PB-521-concurrent-approver-session-refs` · 2026-12-12 · completed · — · Reserve distinct session references for concurrent approvers
 - <a id="pb-522"></a>`PB-522-suite-throughput` · 2026-12-13 · completed · — · Reduce process startup and isolate timed checks in the full and local test runs
+- <a id="pb-416.21"></a>`PB-416.21-windows-wrapper-runtime-proof-unavailable` · 2026-12-19 · completed · — · Retain unavailable Windows wrapper runtime coverage
