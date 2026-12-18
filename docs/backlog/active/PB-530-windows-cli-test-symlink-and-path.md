@@ -1,10 +1,11 @@
 # PB-530 · Fix Windows symlink EPERM and info/attributes path separator failures in test/cli.test.mjs
 
-- **Order:** 54
 - **Scope:** [Launch previews](../../reference/03-cli.md#launch-previews)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** minor
+- **Previous order:** 54
+- **Taken:** 2026-12-19
 
 ## Context
 

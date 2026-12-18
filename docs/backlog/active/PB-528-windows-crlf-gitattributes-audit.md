@@ -1,10 +1,11 @@
 # PB-528 · Enforce LF line endings via .gitattributes and handle CRLF in scripts/audit-public.mjs
 
-- **Order:** 10
 - **Scope:** [Reference](../../reference/README.md)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** major
+- **Previous order:** 10
+- **Taken:** 2026-12-19
 
 ## Context
 

@@ -1,10 +1,11 @@
 # PB-524 · Guard keyed lease tests on win32 in test/promptobus-lease.test.mjs
 
-- **Order:** 64
 - **Scope:** [03-cli § Lease](../../reference/03-cli.md#lease)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** minor
+- **Previous order:** 64
+- **Taken:** 2026-12-19
 
 ## Context
 

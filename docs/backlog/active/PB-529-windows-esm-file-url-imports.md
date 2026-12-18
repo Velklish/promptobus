@@ -1,10 +1,11 @@
 # PB-529 · Convert raw filesystem paths to file:// URLs for dynamic ESM imports in test/ and scripts/
 
-- **Order:** 17
 - **Scope:** [Reference](../../reference/README.md)
 - **Created:** 2026-12-19
 - **Dependencies:** none
 - **Cost:** major
+- **Previous order:** 17
+- **Taken:** 2026-12-19
 
 ## Context
 
