@@ -900,3 +900,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-513"></a>`PB-513-native-test-scenarios` · 2026-12-19 · completed · `8b2edce818` · Finish the transition to named tests and retire legacy verdicts
 - <a id="pb-514"></a>`PB-514-harness-policy-tests` · 2026-12-19 · completed · `8b2edce818` · Verify participant policies and approver lifecycle with node:test
 - <a id="pb-515"></a>`PB-515-serial-budget` · 2026-12-19 · completed · `8b2edce818` · Reduce serial waits in the orchestration fixtures
+- <a id="pb-523"></a>`PB-523-archive-completed-pb-486-515` · 2026-12-19 · completed · — · Archive and fold 30 completed tasks PB-486 through PB-515 stranded in active/
