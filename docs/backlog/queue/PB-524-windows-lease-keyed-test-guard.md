@@ -1,9 +1,10 @@
 # PB-524 · Guard keyed lease tests on win32 in test/promptobus-lease.test.mjs
 
-- **Scope:** [TODO: section](../../reference/README.md)
+- **Order:** 64
+- **Scope:** [03-cli § Lease](../../reference/03-cli.md#lease)
 - **Created:** 2026-12-19
 - **Dependencies:** none
-- **Cost:** —
+- **Cost:** minor
 
 ## Context
 
@@ -11,20 +12,18 @@ Found during the 2026-12-19 Windows backlog audit at `main` (`fba1c4246406356d72
 
 Coordinate with `PB-222.2` (now in `queue/`): either guard/expect the current refusal until `PB-222.2` lands, or resolve this alongside `PB-222.2` when Windows keyed publication is implemented.
 
-For an external task, put its identifier or link outside a fenced verbatim copy of the complete source statement here: context, requested work, constraints and acceptance criteria. Use an unindented Markdown fence longer than any matching fence in the source; keep derived criteria outside it. Update the copy deliberately when the source changes.
-
-Write each observable outcome below as `- C1: text`, with a stable task-unique ID: `C` and a positive decimal without leading zeroes. An empty section leaves the criteria unknown.
-
 ## Outcome criteria
+
+- C1: `test/promptobus-lease.test.mjs:256,444` either assert the current `win32` refusal or skip explicitly until `PB-222.2` lands, or exercise Windows keyed publication once `PB-222.2` lands, with POSIX tests unchanged.
 
 ## Work to do
 
-- [TODO]
+- Guard lines 256 and 444 in `test/promptobus-lease.test.mjs` on `win32` (or remove the need by completing `PB-222.2` first).
 
 ## Out of scope
 
-- [TODO]
+- Changing POSIX keyed publication lease behavior or machine lease tests.
 
 ## Verification
 
-- [TODO]
+- Run `npm run test:one -- promptobus-lease.test.mjs` on Windows and POSIX; confirm mutation probe catches breaking the refusal/guard assertion.

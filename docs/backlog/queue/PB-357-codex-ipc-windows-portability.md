@@ -1,6 +1,6 @@
 # PB-357 · Use platform-appropriate Windows named pipes for Codex session IPC
 
-- **Order:** 30
+- **Order:** 34
 - **Scope:** [Codex session driver](../../reference/05-drivers.md)
 - **Created:** 2026-10-08
 - **Dependencies:** none

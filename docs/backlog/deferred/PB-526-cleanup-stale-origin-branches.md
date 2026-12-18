@@ -1,9 +1,9 @@
 # PB-526 · Audit and prune stale remote branches on origin
 
-- **Scope:** [TODO: section](../../reference/README.md)
+- **Scope:** [Reference](../../reference/README.md)
 - **Created:** 2026-12-19
 - **Dependencies:** none
-- **Cost:** —
+- **Cost:** minor
 
 ## Context
 
@@ -22,20 +22,26 @@ Found during the 2026-12-19 Windows backlog audit at `main` (`fba1c4246406356d72
 
 Check each branch for merged/unique commits and prune obsolete ones only with explicit owner approval.
 
-For an external task, put its identifier or link outside a fenced verbatim copy of the complete source statement here: context, requested work, constraints and acceptance criteria. Use an unindented Markdown fence longer than any matching fence in the source; keep derived criteria outside it. Update the copy deliberately when the source changes.
-
-Write each observable outcome below as `- C1: text`, with a stable task-unique ID: `C` and a positive decimal without leading zeroes. An empty section leaves the criteria unknown.
-
 ## Outcome criteria
+
+- C1: Each of the 10 non-`main` branches on `origin` is audited for unique commits and pruned only after explicit owner sign-off.
 
 ## Work to do
 
-- [TODO]
+- Compare each remote branch against `main` (ancestry and unique diff) and record recommendations.
+- Delete approved obsolete remote branches on `origin`.
 
 ## Out of scope
 
-- [TODO]
+- Deleting branches automatically without owner confirmation.
+- Modifying `main` history or release tags.
 
 ## Verification
 
-- [TODO]
+- Record the branch-by-branch audit result and confirm `git ls-remote --heads origin` matches the owner-approved list after pruning.
+
+## Deferred
+
+- **Deferred:** 2026-12-19
+- **Reason:** Deleting remote branches on `origin` is destructive and requires explicit owner confirmation of which branches are obsolete; none blocks local or CI work.
+- **Return condition:** The owner reviews the audit of the 10 remote branches and authorizes deleting the obsolete ones.
