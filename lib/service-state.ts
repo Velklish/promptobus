@@ -382,6 +382,9 @@ export async function prepareControlSocket(paths: ServicePaths) {
 }
 
 export function privateDirectory(directory: string) {
+  if (process.getuid?.() === undefined || !constants.O_NOFOLLOW) {
+    throw new Error(`Shared service requires an owned private directory without symbolic links: ${directory}`);
+  }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const entry = lstatSync(directory);
   if (
@@ -410,7 +413,13 @@ export function readPrivate(file: string): unknown {
   }
   try {
     const entry = fstatSync(fd);
-    if (!entry.isFile() || (entry.mode & 0o077) !== 0 || (process.getuid && entry.uid !== process.getuid())) {
+    if (
+      process.getuid?.() === undefined ||
+      !constants.O_NOFOLLOW ||
+      !entry.isFile() ||
+      (entry.mode & 0o077) !== 0 ||
+      entry.uid !== process.getuid()
+    ) {
       throw new Error(`Shared service requires an owned private regular file: ${file}`);
     }
     try {
@@ -424,6 +433,9 @@ export function readPrivate(file: string): unknown {
 }
 
 export function writePrivate(file: string, value: unknown) {
+  if (process.getuid?.() === undefined || !constants.O_NOFOLLOW) {
+    throw new Error('Shared service private directory changed');
+  }
   const parent = path.dirname(file);
   const entry = lstatSync(parent);
   if (!entry.isDirectory() || entry.isSymbolicLink() || realpathSync(parent) !== parent || (entry.mode & 0o077) !== 0) {

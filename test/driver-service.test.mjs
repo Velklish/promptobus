@@ -202,6 +202,8 @@ function checkTask(response, title) {
 
 const first = 'pilotone';
 const second = 'pilottwo';
+const skip =
+  !['darwin', 'linux'].includes(process.platform) && 'This platform has no implemented process-birth observer';
 for (const options of [
   { id: first, ids: [first], reserve: true },
   { id: first, ids: [first], reserve: false },
@@ -211,98 +213,106 @@ for (const options of [
   { id: second, ids: [second, first], reserve: true },
 ]) {
   const { ids, id, reserve } = options;
-  test(`worker ${id} (registry ${ids}, reserve=${reserve}): reads its own task across restart and delivers a message${reserve && ids.length === 1 ? ', rejects late Stop' : ''}`, async (t) => {
-    const s = stand(t, options);
-    const run = s.spawn();
-    const owner = readDiscovery(s.paths);
-    assert.notEqual(owner.process.pid, run.pid);
-    assert.deepEqual(s.trace().find((x) => x.pid === run.pid && x.event === 'registry').ids, ids);
-    assert.deepEqual(s.trace().find((x) => x.pid === owner.process.pid && x.service).ids, ids);
-    const client = connection(s);
-    assert.equal(client.id, id);
-    assert.equal(client.sessionId, participant(s).metadata.sessionId);
-    assert.equal(participant(s).harness, id);
-    assert.deepEqual(
-      s
-        .trace()
-        .filter((x) => x.event === 'layer')
-        .map(({ lift, paths }) => ({ lift, paths })),
-      [
-        { lift: false, paths: [id + '.ini'] },
-        { lift: true, paths: [id + '.ini'] },
-      ],
-    );
-    assert.equal(!!participant(s).metadata.nativeLaunchId, reserve);
-    assert.ok(client.launchId);
-    assert.equal(participant(s).metadata[reserve ? 'nativeLaunchId' : 'driverLaunchId'], client.launchId);
-    checkTask(await call(client), 'Pilot worker');
-    s.cli(['service', 'stop'], /still has live clients/);
-    await finish(owner.process);
-    retitleTask(s.home, task, { title: 'updated pilot', restamp: true, session: 'pilot-owner' });
-    s.cli(['service', 'ensure']);
-    const replacement = readDiscovery(s.paths);
-    assert.notEqual(owner.process.pid, replacement.process.pid);
-    assert.deepEqual(s.trace().find((x) => x.pid === replacement.process.pid && x.service).ids, ids);
-    checkTask(await call(client), 'updated pilot');
-    assert.deepEqual(
-      s
-        .trace()
-        .filter((x) => x.event === 'call')
-        .map((x) => [x.pid, x.id, x.nativeId]),
-      [owner, replacement].map((x) => [x.process.pid, id, client.sessionId]),
-    );
-    const msg = { to: 'orchestrator', type: 'status', body: 'worker report' };
-    const refused = await call(client, 'promptobus_send', msg, 'not-the-worker');
-    assert.equal(refused.status, 403);
-    assert.match(refused.text, /Pilot session mismatch/);
-    assert.equal(peekInbox(s.home, task, 'orchestrator').messages.length, 0);
-    content(await call(client, 'promptobus_send', msg));
-    const received = peekInbox(s.home, task, 'orchestrator').messages;
-    assert.equal(received.length, 1);
-    assert.equal(received[0].sender, 'worker-pilot');
-    assert.equal(received[0].body, msg.body);
-    if (reserve && ids.length === 1) await checkLateStop(s);
-  });
+  test(
+    `worker ${id} (registry ${ids}, reserve=${reserve}): reads its own task across restart and delivers a message${reserve && ids.length === 1 ? ', rejects late Stop' : ''}`,
+    { skip },
+    async (t) => {
+      const s = stand(t, options);
+      const run = s.spawn();
+      const owner = readDiscovery(s.paths);
+      assert.notEqual(owner.process.pid, run.pid);
+      assert.deepEqual(s.trace().find((x) => x.pid === run.pid && x.event === 'registry').ids, ids);
+      assert.deepEqual(s.trace().find((x) => x.pid === owner.process.pid && x.service).ids, ids);
+      const client = connection(s);
+      assert.equal(client.id, id);
+      assert.equal(client.sessionId, participant(s).metadata.sessionId);
+      assert.equal(participant(s).harness, id);
+      assert.deepEqual(
+        s
+          .trace()
+          .filter((x) => x.event === 'layer')
+          .map(({ lift, paths }) => ({ lift, paths })),
+        [
+          { lift: false, paths: [id + '.ini'] },
+          { lift: true, paths: [id + '.ini'] },
+        ],
+      );
+      assert.equal(!!participant(s).metadata.nativeLaunchId, reserve);
+      assert.ok(client.launchId);
+      assert.equal(participant(s).metadata[reserve ? 'nativeLaunchId' : 'driverLaunchId'], client.launchId);
+      checkTask(await call(client), 'Pilot worker');
+      s.cli(['service', 'stop'], /still has live clients/);
+      await finish(owner.process);
+      retitleTask(s.home, task, { title: 'updated pilot', restamp: true, session: 'pilot-owner' });
+      s.cli(['service', 'ensure']);
+      const replacement = readDiscovery(s.paths);
+      assert.notEqual(owner.process.pid, replacement.process.pid);
+      assert.deepEqual(s.trace().find((x) => x.pid === replacement.process.pid && x.service).ids, ids);
+      checkTask(await call(client), 'updated pilot');
+      assert.deepEqual(
+        s
+          .trace()
+          .filter((x) => x.event === 'call')
+          .map((x) => [x.pid, x.id, x.nativeId]),
+        [owner, replacement].map((x) => [x.process.pid, id, client.sessionId]),
+      );
+      const msg = { to: 'orchestrator', type: 'status', body: 'worker report' };
+      const refused = await call(client, 'promptobus_send', msg, 'not-the-worker');
+      assert.equal(refused.status, 403);
+      assert.match(refused.text, /Pilot session mismatch/);
+      assert.equal(peekInbox(s.home, task, 'orchestrator').messages.length, 0);
+      content(await call(client, 'promptobus_send', msg));
+      const received = peekInbox(s.home, task, 'orchestrator').messages;
+      assert.equal(received.length, 1);
+      assert.equal(received[0].sender, 'worker-pilot');
+      assert.equal(received[0].body, msg.body);
+      if (reserve && ids.length === 1) await checkLateStop(s);
+    },
+  );
 }
 
-test(': disabling managedHttp on a registered driver refuses spawn and registration with 0 writes and 0 spawns', async (t) => {
-  const s = stand(t, { ids: [first], id: first, reserve: false, managedHttp: false });
-  const { host, env, repo, brief } = s;
-  // The runtime identity includes package paths. Both callers must use the service's own copy.
-  const entry = pathToFileURL(host.binPath());
-  const { spawn } = await import(new URL('../lib/spawn.js', entry));
-  const { registerServiceClient } = await import(new URL('../lib/service-client.js', entry));
-  const { bus: serviceBus } = await import(new URL('../lib/store.js', entry));
-  const { REGISTRY } = await import(new URL('../lib/drivers.js', entry));
-  const { harnessHomeVar } = await import(new URL('../lib/harness-home.js', entry));
-  serviceBus(s.home, { cli: host.version });
-  for (const id of Object.keys(REGISTRY.drivers)) env[harnessHomeVar(id)] = path.join(env.HOME, 'state', id);
-  s.cli(['service', 'ensure']);
-  const journal = taskFile(s.home, task);
-  const before = readFileSync(journal, 'utf8');
-  assert.deepEqual(readdirSync(s.paths.clients), []);
-  function unchanged() {
-    assert.equal(readFileSync(journal, 'utf8'), before);
+test(
+  ': disabling managedHttp on a registered driver refuses spawn and registration with 0 writes and 0 spawns',
+  { skip },
+  async (t) => {
+    const s = stand(t, { ids: [first], id: first, reserve: false, managedHttp: false });
+    const { host, env, repo, brief } = s;
+    // The runtime identity includes package paths. Both callers must use the service's own copy.
+    const entry = pathToFileURL(host.binPath());
+    const { spawn } = await import(new URL('../lib/spawn.js', entry));
+    const { registerServiceClient } = await import(new URL('../lib/service-client.js', entry));
+    const { bus: serviceBus } = await import(new URL('../lib/store.js', entry));
+    const { REGISTRY } = await import(new URL('../lib/drivers.js', entry));
+    const { harnessHomeVar } = await import(new URL('../lib/harness-home.js', entry));
+    serviceBus(s.home, { cli: host.version });
+    for (const id of Object.keys(REGISTRY.drivers)) env[harnessHomeVar(id)] = path.join(env.HOME, 'state', id);
+    s.cli(['service', 'ensure']);
+    const journal = taskFile(s.home, task);
+    const before = readFileSync(journal, 'utf8');
     assert.deepEqual(readdirSync(s.paths.clients), []);
-    assert.deepEqual(
-      s.trace().filter((e) => e.event === 'prepare' || e.event === 'spawn'),
-      [],
-    );
-  }
-  const refused = new RegExp('harness "' + first + '" .*does not declare managedHttp');
-  const tool = { ok: true, bin: process.execPath, version: '1.0.0' };
-  await assert.rejects(spawn(host, { repo, brief, task, harness: first, tool }), refused);
-  unchanged();
-  const client = {
-    cwd: host.workspaceRoot(),
-    env: { ...env, PROMPTOBUS_TASK: task, PROMPTOBUS_ROLE: 'orchestrator' },
-    nativeBinding: { kind: first, state: 'pending' },
-  };
-  await assert.rejects(registerServiceClient(host, client, { env, pollEnv: env }), refused);
-  unchanged();
-});
+    function unchanged() {
+      assert.equal(readFileSync(journal, 'utf8'), before);
+      assert.deepEqual(readdirSync(s.paths.clients), []);
+      assert.deepEqual(
+        s.trace().filter((e) => e.event === 'prepare' || e.event === 'spawn'),
+        [],
+      );
+    }
+    const refused = new RegExp('harness "' + first + '" .*does not declare managedHttp');
+    const tool = { ok: true, bin: process.execPath, version: '1.0.0' };
+    await assert.rejects(spawn(host, { repo, brief, task, harness: first, tool }), refused);
+    unchanged();
+    const client = {
+      cwd: host.workspaceRoot(),
+      env: { ...env, PROMPTOBUS_TASK: task, PROMPTOBUS_ROLE: 'orchestrator' },
+      nativeBinding: { kind: first, state: 'pending' },
+    };
+    await assert.rejects(registerServiceClient(host, client, { env, pollEnv: env }), refused);
+    unchanged();
+  },
+);
 
-test('worker: two active bindings on one driver keep separate identities', async (t) => {
+test('worker: two active bindings on one driver keep separate identities', { skip }, async (t) => {
   const s = stand(t, { ids: [first], id: first, reserve: false });
   s.spawn();
   await t.test(': fake driver managed HTTP tools/call returns 403 before native binding realization', () => {
@@ -348,7 +358,7 @@ test('worker: two active bindings on one driver keep separate identities', async
   );
 });
 
-test('worker: missing registration in the service refuses a pending grant before spawn', async (t) => {
+test('worker: missing registration in the service refuses a pending grant before spawn', { skip }, async (t) => {
   const s = stand(t, { ids: [first], id: first, reserve: true, omit: true });
   s.spawn(/Invalid native binding/);
   const owner = readDiscovery(s.paths);
@@ -362,69 +372,73 @@ test('worker: missing registration in the service refuses a pending grant before
   assert.equal(participant(s).metadata.nativeUnlaunched, participant(s).metadata.nativeLaunchId);
 });
 
-test('reviewer: refuses missing restrictions before granting access and permits only reading the worker file', async (t) => {
-  const s = stand(t, { ids: [first], id: first, reserve: true });
-  s.spawn();
-  const worker = participant(s);
-  const file = path.join(worker.metadata.worktree, 'AGENTS.md');
-  writeFileSync(file, 'Review this change\n');
-  const review = ['review', worker.metadata.worktree, '--task', task, '--harness', first];
-  sendMessage(s.home, task, {
-    from: 'orchestrator',
-    to: actor,
-    type: 'status',
-    body: 'worker only',
-    session: 'pilot-owner',
-  });
-  const before = peekInbox(s.home, task, actor);
-  assert.equal(before.messages[0].body, 'worker only');
-  const clients = readdirSync(s.paths.clients);
-  const toggle = path.join(s.native, 'missing');
-  for (const [capability, reason] of [
-    ['denyTools', /cannot strip session tools/],
-    ['mcpDenyTools', /cannot mechanically deny MCP writes/],
-    ['method', /cannot mechanically deny MCP writes/],
-  ]) {
-    writePrivate(toggle, capability);
-    s.cli(review, reason);
-    assert.deepEqual(readdirSync(s.paths.clients), clients, capability);
-    assert.equal(s.trace().filter((x) => x.event === 'spawn').length, 1, capability);
+test(
+  'reviewer: refuses missing restrictions before granting access and permits only reading the worker file',
+  { skip },
+  async (t) => {
+    const s = stand(t, { ids: [first], id: first, reserve: true });
+    s.spawn();
+    const worker = participant(s);
+    const file = path.join(worker.metadata.worktree, 'AGENTS.md');
+    writeFileSync(file, 'Review this change\n');
+    const review = ['review', worker.metadata.worktree, '--task', task, '--harness', first];
+    sendMessage(s.home, task, {
+      from: 'orchestrator',
+      to: actor,
+      type: 'status',
+      body: 'worker only',
+      session: 'pilot-owner',
+    });
+    const before = peekInbox(s.home, task, actor);
+    assert.equal(before.messages[0].body, 'worker only');
+    const clients = readdirSync(s.paths.clients);
+    const toggle = path.join(s.native, 'missing');
+    for (const [capability, reason] of [
+      ['denyTools', /cannot strip session tools/],
+      ['mcpDenyTools', /cannot mechanically deny MCP writes/],
+      ['method', /cannot mechanically deny MCP writes/],
+    ]) {
+      writePrivate(toggle, capability);
+      s.cli(review, reason);
+      assert.deepEqual(readdirSync(s.paths.clients), clients, capability);
+      assert.equal(s.trace().filter((x) => x.event === 'spawn').length, 1, capability);
+      assert.deepEqual(peekInbox(s.home, task, actor), before);
+      assert.deepEqual(participant(s), worker);
+    }
+    rmSync(toggle);
+    s.cli(review);
+    const reviewer = s.trace().find((x) => x.event === 'spawn' && x.address.startsWith('reviewer:'));
+    assert.ok(reviewer.denyTools.includes('Write'));
+    const client = connection(s, reviewer.address);
+    assert.match(content(await call(client)), /task pilot-t/);
+    const files = { ...client, url: client.files };
+    const init = await rpc(files, 'initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'pilot', version: '1' },
+    });
+    files.session = init.session;
+    await rpc(files, 'notifications/initialized', {}, files.session, null);
+    assert.match(content(await call(files, 'read_file', { path: file })), /Review this change/);
+    const write = await call(files, 'write_file', { path: file, content: 'forbidden' });
+    assert.equal(write.status, 200);
+    const result = JSON.parse(write.text).result;
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, 'Unknown read-only tool: write_file');
+    assert.equal(readFileSync(file, 'utf8'), 'Review this change\n');
+    const reviewerInbox = peekInbox(s.home, task, reviewer.address);
+    const ownerInbox = peekInbox(s.home, task, 'orchestrator').messages;
+    content(await call(connection(s), 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'for owner' }));
     assert.deepEqual(peekInbox(s.home, task, actor), before);
-    assert.deepEqual(participant(s), worker);
-  }
-  rmSync(toggle);
-  s.cli(review);
-  const reviewer = s.trace().find((x) => x.event === 'spawn' && x.address.startsWith('reviewer:'));
-  assert.ok(reviewer.denyTools.includes('Write'));
-  const client = connection(s, reviewer.address);
-  assert.match(content(await call(client)), /task pilot-t/);
-  const files = { ...client, url: client.files };
-  const init = await rpc(files, 'initialize', {
-    protocolVersion: '2025-06-18',
-    capabilities: {},
-    clientInfo: { name: 'pilot', version: '1' },
-  });
-  files.session = init.session;
-  await rpc(files, 'notifications/initialized', {}, files.session, null);
-  assert.match(content(await call(files, 'read_file', { path: file })), /Review this change/);
-  const write = await call(files, 'write_file', { path: file, content: 'forbidden' });
-  assert.equal(write.status, 200);
-  const result = JSON.parse(write.text).result;
-  assert.equal(result.isError, true);
-  assert.equal(result.content[0].text, 'Unknown read-only tool: write_file');
-  assert.equal(readFileSync(file, 'utf8'), 'Review this change\n');
-  const reviewerInbox = peekInbox(s.home, task, reviewer.address);
-  const ownerInbox = peekInbox(s.home, task, 'orchestrator').messages;
-  content(await call(connection(s), 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'for owner' }));
-  assert.deepEqual(peekInbox(s.home, task, actor), before);
-  assert.deepEqual(peekInbox(s.home, task, reviewer.address), reviewerInbox);
-  const delivered = peekInbox(s.home, task, 'orchestrator').messages;
-  assert.deepEqual(delivered.slice(0, -1), ownerInbox);
-  assert.equal(delivered.length, ownerInbox.length + 1);
-  assert.equal(delivered.at(-1).sender, 'worker-pilot');
-  assert.equal(delivered.at(-1).body, 'for owner');
-  assert.equal(participant(s).metadata.sessionId, worker.metadata.sessionId);
-});
+    assert.deepEqual(peekInbox(s.home, task, reviewer.address), reviewerInbox);
+    const delivered = peekInbox(s.home, task, 'orchestrator').messages;
+    assert.deepEqual(delivered.slice(0, -1), ownerInbox);
+    assert.equal(delivered.length, ownerInbox.length + 1);
+    assert.equal(delivered.at(-1).sender, 'worker-pilot');
+    assert.equal(delivered.at(-1).body, 'for owner');
+    assert.equal(participant(s).metadata.sessionId, worker.metadata.sessionId);
+  },
+);
 
 async function checkLateStop(s) {
   const old = connection(s);
@@ -462,7 +476,7 @@ for (const [activation, wake, error] of [
   ['pull', 'throw', /^error: Pilot wake failed$/],
   ['push', null, /registerWake/],
 ]) {
-  test(`worker: ${activation} with ${wake ?? 'absent'} registerWake preserves join semantics`, async (t) => {
+  test(`worker: ${activation} with ${wake ?? 'absent'} registerWake preserves join semantics`, { skip }, async (t) => {
     const s = stand(t, { ids: [first], id: first, reserve: true, activation, wake });
     const cli = s.spawn();
     const client = connection(s);

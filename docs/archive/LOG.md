@@ -869,3 +869,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-524"></a>`PB-524-windows-lease-keyed-test-guard` · 2026-12-19 · completed · — · Guard keyed lease tests on win32 in test/promptobus-lease.test.mjs
 - <a id="pb-527"></a>`PB-527-windows-owned-reader-preview` · 2026-12-19 · completed · — · Support or scope Windows store ownership reads in src/fs/owned-reader.ts
 - <a id="pb-522.1"></a>`PB-522.1-windows-review-preview-git` · 2026-12-19 · completed · — · Handle short Windows paths and isolated Git configuration in review previews
+- <a id="pb-531"></a>`PB-531-windows-service-private-dir` · 2026-12-19 · completed · — · Support or scope Windows privateDirectory checks in lib/service-state.ts
